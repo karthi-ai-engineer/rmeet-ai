@@ -12,7 +12,7 @@ from docx import Document
 from pypdf import PdfReader
 
 from limits import LimitsStore
-from max.agent import checks, service, tools
+from max.agent import checks, runner, service, tools
 from max.agent.intake import Incoming
 from max.agent.service import Answers
 from max.config import load_teams_settings
@@ -20,6 +20,7 @@ from max.knowledge import extract
 from max.knowledge.service import Knowledge
 from max.llm import LLM, BackendError, Result, ToolCall
 from max.store import knowledge as kn
+from max.store import cards as cs
 from max.store import runs as rs
 from teams_sim.cloud.bot_connector import guid
 from teams_sim.server import create_app
@@ -129,8 +130,15 @@ class Out:
         self.posted.append(activity)
         return f"m{len(self.posted)}"
 
+    async def update(self, message_id, activity):
+        self.updates = getattr(self, "updates", []) + [(message_id, activity)]
+
+    async def members(self):
+        return []
+
 
 def limits_with(tmp_path, **agent):
+    agent = {"working_card_after_s": 300, **agent}     # no Working card unless a test wants one
     lines = ["[agent]"] + [f"{k} = {str(v).lower() if isinstance(v, bool) else v}" for k, v in agent.items()]
     (tmp_path / "limits.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return LimitsStore(user_file=tmp_path / "limits.toml")
@@ -288,16 +296,174 @@ def test_fact_check_problems_go_to_the_fixer(world, tmp_path, meter):
 
 # ---------------------------------------------------------------- budgets, loop guard, failures
 
-def test_budget_used_up_answers_with_what_was_found(world, tmp_path, meter):
-    r = answer(world, tmp_path, meter, [
-        tool_call("search_knowledge", query="launch date"),
-        tool_call("search_knowledge", query="launch moved"),
-        tool_call("search_knowledge", query="launch plan"),        # step 3 > budget of 2: not run
-        say("Here is what I found so far: the launch date moved [S1].\nSTATUS: partial"),
-    ], personal(world["k"], "prince", "When is the launch?"), answer_steps=2)
-    assert r["run"]["state"] == "done" and r["run"]["steps"] == 2 and r["run"]["status"] == "partial"
-    assert r["brain"].no_calls[-1] is True                         # the last turn: tools declared, no calls allowed
-    assert "Not run: the budget is used up." in [t.text for t in r["brain"].turns[-1] if t.role == "tool"]
+def card_of(activity):
+    """The Adaptive Card in a message (or None)."""
+    att = activity.model_dump(by_alias=True, exclude_none=True).get("attachments") or []
+    return att[0]["content"] if att else None
+
+
+def buttons(card):
+    return [a["title"] for a in (card or {}).get("actions", [])]
+
+
+def card_text(card):
+    return " ".join(b.get("text", "") for b in (card or {}).get("body", []))
+
+
+def paused_run(world, tmp_path, meter, steps_after=(), **agent):
+    """A run whose budget (2 steps) runs out: it waits for Continue. Returns everything a test needs."""
+    brain = Brain([tool_call("search_knowledge", query="launch date"),
+                   tool_call("search_knowledge", query="launch moved"),
+                   tool_call("search_knowledge", query="launch plan"),       # step 3 > budget of 2: pauses
+                   *steps_after])
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]),
+                      limits_with(tmp_path, answer_steps=2, rerank=False, fact_check=False, **agent))
+    out, inc = Out(), personal(world["k"], "prince", "When is the launch?")
+    inc.asker_mri = "29:prince"
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    card = cs.for_run(world["k"].conn, rid, "continue")[0]
+    return {"rid": rid, "answers": answers, "out": out, "brain": brain, "card": card, "inc": inc}
+
+
+def click(world, p, verb, who="prince", name="Prince"):
+    async def go():
+        got = await p["answers"].card_action(p["card"]["id"], verb, ID(who), name, p["out"])
+        await p["answers"].wait()
+        return got
+    return world["loop"].run_until_complete(go())
+
+
+def test_budget_used_up_asks_to_continue(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter)
+    run = rs.get(world["k"].conn, p["rid"])
+    assert run["state"] == "waiting_continue" and run["steps"] == 2
+    base = card_of(p["out"].posted[-1])
+    assert "bigger than expected" in card_text(base) and "searched 2 times" in card_text(base)
+    assert buttons(base) == [] and base["refresh"]["userIds"] == ["29:prince"]           # buttons only for Prince
+    kind, mine = world["loop"].run_until_complete(p["answers"].card_action(p["card"]["id"], "refresh", ID("prince"),
+                                                                         "Prince", p["out"]))
+    assert kind == "card" and buttons(mine) == ["Continue", "Stop here, post what you have"]
+    kind, theirs = world["loop"].run_until_complete(p["answers"].card_action(p["card"]["id"], "refresh", ID("rachitaa"),
+                                                                           "Rachitaa", p["out"]))
+    assert buttons(theirs) == []
+    assert click(world, p, "continue", "rachitaa", "Rachitaa") == ("message", "Only Prince can do this.")
+
+
+def test_continue_goes_on_with_the_same_sources(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter, steps_after=[
+        lambda turns: say(f"The launch is on Mon 18 Jan [{first_source(turns)}].\nSTATUS: answered")])
+    kind, card = click(world, p, "continue")
+    assert kind == "card" and "Continued by Prince" in card_text(card) and buttons(card) == ["Stop"]
+    run = rs.get(world["k"].conn, p["rid"])
+    assert run["state"] == "done" and run["steps"] == 2 and run["sources"][0]["sid"] == "S1"
+    msg_id, answer_msg = p["out"].updates[-1]
+    assert msg_id == p["card"]["message_id"] and text_of(answer_msg).startswith("The launch is on Mon 18 Jan [1]")
+    assert "Your budget was refilled" in p["brain"].turns[-1][-1].text                  # it continued, not restarted
+    assert click(world, p, "continue")[0] == "card"                                    # a second click: nothing more
+    assert rs.get(world["k"].conn, p["rid"])["steps"] == 2
+
+
+def test_stop_here_posts_what_was_found(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter, steps_after=[say("So far: the launch moved [S1].\nSTATUS: partial")])
+    kind, card = click(world, p, "wrap_up")
+    assert "Writing it up" in card_text(card)
+    run = rs.get(world["k"].conn, p["rid"])
+    assert run["state"] == "done" and run["status"] == "partial" and p["brain"].no_calls[-1] is True
+    assert text_of(p["out"].updates[-1][1]) == "So far: the launch moved [1]."
+
+
+def test_continue_works_after_a_restart(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter)
+    fresh = Answers(world["k"], LLM(Brain([say("Mon 18 Jan [S1].\nSTATUS: answered")]), meter, ["main"]),
+                    limits_with(tmp_path, answer_steps=2, rerank=False, fact_check=False))
+    p["answers"] = fresh                                                     # Max restarted: a new service
+    click(world, p, "continue")
+    assert rs.get(world["k"].conn, p["rid"])["state"] == "done"
+
+
+def test_an_unanswered_continue_card_expires(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter)
+    world["k"].conn.execute("UPDATE cards SET expires_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (p["card"]["id"],))
+    n = world["loop"].run_until_complete(p["answers"].expire_cards(lambda run: p["out"]))
+    assert n == 1 and rs.get(world["k"].conn, p["rid"])["state"] == "expired"
+    assert "Expired, nothing was done" in card_text(card_of(p["out"].updates[-1][1]))
+    assert click(world, p, "continue")[0] == "card"                          # too late: nothing happens
+    assert rs.get(world["k"].conn, p["rid"])["state"] == "expired"
+
+
+def test_the_model_can_ask_for_more_steps(world, tmp_path, meter):
+    r = answer(world, tmp_path, meter, [tool_call("ask_for_more_steps", reason="95 supplier threads to read",
+                                                  done_so_far="read 40 of 95 threads")],
+               personal(world["k"], "praga", "Summarise every supplier thread"))
+    card = card_of(r["out"].posted[-1])
+    assert r["run"]["state"] == "waiting_continue" and "read 40 of 95 threads" in card_text(card)
+    assert "95 supplier threads to read" in card_text(card)
+
+
+def slow_run(world, tmp_path, meter, steps, who="prince"):
+    """A run with a Working card from the start (working_card_after_s = 0)."""
+    class Slow(Brain):
+        async def chat(self, *a, **kw):
+            await asyncio.sleep(0.15)
+            return await super().chat(*a, **kw)
+    answers = Answers(world["k"], LLM(Slow(steps), meter, ["main"]),
+                      limits_with(tmp_path, working_card_after_s=0, rerank=False, fact_check=False))
+    inc = personal(world["k"], who, "Long question")
+    inc.asker_mri = f"29:{who}"
+    return answers, inc, Out()
+
+
+def test_working_card_shows_progress_and_turns_into_the_answer(world, tmp_path, meter):
+    answers, inc, out = slow_run(world, tmp_path, meter, [
+        tool_call("search_knowledge", query="Northwind order number", other_phrasings=["Northwind PO"]),
+        lambda turns: say(f"It's NW-26-0418 [{first_source(turns)}].\nSTATUS: answered")], who="rachitaa")
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    working = card_of(out.posted[0])
+    assert "Working on it" in card_text(working) and buttons(working) == [] and working["refresh"]["userIds"] == ["29:rachitaa"]
+    card_msg = "m1"
+    assert any("searching" in card_text(card_of(a) or {}) for m, a in out.updates if card_of(a))
+    assert out.updates[-1][0] == card_msg and text_of(out.updates[-1][1]) == "It's NW-26-0418 [1]."
+    assert len(out.posted) == 1 and rs.get(world["k"].conn, rid)["answer_id"] == card_msg
+
+
+def test_stop_ends_the_run_and_nothing_more_is_sent(world, tmp_path, meter):
+    class Hang(Brain):
+        async def chat(self, *a, **kw):
+            await asyncio.sleep(30)
+    answers = Answers(world["k"], LLM(Hang([]), meter, ["main"], timeout_s=60, deadline_s=90),
+                      limits_with(tmp_path, working_card_after_s=0))
+    inc, out = personal(world["k"], "prince", "Long one"), Out()
+    inc.asker_mri = "29:prince"
+
+    async def go():
+        rid = await answers.take(inc, out)
+        for _ in range(50):
+            if out.posted:
+                break
+            await asyncio.sleep(0.05)
+        card = cs.for_run(world["k"].conn, rid, "working")[0]
+        wrong = await answers.card_action(card["id"], "stop", ID("rachitaa"), "Rachitaa", out)
+        got = await answers.card_action(card["id"], "stop", ID("prince"), "Prince", out)
+        again = await answers.card_action(card["id"], "stop", ID("prince"), "Prince", out)
+        await answers.wait()
+        return rid, wrong, got, again
+    rid, wrong, got, again = world["loop"].run_until_complete(go())
+    assert wrong == ("message", "Only Prince or a team owner can do this.")
+    assert got[0] == "card" and card_text(got[1]).startswith("Stopped by Prince at") and buttons(got[1]) == []
+    assert again[0] == "card" and buttons(again[1]) == []
+    run = rs.get(world["k"].conn, rid)
+    assert run["state"] == "stopped" and "Stopped by Prince" in card_text(card_of(out.updates[-1][1]))
+    assert len(out.posted) == 1                                                  # only the card: nothing after Stop
 
 
 def test_loop_guard_stops_the_third_identical_call(world, tmp_path, meter):
@@ -461,7 +627,7 @@ def test_number_check():
 
 def test_only_reading_tools_and_no_L4_in_step_5():
     assert {t.name for t in tools.for_task("answer")} == {"search_knowledge", "read_thread", "list_recent", "read_file",
-                                                          "query_sheet", "calc", "list_people"}
+                                                          "query_sheet", "calc", "list_people", "ask_for_more_steps"}
     assert all(t.level == "L1" for t in tools.for_task("answer"))
 
 

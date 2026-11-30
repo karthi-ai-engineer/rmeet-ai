@@ -7,6 +7,8 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   GET  /api/chats/{id}/messages?as=...
   POST /api/messages                         {as, kind, where, text, thread_id?, quote_id?, mentions?}
   POST /api/feedback                         {as, message_id, reaction: like|dislike, text}: Teams' 👍/👎 form -> Max
+  POST /api/card-action                      {as, message_id, verb, data, trigger: manual|automatic}: a card button
+                                             (or a card refreshing for this person) -> Max; returns Max's answer
   GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
   POST /api/reset                            back to the start set
   WS   /api/live?as=prince                   every new/changed message this person can see
@@ -53,6 +55,14 @@ class Feedback(BaseModel):
     message_id: str
     reaction: str                 # like | dislike
     text: str = Field("", max_length=4000)
+
+
+class CardAction(BaseModel):
+    as_: str = Field(alias="as")  # the person pressing the button / viewing the card
+    message_id: str
+    verb: str = ""                # automatic: taken from the card's refresh action instead (what Teams does)
+    data: dict = {}
+    trigger: str = "manual"       # manual = a button press, automatic = the card refreshes as this person views it
 
 
 class Live:
@@ -146,6 +156,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     @app.get("/api/state")
     async def state(as_: str = Query(alias="as")):
         me = need_person(as_)
+        me = {**me, "teams_id": bot_connector.user_id(as_)}  # how Teams knows this person (cards' refresh.userIds)
         return {"me": me, "people": store.people(conn), "directory": store.directory(conn),
                 "teams": store.teams_for(conn, as_), "chats": store.chats_for(conn, as_)}
 
@@ -202,6 +213,45 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         if not 200 <= status < 300:
             raise HTTPException(502, "Max didn't take the feedback" if status else "Max is not reachable")
         return store.vote(conn, body.as_, msg["id"], body.reaction, body.text)
+
+    @app.post("/api/card-action")
+    async def card_action(body: CardAction):
+        """An Action.Execute on Max's card: Teams sends Max an adaptiveCard/action invoke, waits for the answer and
+        shows the person what Max returned (a card in place of this one, or a short message)."""
+        need_person(body.as_)
+        try:
+            msg = store.get_message(conn, body.message_id)
+        except store.NotFound:
+            raise HTTPException(404, f"no message {body.message_id}")
+        if not store.can_see(conn, body.as_, msg["where_kind"], msg["where_id"]):
+            raise HTTPException(403, f"{body.as_} can't see this message")
+        card = bot_connector.card_of(msg)
+        if msg["author"] != "max" or card is None or msg["deleted"] or msg["pending"]:
+            raise HTTPException(400, "this message has no card of Max's")
+        if body.trigger not in bot_connector.TRIGGERS:
+            raise HTTPException(400, f"trigger must be one of {bot_connector.TRIGGERS}")
+        verb, data = body.verb, body.data
+        if body.trigger == "automatic":  # only for the people the card refreshes for, with the card's own action
+            if not bot_connector.refreshes_for(card, body.as_):
+                raise HTTPException(400, "this card doesn't refresh for this person")
+            action = bot_connector.refresh_of(card)["action"]
+            verb, data = action.get("verb") or "", action.get("data") if isinstance(action.get("data"), dict) else {}
+        elif not verb:
+            raise HTTPException(400, "a button needs a verb")
+        if not bot_url:
+            raise HTTPException(503, "Max is not connected")
+        activity = bot_connector.build_card_invoke(conn, msg, body.as_, verb, data, body.trigger, service_url)
+        status, answer = await bot_connector.invoke(bot_url, activity)
+        if status == 0:
+            raise HTTPException(502, "Max is not reachable")
+        code = answer.get("statusCode") if isinstance(answer, dict) else None
+        if not 200 <= status < 300 or code != 200:  # Max's error (or an HTTP error): passed on as it is
+            return JSONResponse(answer if isinstance(answer, dict) else {"detail": "Max didn't answer"},
+                                status_code=code if isinstance(code, int) and code >= 400 else status if status >= 400 else 502)
+        kind = {bot_connector.CARD: dict, "application/vnd.microsoft.activity.message": str}.get(answer.get("type"))
+        if kind is None or not isinstance(answer.get("value"), kind):
+            raise HTTPException(502, f"Max answered with an unknown type {answer.get('type')!r}")
+        return answer
 
     @app.get("/api/links")
     async def open_link(url: str, as_: str = Query(alias="as")):

@@ -54,6 +54,7 @@ Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
 | `docs/plans/step-0.md` | Step 0 plan and results |
 | `docs/plans/step-1.md`, `step-2.md`, ... | One file per build step: plan, results, review fixes, known gaps |
 | `docs/plans/14-avatar.md` | Max's character + the chat animation moments (agreed 27 Nov) |
+| `docs/plans/15-agent-frame.md` | **The agent frame: what exists and what each next step adds** |
 | `docs/plans/README.md` | Map of the plans folder: numbered files in reading order + one `pictures/` folder |
 | `docs/research/` | All research reports (Teams access, storage, AI stack, app stack, prototype review, knowledge/RAG, tools, competitors, memory) |
 
@@ -106,8 +107,11 @@ Notes:
   `296384397+karthi-ai-engineer@users.noreply.github.com`; check it on a new clone). Old commits under the company
   account stay as they are (Karthi, 27 Nov).
 - **Karthi wants to play with examples** in the simulated Teams to check everything (`python run.py start`).
-- **Next: Step 6** of `docs/plans/12-build-plan.md`: cards (Stop, approvals, Continue, cards updating in place) and
-  follow-ups without @Max. A card visual design pass comes first. Write `docs/plans/step-6.md` and get Karthi's OK.
+- **Step 6 in progress** (branch `step-6`, on `step-5`): **6a DONE** (cards work: Working + Stop, Continue, per-person
+  buttons, first click wins, expiry; all tests pass). **Next: 6b** = approvals (`post_message` into another place) +
+  follow-ups without @Max. Plan + progress: `docs/plans/step-6.md`. Where the agent frame stands: `15-agent-frame.md`.
+- Today's AI request limit was raised to 2,000 in `data/limits.toml` (local, not in git) so Karthi could try the cards;
+  the default (1,000) applies again when that file is removed.
 - Try Step 5: `python run.py start`, open http://localhost:5100, play Rachitaa, ask in Sales > Big accounts
   "@Max what's Northwind's order number?"; hover [1]; 👍. Ask Max in your 1:1 chat as Prince and as Rachitaa about
   the GPU budget (only Prince gets it). Step 4's search page: Max → Knowledge.

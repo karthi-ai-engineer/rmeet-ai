@@ -83,6 +83,8 @@ export interface Message {
   feedback?: boolean; // real mode: only when Max asked for 👍/👎
   real?: boolean;      // from the server (👍/👎 really reach Max)
   myReaction?: "like" | "dislike" | null;
+  card?: object;    // real mode: Max's Adaptive Card in this message
+  version?: string; // real mode: changes when the message is updated (the card is asked for again)
 }
 
 export interface Thread {

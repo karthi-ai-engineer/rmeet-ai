@@ -45,8 +45,9 @@ import {
   ThumbLike16Regular,
 } from "@fluentui/react-icons";
 import { PEOPLE, TEAMS, THREADS, type Message, type PersonId, type Thread } from "./mock";
-import { ApiError, SHOWCASE, api, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
-import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, OpenLinkContext, RichText, flashMessage, flashTarget, personName, setDirectory, toSources } from "./ui";
+import { ApiError, SHOWCASE, api, cardOf, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
+import { LiveCard, TeamsIdContext } from "./LiveCard";
+import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, OpenLinkContext, RichText, flashMessage, flashTarget, personName, setDirectory, toSources, useStayAtBottom } from "./ui";
 import { ChatScreen, type NavTarget } from "./ChatScreen";
 import { ChannelFiles, FilesTab, PlansTab } from "./ChannelTabs";
 import { CalendarScreen } from "./CalendarScreen";
@@ -149,7 +150,7 @@ const useStyles = makeStyles({
 // server messages in the shape the screens use
 const toMessage = (m: ApiMessage): Message => ({ id: m.id, author: m.author, time: postTime(m.created_at), at: m.created_at, text: m.text,
   edited: !!m.edited_at, aiLabel: !!m.ai_label, feedback: !!m.feedback, sources: toSources(m.citations), real: true,
-  myReaction: m.my_reaction });
+  myReaction: m.my_reaction, card: cardOf(m), version: m.edited_at ?? m.created_at });
 /** A live copy replaces the shown one; live events don't say which thumb you pressed, so that is kept. */
 const replaced = (old: Message, msg: Message): Message => ({ ...msg, myReaction: msg.myReaction ?? old.myReaction });
 const toThread = (t: ApiThread): Thread => ({ id: t.id, channelId: t.where_id, post: toMessage(t), replies: t.replies.map(toMessage) });
@@ -170,7 +171,7 @@ function mergeLive(ts: Thread[], m: ApiMessage): Thread[] {
   });
 }
 
-function MessageView({ m, isReply, me }: { m: Message; isReply?: boolean; me: PersonId }) {
+function MessageView({ m, isReply, me, dark }: { m: Message; isReply?: boolean; me: PersonId; dark: boolean }) {
   const s = useStyles();
   const isMax = m.author === "max";
   const person = PEOPLE.find((p) => p.id === m.author);
@@ -184,9 +185,14 @@ function MessageView({ m, isReply, me }: { m: Message; isReply?: boolean; me: Pe
           <Text weight="semibold" className={isMax ? s.maxName : undefined}>{personName(m.author)}</Text>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{m.time}</Text>
           {isMax && (m.aiLabel ?? true) && <Badge appearance="tint" color="informative" size="small" className={s.aiTag}>AI generated</Badge>}
-          {m.edited && <Text size={200} italic>Edited</Text>}
+          {m.edited && !(isMax && m.card) && <Text size={200} italic>Edited</Text>}
         </div>
-        <RichText text={m.text} sources={m.sources} />
+        {m.text && <RichText text={m.text} sources={m.sources} />}
+        {m.card && m.real && (
+          <div style={{ marginTop: m.text ? 8 : 4 }}>
+            <LiveCard me={me} messageId={m.id} card={m.card} version={m.version ?? m.id} dark={dark} />
+          </div>
+        )}
         <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? true) ? (m.real
           ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} />
           : (
@@ -200,7 +206,7 @@ function MessageView({ m, isReply, me }: { m: Message; isReply?: boolean; me: Pe
   );
 }
 
-function ThreadView({ t, me, onReply, maxTyping, focus }: { t: Thread; me: PersonId; onReply: (id: string, text: string) => Promise<boolean>; maxTyping?: boolean; focus?: { id: string; n: number } | null }) {
+function ThreadView({ t, me, onReply, maxTyping, focus, dark }: { t: Thread; me: PersonId; onReply: (id: string, text: string) => Promise<boolean>; maxTyping?: boolean; focus?: { id: string; n: number } | null; dark: boolean }) {
   const s = useStyles();
   const [open, setOpen] = useState(t.replies.length <= 2);
   useEffect(() => { // a link to one of the folded replies opens the thread
@@ -211,7 +217,7 @@ function ThreadView({ t, me, onReply, maxTyping, focus }: { t: Thread; me: Perso
   const send = async () => { if (draft.trim() && await onReply(t.id, draft.trim())) setDraft(""); }; // keep the text if it failed
   return (
     <div className={s.thread} data-testid="thread" data-thread-id={t.id}>
-      <MessageView m={t.post} me={me} />
+      <MessageView m={t.post} me={me} dark={dark} />
       {!open && t.replies.length > 1 && (
         <div className={s.moreReplies}>
           <Link onClick={() => setOpen(true)}>
@@ -220,7 +226,7 @@ function ThreadView({ t, me, onReply, maxTyping, focus }: { t: Thread; me: Perso
           </Link>
         </div>
       )}
-      {shown.map((r) => <MessageView key={r.id} m={r} me={me} isReply />)}
+      {shown.map((r) => <MessageView key={r.id} m={r} me={me} dark={dark} isReply />)}
       {maxTyping && (
         <div className={mergeClasses(s.msg, s.reply)} data-testid="typing" style={{ alignItems: "center" }}>
           <MaxAvatar size={28} />
@@ -356,6 +362,7 @@ export function App() {
     const el = feedRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [real, feedKey, threads]);
+  useStayAtBottom(feedRef, () => real && stickRef.current, [real, feedKey, threads]);
 
   const switchPerson = (id: PersonId) => {
     setMe(id);
@@ -446,6 +453,7 @@ export function App() {
   return (
     <FluentProvider theme={THEMES[themeName]} style={{ height: "100%" }}>
       <OpenLinkContext.Provider value={real ? openLink : null}>
+      <TeamsIdContext.Provider value={ready ? world!.me.teams_id ?? "" : ""}>
       <Toaster toasterId={toasterId} position="bottom" />
       <div className={s.root}>
         {/* 1. Simulator bar: never part of the Teams look */}
@@ -575,7 +583,7 @@ export function App() {
                         {day && day !== prev && (
                           <div className={s.dayDivider} data-testid="day-divider"><span>{day}</span></div>
                         )}
-                        <ThreadView t={t} me={me} onReply={addReply}
+                        <ThreadView t={t} me={me} onReply={addReply} dark={themeName !== "light"}
                           maxTyping={!!maxTyping && maxTyping.where === current.id && maxTyping.thread === t.id} focus={focus} />
                       </Fragment>
                     );
@@ -598,6 +606,7 @@ export function App() {
           </>}
         </div>
       </div>
+      </TeamsIdContext.Provider>
       </OpenLinkContext.Provider>
     </FluentProvider>
   );

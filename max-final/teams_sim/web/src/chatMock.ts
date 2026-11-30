@@ -19,6 +19,7 @@ export interface ChatMessage {
   feedback?: boolean; // real mode: 👍/👎 only when Max asked for them (mock-ups: every non-system Max message)
   real?: boolean;      // from the server (👍/👎 really reach Max)
   myReaction?: "like" | "dislike" | null;
+  version?: string; // real mode: changes when the message is updated (its card is asked for again)
 }
 
 export interface Chat {

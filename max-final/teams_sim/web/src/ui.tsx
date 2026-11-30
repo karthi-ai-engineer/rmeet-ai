@@ -438,3 +438,15 @@ export function flashTarget(selector: string, waitMs = 4000) {
 }
 
 export const flashMessage = (id: string) => flashTarget(`[data-msg-id="${CSS.escape(id)}"]`);
+
+/** A message list that is scrolled to the newest message stays there when something in it grows by itself (a card
+ *  Max refreshed for you, a note under a card), like Teams. `atBottom` says whether you are reading the newest. */
+export function useStayAtBottom(scroller: React.RefObject<HTMLElement | null>, atBottom: () => boolean, deps: unknown[]) {
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (atBottom()) el.scrollTop = el.scrollHeight; });
+    Array.from(el.children).forEach((c) => ro.observe(c));
+    return () => ro.disconnect();
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+}

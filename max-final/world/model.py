@@ -101,6 +101,13 @@ def problems(world: dict) -> list[str]:
         if who not in people:
             out.append(f"{what}: unknown person {who!r}")
 
+    for t in world["teams"]:
+        if not t.get("owners"):
+            out.append(f"team {t['id']}: needs at least one owner (Teams always has one)")
+        for o in t.get("owners") or []:
+            if o not in t["members"]:
+                out.append(f"team {t['id']}: owner {o} is not a member")
+
     for kind in ("people", "events", "facts", "files"):
         ids = [x["id"] for x in world[kind]]
         for dup in {i for i in ids if ids.count(i) > 1}:

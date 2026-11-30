@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from microsoft_teams.api import MessageActivityInput, TypingActivityInput
+from microsoft_teams.api import Attachment, MessageActivityInput, TypingActivityInput
 from microsoft_teams.api.models.entity.citation_entity import CitationAppearance
+
+from max.teams.cards import CARD
 
 # Teams' limits for citations (Bot Framework citation entity, checked 30 Nov 2026)
 MAX_CITATIONS = 20
@@ -52,3 +54,9 @@ def plain_activity(text: str) -> MessageActivityInput:
 
 def typing_activity() -> TypingActivityInput:
     return TypingActivityInput()
+
+
+def card_activity(card: dict, text: str = "") -> MessageActivityInput:
+    """A message that is (mostly) a card: Max's run cards (Working + Stop, Continue?, approvals)."""
+    msg = MessageActivityInput(text=text) if text else MessageActivityInput()
+    return msg.add_attachments(Attachment(content_type=CARD, content=card))

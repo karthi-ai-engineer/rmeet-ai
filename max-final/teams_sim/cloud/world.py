@@ -95,7 +95,7 @@ def fill(conn) -> None:
                          dept=p.get("dept", ""))
     store.add_person(conn, "max", "Max", "AI teammate", playable=False, is_bot=True, pos=99)
     for pos, t in enumerate(world["teams"]):
-        store.add_team(conn, t["id"], t["name"], pos, [*t["members"], "max"])  # Max is installed in every department
+        store.add_team(conn, t["id"], t["name"], pos, [*t["members"], "max"], t.get("owners", []))  # Max is installed in every department
         for cpos, c in enumerate(t["channels"]):
             private = [*c["private"], "max"] if c.get("private") else None  # the team lead added Max (setup)
             store.add_channel(conn, c["id"], t["id"], c["name"], cpos, private)

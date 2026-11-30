@@ -260,3 +260,116 @@ def test_file_links_open_the_file(client):
     assert client.get("/api/links", params={"as": "praga", "url": item}).json()["file_id"] == fid
     assert client.get("/api/links", params={"as": "rachitaa", "url": sp}).status_code == 403
     assert client.get("/api/links", params={"as": "praga", "url": "https://example.com/x"}).status_code == 404
+
+
+# ---------------------------------------------------------------- Step 6: card buttons and refreshes reach Max
+
+CARD_TYPE = "application/vnd.microsoft.card.adaptive"
+
+
+def working_card(asker: str) -> dict:
+    return {"type": "AdaptiveCard", "version": "1.5", "body": [{"type": "TextBlock", "text": "Working on it"}],
+            "refresh": {"action": {"type": "Action.Execute", "verb": "showRun", "data": {"run": "r7"}},
+                        "userIds": [bot_connector.user_id(asker)]}}
+
+
+def card_message(db, where="sync", asker="prince"):
+    return store.post(db, "max", "chat", where, "Reading 12 threads…",
+                      attachments=[{"contentType": CARD_TYPE, "content": working_card(asker)}])
+
+
+@pytest.fixture
+def with_card_max(tmp_path, monkeypatch):
+    """The simulator with a fake Max that answers card invokes with what the test sets in `answers`."""
+    sent, answers = [], []
+
+    async def fake_invoke(bot_url, activity):
+        sent.append(activity)
+        return answers.pop(0) if answers else (200, {"statusCode": 200, "type": CARD_TYPE, "value": {"type": "AdaptiveCard"}})
+
+    monkeypatch.setattr(bot_connector, "invoke", fake_invoke)
+    with TestClient(create_app(db_path=tmp_path / "teams_sim.db", bot_url="http://max.test/api/messages")) as c:
+        yield c, sent, answers
+
+
+def test_a_button_press_reaches_max_and_its_card_comes_back(with_card_max):
+    from microsoft_teams.api import AdaptiveCardInvokeActivity
+
+    client, sent, answers = with_card_max
+    mid = card_message(client.app.state.conn)["id"]
+    stopped = {"type": "AdaptiveCard", "version": "1.5", "body": [{"type": "TextBlock", "text": "Stopped by Prince"}]}
+    answers.append((200, {"statusCode": 200, "type": CARD_TYPE, "value": stopped}))
+    r = client.post("/api/card-action", json={"as": "prince", "message_id": mid, "verb": "stop", "data": {"run": "r7"}})
+    assert r.status_code == 200 and r.json() == {"statusCode": 200, "type": CARD_TYPE, "value": stopped}
+    a = sent[0]
+    assert a["name"] == "adaptiveCard/action" and a["replyToId"] == mid and a["from"]["name"] == "Prince"
+    assert a["value"] == {"action": {"type": "Action.Execute", "verb": "stop", "data": {"run": "r7"}}, "trigger": "manual"}
+    assert a["conversation"]["id"] == "19:sync@thread.v2"
+    AdaptiveCardInvokeActivity.model_validate(a)
+
+
+def test_a_message_answer_is_passed_back(with_card_max):
+    client, sent, answers = with_card_max
+    mid = card_message(client.app.state.conn)["id"]
+    answers.append((200, {"statusCode": 200, "type": "application/vnd.microsoft.activity.message",
+                          "value": "Only Prince or a team owner can stop this"}))
+    r = client.post("/api/card-action", json={"as": "praga", "message_id": mid, "verb": "stop"})
+    assert r.status_code == 200 and r.json()["value"] == "Only Prince or a team owner can stop this"
+    assert sent[0]["value"]["action"]["data"] == {}
+
+
+def test_the_automatic_refresh_uses_the_cards_own_action_and_only_for_its_people(with_card_max):
+    client, sent, _ = with_card_max
+    mid = card_message(client.app.state.conn, asker="rachitaa")["id"]
+    r = client.post("/api/card-action", json={"as": "rachitaa", "message_id": mid, "verb": "anything",
+                                              "data": {"x": 1}, "trigger": "automatic"})
+    assert r.status_code == 200
+    assert sent[0]["value"] == {"action": {"type": "Action.Execute", "verb": "showRun", "data": {"run": "r7"}},
+                                "trigger": "automatic"}
+    r = client.post("/api/card-action", json={"as": "prince", "message_id": mid, "trigger": "automatic"})
+    assert r.status_code == 400 and len(sent) == 1                       # Prince sees the base card
+    assert client.post("/api/card-action", json={"as": "prince", "message_id": mid, "verb": "x",
+                                                 "trigger": "sometimes"}).status_code == 400
+
+
+def test_max_errors_are_passed_on(with_card_max):
+    client, _, answers = with_card_max
+    mid = card_message(client.app.state.conn)["id"]
+    err = {"statusCode": 400, "type": "application/vnd.microsoft.error", "value": {"code": "BadRequest", "message": "expired"}}
+    answers += [(200, err), (500, None), (0, None), (200, {"statusCode": 200, "type": "text/plain", "value": "x"}),
+                (200, {"statusCode": 200, "type": CARD_TYPE, "value": "not a card"})]
+    press = lambda: client.post("/api/card-action", json={"as": "prince", "message_id": mid, "verb": "stop"})  # noqa: E731
+    r = press()
+    assert r.status_code == 400 and r.json() == err
+    assert press().status_code == 500
+    assert press().status_code == 502                                    # not reachable
+    assert press().status_code == 502 and press().status_code == 502     # answers Teams can't show
+
+
+def test_card_actions_only_for_people_who_can_see_the_message(with_card_max):
+    client, sent, _ = with_card_max
+    db = client.app.state.conn
+    mid = card_message(db, where="max-prince")["id"]
+    press = lambda who, m=mid: client.post("/api/card-action", json={"as": who, "message_id": m, "verb": "stop"})  # noqa: E731
+    assert press("praga").status_code == 403
+    assert press("max").status_code == 403
+    assert press("nobody").status_code == 404
+    assert press("prince", "999").status_code == 404
+    no_card = store.post(db, "max", "chat", "max-prince", "Just text")["id"]
+    persons = store.post(db, "prince", "chat", "max-prince", "hi",
+                         attachments=[{"contentType": CARD_TYPE, "content": working_card("prince")}])["id"]
+    assert press("prince", no_card).status_code == 400 and press("prince", persons).status_code == 400
+    assert client.post("/api/card-action", json={"as": "prince", "message_id": mid}).status_code == 400   # no verb
+    assert sent == []
+
+
+def test_card_actions_fail_clearly_when_max_is_not_there(client):
+    mid = card_message(client.app.state.conn)["id"]
+    assert client.post("/api/card-action", json={"as": "prince", "message_id": mid, "verb": "stop"}).status_code == 503
+
+
+def test_state_says_how_teams_knows_me(client):
+    me = client.get("/api/state", params={"as": "rachitaa"}).json()["me"]
+    assert me["teams_id"] == bot_connector.user_id("rachitaa")
+    owners = {t["id"]: t["owners"] for t in client.get("/api/state", params={"as": "rachitaa"}).json()["teams"]}
+    assert owners == {"planning": ["prince"], "sales": ["rachitaa"]}

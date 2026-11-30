@@ -96,7 +96,9 @@ TIMEOUT = 15_000
 @pytest.fixture(scope="session")
 def browser():
     with sync_playwright() as p:
-        b = p.chromium.launch(channel="msedge", headless=True)
+        # E2E_HEADED=1: watch the tests in a visible, slowed-down Edge window
+        headed = os.environ.get("E2E_HEADED") == "1"
+        b = p.chromium.launch(channel="msedge", headless=not headed, slow_mo=600 if headed else 0)
         yield b
         b.close()
 

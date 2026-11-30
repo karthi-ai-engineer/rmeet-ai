@@ -6,7 +6,7 @@ same shapes real Graph returns, from Max's point of view (an app: it sees only w
   GET /graph/v1.0/teams/{team}/channels                         channels Max can see (private ones it was added to)
   GET /graph/v1.0/teams/{team}/channels/{channel}/messages      root posts (paged: $top, @odata.nextLink)
   GET /graph/v1.0/teams/{team}/channels/{channel}/messages/{id}/replies
-  GET /graph/v1.0/teams/{team}/members | .../channels/{channel}/members
+  GET /graph/v1.0/teams/{team}/members | .../channels/{channel}/members      roles ["owner"] for team owners
   GET /graph/v1.0/chats | /chats/{chat}/messages | /chats/{chat}/members
   GET /graph/v1.0/teams/{team}/channels/{channel}/filesFolder
   GET /graph/v1.0/drives/{drive}/items/{item}[/children|/content|/versions|/versions/{v}/content]
@@ -26,7 +26,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from teams_sim.cloud import links, store
-from teams_sim.cloud.bot_connector import BOT_APP_ID, guid
+from teams_sim.cloud.bot_connector import BOT_APP_ID, TENANT_ID, guid
 
 MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -125,10 +125,13 @@ def make_router(conn) -> APIRouter:
             out["@odata.nextLink"] = str(request.url.include_query_params(**{"$top": top, "$skiptoken": skip + top}))
         return out
 
-    def members(pids: list[str]) -> dict:
+    def members(pids: list[str], owners: list[str] = ()) -> dict:
+        """conversationMember list; team owners have roles ["owner"], like real Graph."""
         people = [p for p in pids if p != "max"]
-        return {"value": [{"id": guid("member", p), "displayName": names().get(p, p), "userId": guid("user", p),
-                           "roles": []} for p in people]}
+        return {"value": [{"@odata.type": "#microsoft.graph.aadUserConversationMember", "id": guid("member", p),
+                           "displayName": names().get(p, p), "userId": guid("user", p),
+                           "email": f"{p}@thirdwave.example", "tenantId": TENANT_ID,
+                           "roles": ["owner"] if p in owners else []} for p in people]}
 
     def drive_item(f: dict) -> dict:
         ext = f["name"].rsplit(".", 1)[-1].lower()
@@ -169,12 +172,13 @@ def make_router(conn) -> APIRouter:
 
     @router.get("/teams/{team}/members")
     async def team_members(team: str):
-        return members(need_team(team)["members"])
+        t = need_team(team)
+        return members(t["members"], t["owners"])
 
     @router.get("/teams/{team}/channels/{channel}/members")
     async def channel_members(team: str, channel: str):
         _, c = need_channel(team, channel)
-        return members(store.members_of(conn, "channel", c["id"]))
+        return members(store.members_of(conn, "channel", c["id"]), store.owners_of(conn, "channel", c["id"]))
 
     @router.get("/teams/{team}/channels/{channel}/messages")
     async def channel_messages(team: str, channel: str, request: Request):

@@ -7,8 +7,10 @@ Everything it needs comes in as plain Python, so LangGraph (or a hand-written lo
                                      effort="low", max_requests=20))
 
 `act(name, args) -> str` runs the gates and the tool (max/agent/service.py). It may raise Halt to stop the loop
-(budget used up, loop guard, Stop). After a Halt for "budget" the model is asked once more, without tools, to answer
-with what it found so far (Step 6 turns this into the Continue card).
+(budget used up, the model asked for more steps, loop guard, Stop). For "budget" / "continue" the run either PAUSES
+(Loop.pause_on_budget: the Continue card; outcome.paused is the conversation so far, saved as JSON, and
+Loop(resume=...) goes on from it later, also after a restart) or wraps up at once: one more model call without tools
+answers with what was found (wrap_up).
 
 The model is reached through max/llm (LLM.chat): Pydantic AI talks to it via a FunctionModel adapter, so the AI
 usage meter, time limits, retries and the backup model work exactly as for every other AI call, on any provider.
@@ -18,7 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Awaitable, Callable
 
 from pydantic_ai import Agent, Tool, UsageLimits
@@ -32,12 +34,14 @@ from max.llm import LLM, ToolCall, ToolSpec, Turn
 
 log = logging.getLogger("max.agent")
 
-WRAP_UP = ("Stop using tools now ({reason}). Answer the question with what you have found so far, cite the sources "
-           "you used, say clearly what is still missing, and end with the STATUS line.")
+WRAP_UP = ("Stop using tools now: the budget for this question is used up. Answer the question with what you have "
+           "found so far, cite the sources you used, say clearly what is still missing, and end with the STATUS line.")
+CONTINUE_NOTE = "Your budget was refilled. Go on where you stopped: finish the task, then answer as before."
+NOT_RUN = "Not run: the budget was used up before this call. Call it again if you still need it."
 
 
 class Halt(Exception):
-    """Raised by `act` to end the loop. reason: budget | loop | stopped."""
+    """Raised by `act` to end the loop. reason: budget | continue (the model asked for more steps) | loop | stopped."""
 
     def __init__(self, reason: str, message: str = ""):
         super().__init__(message or reason)
@@ -53,6 +57,8 @@ class Loop:
     effort: str | None = None
     max_requests: int = 20            # a backstop; the real budget is enforced by `act`
     on_model: Callable[[int, dict], None] | None = None   # called after each model reply (ms, usage) for the audit
+    pause_on_budget: bool = False     # True: a used-up budget pauses the run (Continue card) instead of wrapping up
+    resume: list[Turn] | None = None  # go on from a paused run's conversation
 
 
 @dataclass
@@ -62,6 +68,7 @@ class Outcome:
     halt_message: str = ""
     model_calls: int = 0
     usage: list[dict] = field(default_factory=list)
+    paused: list[Turn] | None = None  # the conversation so far, when the run paused for a Continue card
 
 
 def _turns(messages: list[ModelMessage]) -> list[Turn]:
@@ -89,19 +96,49 @@ def _turns(messages: list[ModelMessage]) -> list[Turn]:
     return out
 
 
+def _messages(turns: list[Turn]) -> list[ModelMessage]:
+    """Our neutral turns back into Pydantic AI's history (to continue a paused run)."""
+    out: list[ModelMessage] = []
+    parts: list = []
+    for t in turns:
+        if t.role == "assistant":
+            if parts:
+                out.append(ModelRequest(parts=parts))
+                parts = []
+            body: list = [TextPart(t.text)] if t.text else []
+            body += [ToolCallPart(c.name, c.args, tool_call_id=c.id, provider_details=c.meta or None) for c in t.tool_calls]
+            out.append(ModelResponse(parts=body or [TextPart("")]))
+        elif t.role == "tool":
+            parts.append(ToolReturnPart(t.name, t.text, tool_call_id=t.tool_call_id))
+        else:
+            parts.append(UserPromptPart(t.text))
+    if parts:
+        out.append(ModelRequest(parts=parts))
+    return out
+
+
+def turns_to_json(turns: list[Turn]) -> list[dict]:
+    return [asdict(t) for t in turns]
+
+
+def turns_from_json(data: list[dict]) -> list[Turn]:
+    return [Turn(d["role"], d.get("text", ""), [ToolCall(**c) for c in d.get("tool_calls") or []],
+                 d.get("tool_call_id", ""), d.get("name", "")) for d in data]
+
+
 async def run_loop(llm: LLM, loop: Loop) -> Outcome:
+    """THINK ⇄ GATES ⇄ ACT until the model answers. A Halt stops it: "loop" / "stopped" end the run; "budget" /
+    "continue" either pause it (loop.pause_on_budget: outcome.paused holds the conversation, see resume_turns) or wrap
+    up at once with what was found."""
     outcome = Outcome(text="")
-    seen: list[Turn] = []                 # the conversation as the model last saw it (for the wrap-up)
+    seen: list[Turn] = []                 # the conversation as the model last saw it
     specs = [ToolSpec(n, d, s) for n, d, s in loop.tools]
 
     async def think(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         turns = _turns(messages)
         seen[:] = turns
         reply = await llm.chat(turns, tools=specs, system=info.instructions or loop.system, effort=loop.effort)
-        outcome.model_calls += 1
-        outcome.usage.append({"model": reply.model, **reply.usage})
-        if loop.on_model:
-            loop.on_model(reply.ms, {"model": reply.model, **reply.usage})
+        _count(outcome, loop, reply)
         parts: list = [TextPart(reply.text)] if reply.text else []
         parts += [ToolCallPart(c.name, c.args, tool_call_id=c.id, provider_details=c.meta or None) for c in reply.tool_calls]
         seen.append(Turn("assistant", reply.text, list(reply.tool_calls)))
@@ -109,7 +146,7 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
                              usage=RequestUsage(input_tokens=int(reply.usage.get("in", 0)),
                                                 output_tokens=int(reply.usage.get("out", 0))))
 
-    done: dict[str, str] = {}             # results of tools that ran, by name + arguments (for the wrap-up)
+    done: dict[str, str] = {}             # results of tools that ran, by name + arguments
 
     def make_tool(name: str, description: str, schema: dict) -> Tool:
         async def run_tool(**kwargs) -> str:
@@ -120,34 +157,52 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
 
     agent = Agent(FunctionModel(think, model_name="max"), instructions=loop.system,
                   tools=[make_tool(*t) for t in loop.tools], retries=2)
+    history = _messages(loop.resume) if loop.resume else None
+    prompt = CONTINUE_NOTE if loop.resume else loop.prompt
     try:
-        result = await agent.run(loop.prompt, usage_limits=UsageLimits(request_limit=loop.max_requests))
+        result = await agent.run(prompt, message_history=history,
+                                 usage_limits=UsageLimits(request_limit=loop.max_requests))
         outcome.text = str(result.output or "")
         return outcome
     except Halt as h:
         outcome.halted, outcome.halt_message = h.reason, str(h)
-        if h.reason != "budget":
+        if h.reason not in ("budget", "continue"):
             return outcome
-        reason = "the step, time or cost budget for this question is used up"
     except UsageLimitExceeded:
-        outcome.halted, reason = "budget", "the step budget for this question is used up"
+        outcome.halted = "budget"
 
-    # Wrap up: the open tool calls get their result if they ran before the stop, else "not run"; then one last
-    # model call without tools.
-    turns = list(seen)
+    turns = _close_open_calls(list(seen), done)
+    if loop.pause_on_budget:
+        outcome.paused = turns
+        return outcome
+    return await wrap_up(llm, loop, turns, outcome)
+
+
+def _close_open_calls(turns: list[Turn], done: dict[str, str]) -> list[Turn]:
+    """The last round of tool calls gets its results: what ran before the stop keeps its result; the rest 'not run'."""
     last = turns[-1] if turns and turns[-1].role == "assistant" else None
     answered = {t.tool_call_id for t in turns if t.role == "tool"}
     if last:
         for c in last.tool_calls:
             if c.id not in answered:
-                result = done.get(c.name + json.dumps(c.args, sort_keys=True, default=str),
-                                  "Not run: the budget is used up.")
+                result = done.get(c.name + json.dumps(c.args, sort_keys=True, default=str), NOT_RUN)
                 turns.append(Turn("tool", result, tool_call_id=c.id, name=c.name))
-    turns.append(Turn("user", WRAP_UP.format(reason=reason)))
-    reply = await llm.chat(turns, tools=specs, system=loop.system, effort=loop.effort, no_calls=True)
+    return turns
+
+
+async def wrap_up(llm: LLM, loop: Loop, turns: list[Turn], outcome: Outcome | None = None) -> Outcome:
+    """One last model call without tools: answer with what was found so far."""
+    outcome = outcome or Outcome(text="", halted="budget")
+    specs = [ToolSpec(n, d, s) for n, d, s in loop.tools]
+    reply = await llm.chat(turns + [Turn("user", WRAP_UP)], tools=specs, system=loop.system, effort=loop.effort,
+                           no_calls=True)
+    _count(outcome, loop, reply)
+    outcome.text = reply.text
+    return outcome
+
+
+def _count(outcome: Outcome, loop: Loop, reply) -> None:
     outcome.model_calls += 1
     outcome.usage.append({"model": reply.model, **reply.usage})
     if loop.on_model:
         loop.on_model(reply.ms, {"model": reply.model, **reply.usage})
-    outcome.text = reply.text
-    return outcome

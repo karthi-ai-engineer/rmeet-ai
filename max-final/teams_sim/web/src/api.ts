@@ -8,9 +8,9 @@ export const SHOWCASE = ["demo", "fresh", "step"].some((p) => new URLSearchParam
 
 // ---------------------------------------------------------------- shapes (as the server sends them)
 
-export interface ApiPerson { id: string; name: string; role: string; is_bot: number }
+export interface ApiPerson { id: string; name: string; role: string; is_bot: number; teams_id?: string } // teams_id: "29:…" (only `me`)
 export interface ApiChannel { id: string; team_id: string; name: string; private: number; pos: number }
-export interface ApiTeam { id: string; name: string; members: string[]; channels: ApiChannel[] }
+export interface ApiTeam { id: string; name: string; members: string[]; owners: string[]; channels: ApiChannel[] }
 export interface ApiChat { id: string; kind: "max" | "group" | "oneToOne"; title: string | null; members: string[] }
 export interface World { me: ApiPerson; people: ApiPerson[]; directory: Record<string, string>; teams: ApiTeam[]; chats: ApiChat[] }
 
@@ -21,6 +21,16 @@ export interface ApiFile { id: string; name: string; place: string; version: num
 /** One of Max's citations (Teams' citation entity): the [n] marker in the text, the card it opens, the exact spot. */
 export interface ApiCitation { n: number; title: string; abstract: string; url: string | null; keywords: string[] }
 export type Reaction = "like" | "dislike";
+
+/** Max's answer to a card button or refresh (Teams' adaptiveCard/action invoke response): a card shown in place of
+ *  this one (to this person only), or a short message Teams shows under the card. */
+export type CardActionResponse =
+  | { statusCode: 200; type: "application/vnd.microsoft.card.adaptive"; value: object }
+  | { statusCode: 200; type: "application/vnd.microsoft.activity.message"; value: string };
+export const CARD_TYPE = "application/vnd.microsoft.card.adaptive";
+/** A message's Adaptive Card (the first one), if it has one. */
+export const cardOf = (m: { attachments: { contentType?: string; content?: object }[] }) =>
+  m.attachments.find((a) => a.contentType === CARD_TYPE && a.content)?.content;
 
 export interface ApiMessage {
   id: string;
@@ -112,6 +122,9 @@ export const api = {
   /** Teams' default feedback form: the server hands it to Max (invoke message/submitAction). */
   feedback: (body: { as: string; message_id: string; reaction: Reaction; text: string }) =>
     call<{ message_id: string; reaction: Reaction }>("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  /** A card button (trigger "manual") or a card refreshing for this person ("automatic"): Teams' invoke to Max. */
+  cardAction: (body: { as: string; message_id: string; verb?: string; data?: Record<string, unknown>; trigger: "manual" | "automatic" }) =>
+    call<CardActionResponse>("/api/card-action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   /** Where a link points, if `me` may open it (403 = no access, 404 = not in this Teams). */
   link: (me: string, url: string) => call<LinkTarget>(`/api/links?url=${encodeURIComponent(url)}&${as(me)}`),
   reset: () => call<{ ok: boolean }>("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),

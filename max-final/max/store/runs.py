@@ -104,3 +104,31 @@ def feedback(conn, message_id: str | None = None) -> list[dict]:
     else:
         rows = conn.execute("SELECT * FROM feedback ORDER BY seq")
     return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------- Step 6: continuing later
+
+def set_incoming(conn, run_id: str, incoming: dict) -> None:
+    conn.execute("UPDATE runs SET incoming = ? WHERE id = ?", (json.dumps(incoming, ensure_ascii=False), run_id))
+
+
+def incoming(conn, run_id: str) -> dict | None:
+    r = conn.execute("SELECT incoming FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return json.loads(r["incoming"]) if r and r["incoming"] else None
+
+
+def pause(conn, run_id: str, saved: dict, *, steps: int, cost_usd: float) -> None:
+    """The run waits for Continue: its conversation with the model and its sources are kept (survives a restart)."""
+    conn.execute("UPDATE runs SET state = 'waiting_continue', paused = ?, steps = ?, cost_usd = ? WHERE id = ?",
+                 (json.dumps(saved, ensure_ascii=False), steps, round(cost_usd, 6), run_id))
+
+
+def paused(conn, run_id: str) -> dict | None:
+    r = conn.execute("SELECT paused FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return json.loads(r["paused"]) if r and r["paused"] else None
+
+
+def set_state(conn, run_id: str, state: str, error: str | None = None) -> None:
+    ended = ", ended_at = ?" if state in ("done", "failed", "stopped", "expired") else ""
+    args = [state, error] + ([_now()] if ended else []) + [run_id]
+    conn.execute(f"UPDATE runs SET state = ?, error = COALESCE(?, error){ended} WHERE id = ?", args)

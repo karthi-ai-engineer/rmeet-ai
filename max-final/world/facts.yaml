@@ -58,6 +58,7 @@ teams:
   - id: planning
     name: Product Planning
     members: [prince, rachitaa, karthi, kenji, sven, aiko, lena]
+    owners: [prince]                 # team owners (Teams' owner role)
     channels:
       - {id: pp-general, name: General}
       - {id: pp-models,  name: New models}
@@ -66,12 +67,14 @@ teams:
   - id: procurement
     name: Procurement
     members: [praga, mei, lena]
+    owners: [praga]
     channels:
       - {id: pr-general,   name: General}
       - {id: pr-suppliers, name: Suppliers}
   - id: sales
     name: Sales
     members: [rachitaa, omar]
+    owners: [rachitaa]
     channels:
       - {id: sa-general,  name: General}
       - {id: sa-accounts, name: Big accounts}

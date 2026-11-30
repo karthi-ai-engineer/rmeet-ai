@@ -790,6 +790,18 @@ async def list_people(run: Run, args: PeopleArgs) -> ToolResult:
     return ToolResult("\n".join(lines), [src.sid])
 
 
+class MoreStepsArgs(BaseModel):
+    reason: str = Field(min_length=1, max_length=300, description="Why this needs more steps")
+    done_so_far: str = Field(min_length=1, max_length=500, description="What you have done so far, in one or two lines")
+
+
+@tool("L1")
+async def ask_for_more_steps(run: Run, args: MoreStepsArgs) -> ToolResult:
+    """When the task is clearly bigger than your budget (many threads or files to read): ask the person whether to
+    continue. They see what you've done so far and can say Continue or 'post what you have'."""
+    return ToolResult("Asked.")   # never runs: the run pauses for the Continue card before (service.act)
+
+
 def specs(task_type: str) -> list[tuple[str, str, dict]]:
     """(name, description, input schema) of the tools for this task type: what the model is offered."""
     return [(t.name, t.description, schema(t)) for t in for_task(task_type)]

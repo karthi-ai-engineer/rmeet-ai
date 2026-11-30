@@ -11,6 +11,7 @@ The script, like a careful model would do it:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import threading
@@ -19,6 +20,7 @@ import time
 import uvicorn
 from fastapi import FastAPI, Request
 
+SLOW_S = 7                     # "slowly" in a question: each model turn takes this long (longer than the 5 s card delay)
 GREETING = re.compile(r"^\s*(@max\s*)?(hi|hello|hey)\b", re.I)
 
 
@@ -46,8 +48,18 @@ def reply(body: dict) -> dict:
         return {"content": "ok"}
     name, text = _question(messages)
     results = [m for m in messages if m["role"] == "tool"]
+    last_user = next((m.get("content") or "" for m in reversed(messages) if m["role"] == "user"), "")
     if GREETING.match(text) and len(text.split()) <= 3:
         return {"content": f"Hi {name}, I'm Max 👋 Ask me anything about your team's chats and files.\nSTATUS: answered"}
+    if "budget was refilled" in last_user:                   # after Continue (Step 6)
+        return {"content": "Done: I went through everything you asked for.\nSTATUS: answered"}
+    if "budget for this question is used up" in last_user:   # "Stop here, post what you have"
+        return {"content": "Here is what I have so far: a first look only.\nSTATUS: partial"}
+    if re.search(r"\beverything\b", text, re.I) and not results:   # a big task: ask the person (Continue card)
+        return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
+                                                 "function": {"name": "ask_for_more_steps", "arguments": json.dumps(
+                                                     {"reason": "there are many threads to read",
+                                                      "done_so_far": "read the first 10 threads"})}}]}
     if not results and body.get("tool_choice") != "none":
         query = re.sub(r"^@max\s*", "", text, flags=re.I)[:200]
         return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
@@ -67,6 +79,8 @@ def make_app() -> FastAPI:
     async def chat(request: Request):
         body = await request.json()
         app.state.calls.append(body)
+        if body.get("tools") and "slowly" in json.dumps(body.get("messages", [])[:2]):   # a long task: Working card
+            await asyncio.sleep(SLOW_S)
         message = {"role": "assistant", **reply(body)}
         return {"choices": [{"message": message, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 100, "completion_tokens": 10}}

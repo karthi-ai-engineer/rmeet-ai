@@ -360,3 +360,88 @@ def test_the_feedback_invoke_is_what_teams_sends(db):
     parsed = ActivityTypeAdapter.validate_python(a)                    # the SDK routes it to its feedback handler
     assert isinstance(parsed, MessageSubmitActionInvokeActivity)
     assert parsed.value.action_value.reaction == "dislike"
+
+
+# ---------------------------------------------------------------- Step 6: conversation members, card invokes
+
+def test_conversation_members_are_the_people_of_the_place(client):
+    from microsoft_teams.api import TeamsChannelAccount
+
+    members = client.get("/v3/conversations/19:pp-pricing@thread.tacv2;messageid=123/members").json()
+    by_name = {m["name"]: m for m in members}
+    assert set(by_name) == {"Prince", "Rachitaa", "Karthi", "Kenji Mori", "Sven Lund", "Aiko Tanaka", "Lena Fischer"}
+    assert bc.BOT_ID not in {m["id"] for m in members}                          # the bot is never listed
+    kenji = next(m for m in members if m["name"].startswith("Kenji"))
+    assert kenji == {"id": bc.user_id("kenji"), "name": kenji["name"], "aadObjectId": bc.guid("user", "kenji"),
+                     "givenName": "Kenji", "surname": kenji["name"].split(" ", 1)[1], "email": "kenji@thirdwave.example",
+                     "userPrincipalName": "kenji@thirdwave.example", "tenantId": bc.TENANT_ID, "userRole": "user"}
+    assert TeamsChannelAccount.model_validate(kenji).aad_object_id == bc.guid("user", "kenji")   # the SDK reads it
+    # the same without a thread, a private channel, a group chat and the 1:1 chat
+    assert client.get("/v3/conversations/19:pp-pricing@thread.tacv2/members").json() == members
+    assert {m["name"] for m in client.get("/v3/conversations/19:pp-budget@thread.tacv2/members").json()} == {"Prince", "Karthi"}
+    assert {m["name"] for m in client.get("/v3/conversations/19:sync@thread.v2/members").json()} == {"Prince", "Praga", "Rachitaa"}
+    assert [m["name"] for m in client.get("/v3/conversations/a:max-praga/members").json()] == ["Praga"]
+
+
+def test_conversation_members_only_where_max_is(client):
+    assert client.get("/v3/conversations/19:prince-praga@thread.v2/members").status_code == 403   # Max not in it
+    assert client.get("/v3/conversations/19:nope@thread.tacv2/members").status_code == 404
+    assert client.get("/v3/conversations/garbage/members").status_code == 400
+
+
+def test_one_member_and_paged_members(client):
+    from microsoft_teams.api.models.conversation.paged_members_result import PagedMembersResult
+
+    conv = "19:pp-models@thread.tacv2"
+    assert client.get(f"/v3/conversations/{conv}/members/{bc.user_id('rachitaa')}").json()["name"] == "Rachitaa"
+    assert client.get(f"/v3/conversations/{conv}/members/{bc.guid('user', 'rachitaa')}").json()["name"] == "Rachitaa"
+    assert client.get(f"/v3/conversations/{conv}/members/{bc.user_id('praga')}").status_code == 404   # not in that team
+    everyone = client.get(f"/v3/conversations/{conv}/members").json()
+    pages, token = [], None
+    while True:
+        params = {"pageSize": 3, **({"continuationToken": token} if token else {})}
+        page = client.get(f"/v3/conversations/{conv}/pagedMembers", params=params).json()
+        PagedMembersResult.model_validate(page)
+        pages += page["members"]
+        token = page.get("continuationToken")
+        if not token:
+            break
+    assert pages == everyone and len(everyone) > 3
+    assert client.get(f"/v3/conversations/{conv}/pagedmembers").json()["members"] == everyone
+
+
+def stop_card(asker: str) -> dict:
+    return {"type": "AdaptiveCard", "version": "1.5", "body": [{"type": "TextBlock", "text": "Working on it"}],
+            "refresh": {"action": {"type": "Action.Execute", "verb": "refreshRun", "data": {"run": "r1"}},
+                        "userIds": [bc.user_id(asker)]}}
+
+
+def test_the_card_invoke_is_what_teams_sends(db):
+    from microsoft_teams.api import AdaptiveCardInvokeActivity
+
+    root = store.post(db, "prince", "channel", "pp-pricing", "@Max long task", mentions=["max"])
+    msg = store.post(db, "max", "channel", "pp-pricing", "", thread_id=root["id"],
+                     attachments=[{"contentType": bc.CARD, "content": stop_card("prince")}])
+    a = bc.build_card_invoke(db, msg, "rachitaa", "stop", {"run": "r1"}, "manual", SU)
+    assert a["type"] == "invoke" and a["name"] == "adaptiveCard/action" and a["replyToId"] == msg["id"]
+    assert a["value"] == {"action": {"type": "Action.Execute", "verb": "stop", "data": {"run": "r1"}}, "trigger": "manual"}
+    assert a["from"] == {"id": bc.user_id("rachitaa"), "name": "Rachitaa", "aadObjectId": bc.guid("user", "rachitaa")}
+    assert a["recipient"]["id"] == bc.BOT_ID and a["serviceUrl"] == SU and a["channelId"] == "msteams"
+    assert a["conversation"]["id"] == f"19:pp-pricing@thread.tacv2;messageid={root['id']}"
+    assert a["channelData"]["team"]["aadGroupId"] == bc.guid("team", "planning") and "text" not in a
+    parsed = AdaptiveCardInvokeActivity.model_validate(a)                  # the Teams SDK reads it
+    assert parsed.value.action.verb == "stop" and parsed.value.action.data == {"run": "r1"}
+    assert parsed.value.trigger == "manual" and parsed.from_.id == bc.user_id("rachitaa")
+    chat = store.post(db, "max", "chat", "max-praga", "", attachments=[{"contentType": bc.CARD, "content": stop_card("praga")}])
+    b = bc.build_card_invoke(db, chat, "praga", "refreshRun", {"run": "r1"}, "automatic", SU)
+    assert b["conversation"] == {"id": "a:max-praga", "conversationType": "personal", "tenantId": bc.TENANT_ID}
+    assert AdaptiveCardInvokeActivity.model_validate(b).value.trigger == "automatic"
+
+
+def test_who_a_card_refreshes_for(db):
+    card = stop_card("prince")
+    assert bc.refreshes_for(card, "prince") and not bc.refreshes_for(card, "rachitaa")
+    assert not bc.refreshes_for({"type": "AdaptiveCard"}, "prince")
+    assert not bc.refreshes_for({**card, "refresh": {"action": {"type": "Action.Submit"}, "userIds": [bc.user_id("prince")]}}, "prince")
+    assert bc.card_of({"attachments": [{"contentType": "image/png"}, {"contentType": bc.CARD, "content": card}]}) == card
+    assert bc.card_of({"attachments": []}) is None

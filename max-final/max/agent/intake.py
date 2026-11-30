@@ -33,6 +33,7 @@ class Incoming:
     channel_id: str | None = None     # channels: 19:...@thread.tacv2
     thread_root: str | None = None    # channels: the thread's first message id
     history: list[str] | None = None  # the conversation so far, when the caller already has it (answer tests)
+    asker_mri: str = ""               # the asker's Teams id (29:...): who sees a card's buttons
 
 
 @dataclass

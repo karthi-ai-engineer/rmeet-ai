@@ -92,6 +92,23 @@ def test_chats_and_members(client):
     assert {m["displayName"] for m in budget} == {"Prince", "Karthi"}      # who may see private content
 
 
+def test_team_owners_have_the_owner_role(client):
+    """Step 6: Stop is allowed for the asker or a team owner; Max learns the owners from Graph, like in real Teams."""
+    roles = lambda url: {m["displayName"]: m["roles"] for m in client.get(url).json()["value"]}  # noqa: E731
+    for team_name, owner in (("Product Planning", "Prince"), ("Procurement", "Praga"), ("Sales", "Rachitaa")):
+        team = team_id(client, team_name)
+        r = roles(f"{G}/teams/{team}/members")
+        assert r.pop(owner) == ["owner"] and all(v == [] for v in r.values()), team_name
+    team = team_id(client, "Product Planning")
+    pricing = roles(f"{G}/teams/{team}/channels/19:pp-pricing@thread.tacv2/members")
+    assert pricing["Prince"] == ["owner"] and pricing["Rachitaa"] == []
+    budget = roles(f"{G}/teams/{team}/channels/19:pp-budget@thread.tacv2/members")
+    assert budget == {"Prince": ["owner"], "Karthi": []}
+    assert all(v == [] for v in roles(f"{G}/chats/19:sync@thread.v2/members").values())  # chats have no team owners
+    m = client.get(f"{G}/teams/{team}/members").json()["value"][0]
+    assert m["@odata.type"] == "#microsoft.graph.aadUserConversationMember" and m["tenantId"] == bc.TENANT_ID
+
+
 def test_no_access_where_max_is_not(client):
     assert client.get(f"{G}/chats/19:prince-praga@unq.gbl.spaces/messages").status_code == 404
     assert client.get(f"{G}/teams/not-a-team/channels").status_code == 404

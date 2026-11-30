@@ -35,6 +35,7 @@ answer_cost_usd = 0.02           # AI cost one answer may use (most cost under $
 conversation_messages = 20       # how many earlier messages of the thread / chat Max sees (for follow-ups)
 rerank = true                    # the AI picks the best 8 of the 40 best search hits (~$0.0005 each search)
 fact_check = true                # an extra AI check of answers with numbers or decisions before they are posted
+working_card_after_s = 5         # a "Working on it" card with Stop appears when an answer takes longer than this
 thinking = "low"                 # how hard the model thinks: off (as little as the model allows) | minimal | low | medium | high
 
 [world]

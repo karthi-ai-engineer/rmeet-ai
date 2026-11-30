@@ -22,14 +22,16 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 5  # simulator data can always be rebuilt: a new version simply starts from the start set
+SCHEMA_VERSION = 6  # simulator data can always be rebuilt: a new version simply starts from the start set
 
 SCHEMA = [
     """CREATE TABLE people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, is_bot INTEGER NOT NULL DEFAULT 0,
         playable INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL DEFAULT 0,
         dept TEXT NOT NULL DEFAULT '')""",  # dept = the department (Graph's user.department)  # playable = Karthi can play them
     "CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos INTEGER NOT NULL)",
-    "CREATE TABLE team_members (team_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (team_id, person_id))",
+    # owner = the team's owner role in Teams (may manage it; may also stop Max's work for others)
+    """CREATE TABLE team_members (team_id TEXT NOT NULL, person_id TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (team_id, person_id))""",
     """CREATE TABLE channels (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, name TEXT NOT NULL,
         private INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL)""",
     "CREATE TABLE channel_members (channel_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (channel_id, person_id))",
@@ -153,10 +155,10 @@ def everyone(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM people WHERE is_bot = 0 ORDER BY pos")]
 
 
-def add_team(conn, tid: str, name: str, pos: int, members: list[str]) -> None:
+def add_team(conn, tid: str, name: str, pos: int, members: list[str], owners: list[str] = ()) -> None:
     conn.execute("INSERT INTO teams VALUES (?, ?, ?)", (tid, name, pos))
     for p in members:
-        conn.execute("INSERT INTO team_members VALUES (?, ?)", (tid, p))
+        conn.execute("INSERT INTO team_members VALUES (?, ?, ?)", (tid, p, int(p in owners)))
 
 
 def add_channel(conn, cid: str, tid: str, name: str, pos: int, private_for: list[str] | None) -> None:
@@ -218,8 +220,9 @@ def teams_for(conn, pid: str) -> list[dict]:
             dict(c) for c in conn.execute("SELECT * FROM channels WHERE team_id = ? ORDER BY pos", (t["id"],))
             if _channel_visible(conn, pid, c)
         ]
-        members = [r[0] for r in conn.execute("SELECT person_id FROM team_members WHERE team_id = ?", (t["id"],))]
-        out.append({**dict(t), "channels": chans, "members": members})
+        rows = conn.execute("SELECT person_id, owner FROM team_members WHERE team_id = ?", (t["id"],)).fetchall()
+        out.append({**dict(t), "channels": chans, "members": [r[0] for r in rows],
+                    "owners": [r[0] for r in rows if r[1]]})
     return out
 
 
@@ -289,6 +292,14 @@ def file_exists(conn, fid: str) -> bool:
 def can_see_file(conn, pid: str, fid: str) -> bool:
     row = conn.execute("SELECT place FROM files WHERE id = ?", (fid,)).fetchone()
     return bool(row) and can_see(conn, pid, "channel", row["place"])
+
+
+def owners_of(conn, kind: str, where: str) -> list[str]:
+    """The team owners of a channel's team (chats have none)."""
+    if kind != "channel":
+        return []
+    tid = channel(conn, where)["team_id"]
+    return [r[0] for r in conn.execute("SELECT person_id FROM team_members WHERE team_id = ? AND owner = 1", (tid,))]
 
 
 def max_chat_for(conn, pid: str) -> dict:

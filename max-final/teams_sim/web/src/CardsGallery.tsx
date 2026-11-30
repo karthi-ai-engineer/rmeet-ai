@@ -35,10 +35,26 @@ const useStyles = makeStyles({
       fontFamily: tokens.fontFamilyBase, fontSize: tokens.fontSizeBase300, fontWeight: tokens.fontWeightSemibold, padding: "5px 14px",
       borderRadius: tokens.borderRadiusMedium, border: `1px solid ${tokens.colorNeutralStroke1}`, cursor: "pointer",
       backgroundColor: tokens.colorNeutralBackground1, color: tokens.colorNeutralForeground1, minHeight: "32px",
+      transitionProperty: "background-color, opacity, transform", transitionDuration: tokens.durationFaster,
     },
-    "& .ac-pushButton:hover": { backgroundColor: tokens.colorNeutralBackground1Hover },
+    "& .ac-pushButton:hover:enabled": { backgroundColor: tokens.colorNeutralBackground1Hover },
     "& .ac-pushButton.style-positive, & .ac-pushButton.primary": {
       backgroundColor: tokens.colorBrandBackground, color: tokens.colorNeutralForegroundOnBrand, ...shorthands.borderColor(tokens.colorBrandBackground),
+    },
+    "& .ac-pushButton.style-positive:hover:enabled, & .ac-pushButton.primary:hover:enabled": { backgroundColor: tokens.colorBrandBackgroundHover },
+    "& .ac-pushButton.style-destructive": { color: tokens.colorPaletteRedForeground1 },
+    "& .ac-pushButton:active:enabled": { transform: "scale(0.98)" },
+    "& .ac-pushButton:focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: "1px" },
+    // while Max answers a button press (Teams: the buttons are disabled, a spinner sits on the pressed one)
+    "& .ac-pushButton:disabled": { cursor: "default", opacity: 0.55 },
+    "& .ac-pushButton.ac-busy": { opacity: 1, position: "relative", color: "transparent !important" },
+    "& .ac-pushButton.ac-busy::after": {
+      content: '""', position: "absolute", left: "50%", top: "50%", width: "14px", height: "14px", marginTop: "-9px", marginLeft: "-9px",
+      borderRadius: "50%", ...shorthands.border("2px", "solid", tokens.colorNeutralStroke1), borderTopColor: tokens.colorBrandForeground1,
+      animationName: { to: { transform: "rotate(360deg)" } }, animationDuration: "0.8s", animationIterationCount: "infinite", animationTimingFunction: "linear",
+    },
+    "& .ac-pushButton.style-positive.ac-busy::after, & .ac-pushButton.primary.ac-busy::after": {
+      ...shorthands.borderColor("rgba(255, 255, 255, 0.35)"), borderTopColor: tokens.colorNeutralForegroundOnBrand,
     },
     "& .ac-pushButton.expanded": { backgroundColor: tokens.colorNeutralBackground1Selected },
     "& .ac-input, & .ac-textInput": {
@@ -63,17 +79,26 @@ function simTiles(node: unknown): unknown {
   return node;
 }
 
-export function RenderedCard({ json, dark, onAction }: { json: object; dark: boolean; onAction?: (verb: string) => void }) {
+/** A pressed button: Action.Execute carries its verb and data (with the card's input values merged in, like Teams). */
+export interface CardActionInfo { type: string; verb: string; data: Record<string, unknown>; url?: string }
+
+export function RenderedCard({ json, dark, onAction, busy }: { json: object; dark: boolean; onAction?: (verb: string, action: CardActionInfo) => void; busy?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const actionRef = useRef(onAction);
   actionRef.current = onAction;
+  const pressed = useRef<HTMLElement | null>(null);
   const [tiles, setTiles] = useState<{ el: HTMLElement; moment: MaxMoment; size: number }[]>([]);
+  const key = JSON.stringify(json); // re-draw only when the card really changes (keeps what someone typed in it)
   useEffect(() => {
     const ac = new AC.AdaptiveCard();
     ac.hostConfig = new AC.HostConfig(teamsHostConfig(dark));
     ac.onExecuteAction = (action) => {
-      const verb = action instanceof AC.ExecuteAction ? action.verb ?? action.title ?? "" : action.title ?? "";
-      actionRef.current?.(verb);
+      const execute = action instanceof AC.ExecuteAction;
+      const verb = execute ? action.verb ?? action.title ?? "" : action.title ?? "";
+      const data = execute && action.data && typeof action.data === "object" ? action.data as Record<string, unknown> : {};
+      pressed.current = action.renderedElement ?? null;
+      const url = action instanceof AC.OpenUrlAction ? action.url : undefined;
+      actionRef.current?.(verb, { type: action.getJsonTypeName(), verb, data, url });
     };
     ac.parse(simTiles(json));
     const el = ac.render();
@@ -92,14 +117,25 @@ export function RenderedCard({ json, dark, onAction }: { json: object; dark: boo
       });
     }
     setTiles(found);
-  }, [json, dark]);
+  }, [key, dark]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // Teams: while the bot answers, the card's buttons can't be pressed; a spinner on the pressed one
+    const root = ref.current;
+    if (!root) return;
+    root.querySelectorAll<HTMLButtonElement>("button.ac-pushButton").forEach((b) => { b.disabled = !!busy; });
+    root.querySelectorAll<HTMLElement>(".ac-busy").forEach((b) => b.classList.remove("ac-busy"));
+    if (busy && pressed.current && root.contains(pressed.current)) {
+      pressed.current.classList.add("ac-busy");
+      pressed.current.setAttribute("aria-busy", "true");
+    } else root.querySelectorAll("[aria-busy]").forEach((b) => b.removeAttribute("aria-busy"));
+    root.setAttribute("aria-busy", busy ? "true" : "false");
+  }, [busy, key, dark]);
   return <><div ref={ref} />{tiles.map((t, i) => createPortal(<MaxMomentTile moment={t.moment} size={t.size} />, t.el, String(i)))}</>;
 }
 
 /** A card with Teams-like buttons and inputs (used in the gallery and inside chat messages). */
-export function CardFrame({ json, dark, onAction }: { json: object; dark: boolean; onAction?: (verb: string) => void }) {
+export function CardFrame({ json, dark, onAction, busy }: { json: object; dark: boolean; onAction?: (verb: string, action: CardActionInfo) => void; busy?: boolean }) {
   const s = useStyles();
-  return <div className={s.frame}><RenderedCard json={json} dark={dark} onAction={onAction} /></div>;
+  return <div className={s.frame} data-testid="card"><RenderedCard json={json} dark={dark} onAction={onAction} busy={busy} /></div>;
 }
 
 function MaxMessage({ children, time = "10:41", system }: { children: React.ReactNode; time?: string; system?: boolean }) {

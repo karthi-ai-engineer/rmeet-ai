@@ -16,6 +16,7 @@
 | `12-build-plan.md` | The coding steps in order, and what "R1 done" means | ✅ |
 | `13-ui-design.md` | UI design: theme, all screens, cards, Max's chat (pictures `ui-*.png`) | ✅ |
 | `14-avatar.md` | Max's avatar (identity), paused with 3 open questions | 🔄 |
+| `15-agent-frame.md` | **The agent frame**: which parts of the agent exist and which step adds the rest (start here to see where we are) | ✅ |
 | `step-0.md` | Coding step 0 (done). Later steps get their own `step-N.md` | ✅ |
 | `step-1.md` | Coding step 1: any AI provider + one limits file (done, reviewed; branch `step-1`) | ✅ |
 

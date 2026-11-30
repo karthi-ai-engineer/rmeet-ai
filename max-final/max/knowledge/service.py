@@ -125,6 +125,14 @@ class Knowledge:
             self.names.update({u["id"]: u.get("displayName", "") for u in people if u.get("id")})
         return self._directory[1]
 
+    async def team_owners(self, place_key: str | None) -> list[str]:
+        """The owners of the team a channel belongs to (Graph: members with the "owner" role). Chats: none."""
+        p = kn.place(self.conn, place_key) if place_key else None
+        if p is None or p["kind"] != "channel":
+            return []
+        return [m["userId"] async for m in self.graph.all(path("teams", p["team_id"], "members"))
+                if m.get("userId") and "owner" in (m.get("roles") or [])]
+
     async def live_members(self, place_key: str) -> list[str]:
         """Who is in a place NOW, asked from Teams (not Max's copy). Max's copy is updated when it changed."""
         p = kn.place(self.conn, place_key)

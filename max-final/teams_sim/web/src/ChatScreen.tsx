@@ -49,10 +49,11 @@ import {
 } from "@fluentui/react-icons";
 import { CHATS, maxChatFor, type Chat, type ChatMessage } from "./chatMock";
 import { PEOPLE, type PersonId } from "./mock";
-import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, RichText, personName, toSources } from "./ui";
+import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, RichText, personName, toSources, useStayAtBottom } from "./ui";
 import { CardFrame } from "./CardsGallery";
+import { LiveCard } from "./LiveCard";
 import { CARDS, SORRY_CARD, SORRY_RETRIED_CARD, celebrateCard, welcomeCard } from "./cards";
-import { api, chatTime, useLive, type ApiChat, type ApiMessage } from "./api";
+import { api, cardOf, chatTime, useLive, type ApiChat, type ApiMessage } from "./api";
 
 const useStyles = makeStyles({
   wrap: { display: "flex", flex: 1, minWidth: 0, minHeight: 0 },
@@ -323,13 +324,13 @@ const toChat = (c: ApiChat): Chat => ({
   members: c.members.filter((m) => m !== "max") as PersonId[], messages: [],
 });
 function toChatMessage(m: ApiMessage): ChatMessage {
-  const card = m.attachments.find((a) => a.contentType === "application/vnd.microsoft.card.adaptive")?.content;
+  const card = cardOf(m);
   return {
     id: m.id, author: m.author as PersonId | "max", ...chatTime(m.created_at), at: m.created_at, text: m.text,
     quote: m.quote ? { author: personName(m.quote.author), text: plain(m.quote.text) } : undefined,
     card: card ? { before: card } : undefined,
     system: !m.ai_label, feedback: !!m.feedback, // what Max marked, like Teams does
-    sources: toSources(m.citations), real: true, myReaction: m.my_reaction,
+    sources: toSources(m.citations), real: true, myReaction: m.my_reaction, version: m.edited_at ?? m.created_at,
   };
 }
 /** A new or changed message merged into a chat's messages (same id = replace, deleted = remove). */
@@ -414,7 +415,9 @@ function MessageRow({ m, me, first, onReply, latest, onPick, fb, onThumb, onCard
           )}
           {m.card && (
             <div style={{ marginTop: m.text ? 10 : 4 }}>
-              <CardFrame json={m.card.done && m.card.after ? m.card.after : m.card.before} dark={!!dark} onAction={(v) => onCard?.(m, v)} />
+              {m.real
+                ? <LiveCard me={me} messageId={m.id} card={m.card.before} version={m.version ?? m.id} dark={!!dark} onOther={(v) => onCard?.(m, v)} />
+                : <CardFrame json={m.card.done && m.card.after ? m.card.after : m.card.before} dark={!!dark} onAction={(v) => onCard?.(m, v)} />}
             </div>
           )}
           <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? !m.system) ? (m.real
@@ -628,9 +631,12 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
   const busy = active.kind === "max" && (real ? waitingIn === active.id || liveStream?.chatId === active.id : !!stream);
   const newMaxChat = active.kind === "max" && !active.messages.some((m) => m.author !== "max");
 
+  const atBottom = useRef(true); // reading the newest messages (cards that grow keep them in view)
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+    atBottom.current = true;
   }, [activeId, active.messages.length, showTyping, shownStream?.text, shownStream?.status]);
+  useStayAtBottom(scrollRef, () => atBottom.current, [activeId]);
 
   // real mode: load every chat's messages (the list shows the last one), then keep them up to date live
   const arrivedWhileLoading = useRef(new Map<string, ApiMessage[]>());
@@ -893,7 +899,8 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
           )}
         </div>
 
-        <div className={s.scroll} ref={scrollRef}>
+        <div className={s.scroll} ref={scrollRef}
+          onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
           <div className={s.inner}>
             {newMaxChat && <MaxIntro />}
             {active.messages.map((m) => {

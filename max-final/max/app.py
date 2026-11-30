@@ -65,8 +65,8 @@ class ContextOut:
     """How a run talks to Teams while answering: through the incoming message's context (its conversation,
     service address and thread)."""
 
-    def __init__(self, ctx: ActivityContext):
-        self.ctx = ctx
+    def __init__(self, ctx: ActivityContext, app: App | None = None):
+        self.ctx, self.app = ctx, app
 
     async def typing(self) -> None:
         await self.ctx.send(typing_activity())
@@ -75,9 +75,32 @@ class ContextOut:
         sent = await self.ctx.send(activity)
         return getattr(sent, "id", None)
 
+    async def update(self, message_id: str, activity) -> None:
+        activity.id = message_id                    # an activity with an id updates that message (Teams SDK)
+        await self.ctx.send(activity)
+
+    async def members(self) -> list[dict]:
+        a = self.ctx.activity
+        return await conversation_members(self.app, a.service_url or "", a.conversation.id)
+
+
+async def conversation_members(app: App | None, service_url: str, conversation: str) -> list[dict]:
+    """Teams' member list of a conversation (Bot Framework): Teams ids (29:...) with their directory (AAD) ids."""
+    if app is None:
+        return []
+    api = app.api.clone(service_url=service_url) if service_url and service_url.rstrip("/") != app.api.service_url else app.api
+    found = await api.conversations.get_members(conversation)
+    return [{"mri": m.id, "aad": getattr(m, "aad_object_id", None), "name": m.name} for m in found or []]
+
 
 class CaptureOut:
     """Answer tests: the answer is kept, nothing is sent to Teams."""
+
+    async def update(self, message_id: str, activity) -> None:
+        return None
+
+    async def members(self) -> list[dict]:
+        return []
 
     async def typing(self) -> None:
         return None
@@ -107,6 +130,13 @@ class ProactiveOut:
         sent = await send_or_update_activity(self.app.api, activity, ref)
         return getattr(sent, "id", None)
 
+    async def update(self, message_id: str, activity) -> None:
+        activity.id = message_id
+        await self.post(activity)
+
+    async def members(self) -> list[dict]:
+        return await conversation_members(self.app, self.run.get("service_url", ""), self.run["conversation"])
+
 
 def incoming_from(a: MessageActivity) -> Incoming:
     """The parts of a Teams message the agent needs."""
@@ -121,12 +151,13 @@ def incoming_from(a: MessageActivity) -> Incoming:
                     conversation_type=conv.conversation_type or "personal",
                     asker_id=a.from_.aad_object_id or a.from_.id, asker_name=a.from_.name or "",
                     team_id=getattr(team, "aad_group_id", None), channel_id=getattr(channel, "id", None),
-                    thread_root=root)
+                    thread_root=root, asker_mri=a.from_.id or "")
 
 
 def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
               answers: Answers | None = None) -> tuple[App, FastAPI, uvicorn.Server]:
     web = FastAPI(title="Max")
+    app_tasks: list[asyncio.Task] = []      # background loops started with the server (kept so they aren't lost)
 
     @web.get("/health")
     def health():
@@ -206,7 +237,7 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
                 knowledge.sync.expect_echo(sent.id)
             return
         # Teams wants the request answered quickly: the run happens in the background, answers come via the context
-        await answers.take(incoming_from(a), ContextOut(ctx), service_url=a.service_url or "",
+        await answers.take(incoming_from(a), ContextOut(ctx, app), service_url=a.service_url or "",
                            bot_id=a.recipient.id if a.recipient else "")
 
     @app.on_message_submit_feedback
@@ -231,11 +262,31 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
         log.info("feedback %s on %s", a.value.action_value.reaction, target)
 
     if answers is not None:
+        @app.on_card_action_execute
+        async def on_card(ctx):
+            """A click on one of Max's card buttons, or Teams asking for a person's own view of a card ("refresh").
+            Teams contract: Universal Actions (adaptiveCard/action); the answer is that person's updated card or a
+            short notice."""
+            from microsoft_teams.api import AdaptiveCardActionCardResponse, AdaptiveCardActionMessageResponse
+            from microsoft_teams.cards import AdaptiveCard
+
+            a = ctx.activity
+            action = a.value.action
+            data = action.data or {}
+            kind, payload = await answers.card_action(str(data.get("card") or ""), action.verb or "",
+                                                      a.from_.aad_object_id or a.from_.id, a.from_.name or "",
+                                                      ContextOut(ctx, app))
+            if kind == "card":
+                return AdaptiveCardActionCardResponse(value=AdaptiveCard.model_validate(payload))
+            return AdaptiveCardActionMessageResponse(value=str(payload))
+
         @web.on_event("startup")
         async def recover_runs():
-            n = await answers.recover(lambda run: ProactiveOut(app, run))
+            out_for = lambda run: ProactiveOut(app, run)  # noqa: E731
+            n = await answers.recover(out_for)
             if n:
                 log.info("%d unfinished run(s) from before the restart were stopped; the askers were told", n)
+            app_tasks.append(asyncio.create_task(answers.keep_expiring(out_for)))  # cards past their expiry
 
     return app, web, server
 

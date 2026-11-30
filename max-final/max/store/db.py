@@ -166,6 +166,29 @@ MIGRATIONS: list[list[str]] = [
             at         TEXT NOT NULL
         )""",
     ],
+    # 6: cards that work (Step 6): every card with buttons, who may press them, first click wins; paused runs
+    [
+        """CREATE TABLE cards (
+            id          TEXT PRIMARY KEY,
+            run_id      TEXT,
+            kind        TEXT NOT NULL,            -- working | continue | approval
+            state       TEXT NOT NULL,            -- open | done | expired
+            message_id  TEXT,                     -- the Teams message that shows it
+            conversation TEXT NOT NULL,
+            allowed     TEXT NOT NULL DEFAULT '[]', -- JSON: AAD ids who may press the buttons
+            allowed_mri TEXT NOT NULL DEFAULT '[]', -- JSON: their Teams ids (29:...), for the card's per-person view
+            data        TEXT NOT NULL DEFAULT '{}', -- JSON: what the card shows
+            expires_at  TEXT,
+            done_by     TEXT,
+            done_name   TEXT,
+            done_verb   TEXT,
+            done_at     TEXT,
+            created_at  TEXT NOT NULL
+        )""",
+        "CREATE INDEX cards_open ON cards (state, expires_at)",
+        "ALTER TABLE runs ADD COLUMN incoming TEXT",       # JSON: the question as Max got it (to continue later)
+        "ALTER TABLE runs ADD COLUMN paused TEXT",         # JSON: the conversation with the model so far
+    ],
 ]
 
 

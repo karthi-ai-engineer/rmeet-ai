@@ -92,6 +92,7 @@ class Agent(_Section):
     rerank: bool
     fact_check: bool
     thinking: str = Field(pattern=r"^(off|minimal|low|medium|high)$")
+    working_card_after_s: float = Field(ge=0)
 
 
 class Limits(_Section):

@@ -4,10 +4,15 @@ Python) can't tell it from real Teams:
 
   to Max     POST {bot_url} with an "activity" (the same JSON Teams sends: sender, conversation, mentions, ...)
              POST {bot_url} with an "invoke" message/submitAction when someone sends 👍/👎 on Max's answer
+             POST {bot_url} with an "invoke" adaptiveCard/action when someone presses a card button (Action.Execute)
+                  or views a card that refreshes for them (refresh.userIds); Max answers with the card to show
   from Max   POST   /v3/conversations/{conversation}/activities          new message / typing / streaming
              POST   /v3/conversations/{conversation}/activities/{id}     reply (older SDK style)
              PUT    /v3/conversations/{conversation}/activities/{id}     edit Max's own message
              DELETE /v3/conversations/{conversation}/activities/{id}     delete Max's own message
+             GET    /v3/conversations/{conversation}/members             who is in it (people, not Max)
+             GET    /v3/conversations/{conversation}/pagedmembers        the same, in pages (pageSize, continuationToken)
+             GET    /v3/conversations/{conversation}/members/{user id}   one person
 
 Like real Teams (without extra permissions), Max gets every message in its own 1:1 chats, and in channels and group
 chats only messages that @mention it. Conversation ids look like Teams ids:
@@ -144,17 +149,76 @@ def build_feedback_invoke(conn, msg: dict, pid: str, reaction: str, text: str, s
     return activity
 
 
-async def send_invoke(bot_url: str, activity: dict) -> int:
-    """POST an invoke and wait for the bot's answer, like Teams (0 = not reachable)."""
+CARD = "application/vnd.microsoft.card.adaptive"
+TRIGGERS = ("manual", "automatic")
+
+
+def card_of(msg: dict) -> dict | None:
+    """The message's Adaptive Card (the first one), or None."""
+    for a in msg.get("attachments") or []:
+        if isinstance(a, dict) and a.get("contentType") == CARD and isinstance(a.get("content"), dict):
+            return a["content"]
+    return None
+
+
+def refresh_of(card: dict | None) -> dict | None:
+    """The card's automatic refresh: {"action": Action.Execute, "userIds": [...]} or None."""
+    r = (card or {}).get("refresh")
+    if isinstance(r, dict) and isinstance(r.get("action"), dict) and r["action"].get("type") == "Action.Execute":
+        return r
+    return None
+
+
+def refreshes_for(card: dict | None, pid: str) -> bool:
+    """Teams refreshes a card by itself only for the people listed in refresh.userIds (at most 60)."""
+    r = refresh_of(card)
+    return bool(r) and user_id(pid) in (r.get("userIds") or [])[:60]
+
+
+def build_card_invoke(conn, msg: dict, pid: str, verb: str, data: dict, trigger: str, service_url: str) -> dict:
+    """What Teams sends the bot when `pid` presses an Action.Execute button on the bot's card in `msg`
+    (trigger "manual"), or views a card that refreshes for them (trigger "automatic")."""
+    activity = build_activity(conn, {**msg, "author": pid, "mentions": [], "text": ""}, service_url)
+    for k in ("text", "textFormat"):
+        activity.pop(k)
+    now = store._now()
+    activity.update({
+        "type": "invoke", "name": "adaptiveCard/action", "id": f"c:{uuid.uuid4()}", "timestamp": now,
+        "localTimestamp": now, "replyToId": msg["id"],
+        "value": {"action": {"type": "Action.Execute", "verb": verb, "data": data}, "trigger": trigger},
+    })
+    return activity
+
+
+async def invoke(bot_url: str, activity: dict) -> tuple[int, object]:
+    """POST an invoke and wait for the bot's answer, like Teams: (HTTP status, JSON body or None). 0 = not reachable."""
     try:
         async with httpx.AsyncClient(timeout=INVOKE_TIMEOUT_S) as client:
             r = await client.post(bot_url, json=activity)
-        if r.status_code >= 300:
-            log.warning("Max answered %s to %s: %s", r.status_code, activity.get("name"), r.text[:200])
-        return r.status_code
     except httpx.HTTPError as e:
         log.warning("Max is not reachable at %s (%s)", bot_url, e.__class__.__name__)
-        return 0
+        return 0, None
+    if r.status_code >= 300:
+        log.warning("Max answered %s to %s: %s", r.status_code, activity.get("name"), r.text[:200])
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, None
+
+
+async def send_invoke(bot_url: str, activity: dict) -> int:
+    """POST an invoke and wait for the bot's answer, like Teams (0 = not reachable)."""
+    return (await invoke(bot_url, activity))[0]
+
+
+def member_account(conn, pid: str) -> dict:
+    """A person as the Bot Framework lists conversation members (TeamsChannelAccount)."""
+    p = store.person(conn, pid)
+    given, _, surname = p["name"].partition(" ")
+    mail = f"{pid}@thirdwave.example"  # the same address Graph gives (users/{id}.mail)
+    return {"id": user_id(pid), "name": p["name"], "aadObjectId": guid("user", pid), "givenName": given,
+            "surname": surname or None, "email": mail, "userPrincipalName": mail, "tenantId": TENANT_ID,
+            "userRole": "user"}
 
 
 async def deliver(conn, msg: dict, bot_url: str, service_url: str) -> None:
@@ -310,6 +374,37 @@ def make_router(conn, live, notifier=None) -> APIRouter:
         await live.send({"type": "update", "message": msg}, msg["where_kind"], msg["where_id"])
         await _note(msg, "updated")
         return {"id": mid}
+
+    def people_in(conv: str) -> list[str]:
+        """A conversation's members as Teams lists them for the bot: the people of the channel (any thread of it)
+        or chat, without the bot itself."""
+        kind, where, _ = place(conv)
+        return [p for p in store.members_of(conn, kind, where) if p != "max"]
+
+    @router.get("/v3/conversations/{conv}/members")
+    async def conversation_members(conv: str):
+        return [member_account(conn, p) for p in people_in(conv)]
+
+    @router.get("/v3/conversations/{conv}/members/{member}")
+    async def conversation_member(conv: str, member: str):
+        p = next((p for p in people_in(conv) if member in (user_id(p), guid("user", p))), None)
+        if p is None:
+            raise HTTPException(404, f"{member} is not a member of this conversation")
+        return member_account(conn, p)
+
+    @router.get("/v3/conversations/{conv}/pagedmembers")
+    @router.get("/v3/conversations/{conv}/pagedMembers")  # the Teams SDK's spelling
+    async def paged_members(conv: str, pageSize: int = 200, continuationToken: str | None = None):  # noqa: N803
+        everyone = people_in(conv)
+        try:
+            start = int(continuationToken or 0)
+        except ValueError:
+            raise HTTPException(400, "bad continuationToken")
+        size = max(1, min(pageSize, 500))
+        out: dict = {"members": [member_account(conn, p) for p in everyone[start:start + size]]}
+        if start + size < len(everyone):
+            out["continuationToken"] = str(start + size)
+        return out
 
     @router.delete("/v3/conversations/{conv}/activities/{mid}")
     async def delete_activity(conv: str, mid: str):
