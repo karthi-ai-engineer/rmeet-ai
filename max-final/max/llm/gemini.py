@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import re
+import uuid
 
 import httpx
 from google import genai
 from google.genai import errors, types
 
-from .backend import BackendError, Result
+from .backend import BackendError, Result, ToolCall, ToolSpec, Turn
 
 try:  # the SDK may use httpx or its fork httpx2, depending on what is installed
     import httpx2
@@ -79,6 +81,59 @@ def embed_contents(texts: list[str]) -> list:
     return [types.Content(parts=[types.Part(text=t)]) for t in texts]
 
 
+# Gemini 3 models sign their tool calls ("thought signature") and want the signature back with the conversation.
+# A call without one (e.g. one the backup model made) gets Google's documented placeholder instead.
+NO_SIGNATURE = b"skip_thought_signature_validator"
+OWN_ID = "max-"          # ids we made up for calls Gemini sent without one (never sent back to Gemini)
+EFFORT = {"off": "MINIMAL", "minimal": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH"}
+
+
+def _their_id(call_id: str) -> str | None:
+    return None if not call_id or call_id.startswith(OWN_ID) else call_id
+
+
+def chat_contents(turns: list[Turn]) -> list:
+    """Our neutral turns as Gemini contents. Tool results that follow each other go into ONE user content (Gemini
+    wants all answers to a set of parallel calls together)."""
+    out: list = []
+    results_at = -1                      # index of the content collecting the latest run of tool results
+    for t in turns:
+        if t.role == "tool":
+            part = types.Part(function_response=types.FunctionResponse(id=_their_id(t.tool_call_id), name=t.name,
+                                                                       response={"result": t.text}))
+            if results_at == len(out) - 1 and results_at >= 0:
+                out[-1].parts.append(part)
+            else:
+                out.append(types.Content(role="user", parts=[part]))
+                results_at = len(out) - 1
+        elif t.role == "assistant":
+            parts = [types.Part(text=t.text)] if t.text else []
+            for n, c in enumerate(t.tool_calls):
+                sig = c.meta.get("gemini_signature")
+                signature = base64.b64decode(sig) if sig else (NO_SIGNATURE if n == 0 else None)
+                parts.append(types.Part(function_call=types.FunctionCall(id=_their_id(c.id), name=c.name, args=c.args),
+                                        thought_signature=signature))
+            out.append(types.Content(role="model", parts=parts or [types.Part(text="")]))
+        else:
+            out.append(types.Content(role="user", parts=[types.Part(text=t.text)]))
+    return out
+
+
+def read_reply(resp) -> tuple[str, list[ToolCall]]:
+    """The answer text (thoughts left out) and the tool calls, from a Gemini response."""
+    texts, calls = [], []
+    cands = resp.candidates or []
+    parts = (cands[0].content.parts if cands and cands[0].content else None) or []
+    for n, part in enumerate(parts):
+        if part.function_call is not None:
+            fc = part.function_call
+            meta = {"gemini_signature": base64.b64encode(part.thought_signature).decode()} if part.thought_signature else {}
+            calls.append(ToolCall(id=fc.id or f"{OWN_ID}{uuid.uuid4().hex[:12]}", name=fc.name or "", args=dict(fc.args or {}), meta=meta))
+        elif part.text and not part.thought:
+            texts.append(part.text)
+    return "".join(texts), calls
+
+
 async def _call(coro):
     """Run an SDK call; its errors become our BackendError."""
     try:
@@ -107,6 +162,26 @@ class GeminiBackend:
         resp = await _call(self.client.aio.models.generate_content(model=model, contents=contents(prompt, images),
                                                                    config=config))
         return Result(text=resp.text or "", usage=usage_from(resp.usage_metadata))
+
+    async def chat(self, model: str, turns: list[Turn], system: str | None, tools: list[ToolSpec],
+                   max_output_tokens: int | None, timeout_s: float, effort: str | None = None,
+                   no_calls: bool = False) -> Result:
+        config = types.GenerateContentConfig(
+            system_instruction=system,
+            max_output_tokens=max_output_tokens,
+            http_options=types.HttpOptions(timeout=int(timeout_s * 1000)),
+            tools=[types.Tool(function_declarations=[
+                types.FunctionDeclaration(name=t.name, description=t.description, parameters_json_schema=t.parameters)
+                for t in tools])] if tools else None,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(mode="NONE"))
+            if tools and no_calls else None,
+            thinking_config=types.ThinkingConfig(thinking_level=EFFORT[effort]) if effort in EFFORT else None,
+        )
+        resp = await _call(self.client.aio.models.generate_content(model=model, contents=chat_contents(turns),
+                                                                   config=config))
+        text, calls = read_reply(resp)
+        return Result(text=text, usage=usage_from(resp.usage_metadata), tool_calls=calls)
 
     async def embed(self, model: str, texts: list[str], timeout_s: float, kind: str = "document"):
         config = types.EmbedContentConfig(http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))

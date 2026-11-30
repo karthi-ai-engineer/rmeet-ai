@@ -17,13 +17,17 @@ import {
   TabList,
   Text,
   Textarea,
-
+  Toast,
+  ToastTitle,
+  Toaster,
   makeStyles,
   mergeClasses,
   teamsDarkTheme,
   teamsHighContrastTheme,
   teamsLightTheme,
   tokens,
+  useId,
+  useToastController,
 } from "@fluentui/react-components";
 import {
   Alert24Regular,
@@ -41,8 +45,8 @@ import {
   ThumbLike16Regular,
 } from "@fluentui/react-icons";
 import { PEOPLE, TEAMS, THREADS, type Message, type PersonId, type Thread } from "./mock";
-import { SHOWCASE, api, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
-import { MAX_ORANGE, MaxAvatar, RichText, Sources, personName, setDirectory } from "./ui";
+import { ApiError, SHOWCASE, api, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
+import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, OpenLinkContext, RichText, flashMessage, flashTarget, personName, setDirectory, toSources } from "./ui";
 import { ChatScreen, type NavTarget } from "./ChatScreen";
 import { ChannelFiles, FilesTab, PlansTab } from "./ChannelTabs";
 import { CalendarScreen } from "./CalendarScreen";
@@ -128,7 +132,7 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground5, color: tokens.colorNeutralForeground2, cursor: "pointer",
   },
   sources: { marginTop: "8px", display: "flex", flexDirection: "column", gap: "2px", fontSize: tokens.fontSizeBase200 },
-  feedback: { display: "flex", gap: "4px", marginTop: "6px" },
+  feedback: { display: "flex", gap: "2px" },
   moreReplies: { padding: "6px 16px 6px 32px", borderTop: `1px solid ${tokens.colorNeutralStroke3}` },
   replyBox: { padding: "8px 16px 12px 32px", borderTop: `1px solid ${tokens.colorNeutralStroke3}` },
   compose: { padding: "12px 20px 16px", flexShrink: 0 },
@@ -144,7 +148,10 @@ const useStyles = makeStyles({
 
 // server messages in the shape the screens use
 const toMessage = (m: ApiMessage): Message => ({ id: m.id, author: m.author, time: postTime(m.created_at), at: m.created_at, text: m.text,
-  edited: !!m.edited_at, aiLabel: !!m.ai_label, feedback: !!m.feedback });
+  edited: !!m.edited_at, aiLabel: !!m.ai_label, feedback: !!m.feedback, sources: toSources(m.citations), real: true,
+  myReaction: m.my_reaction });
+/** A live copy replaces the shown one; live events don't say which thumb you pressed, so that is kept. */
+const replaced = (old: Message, msg: Message): Message => ({ ...msg, myReaction: msg.myReaction ?? old.myReaction });
 const toThread = (t: ApiThread): Thread => ({ id: t.id, channelId: t.where_id, post: toMessage(t), replies: t.replies.map(toMessage) });
 
 /** A live message or edit in the open channel, merged into the threads (same id = replace). */
@@ -152,18 +159,18 @@ function mergeLive(ts: Thread[], m: ApiMessage): Thread[] {
   const msg = toMessage(m);
   if (!m.thread_id) {
     if (m.deleted) return ts.filter((t) => t.id !== m.id);
-    if (ts.some((t) => t.id === m.id)) return ts.map((t) => (t.id === m.id ? { ...t, post: msg } : t));
+    if (ts.some((t) => t.id === m.id)) return ts.map((t) => (t.id === m.id ? { ...t, post: replaced(t.post, msg) } : t));
     return [...ts, { id: m.id, channelId: m.where_id, post: msg, replies: [] }];
   }
   return ts.map((t) => {
     if (t.id !== m.thread_id) return t;
     if (m.deleted) return { ...t, replies: t.replies.filter((r) => r.id !== m.id) };
-    if (t.replies.some((r) => r.id === m.id)) return { ...t, replies: t.replies.map((r) => (r.id === m.id ? msg : r)) };
+    if (t.replies.some((r) => r.id === m.id)) return { ...t, replies: t.replies.map((r) => (r.id === m.id ? replaced(r, msg) : r)) };
     return { ...t, replies: [...t.replies, msg] };
   });
 }
 
-function MessageView({ m, isReply }: { m: Message; isReply?: boolean }) {
+function MessageView({ m, isReply, me }: { m: Message; isReply?: boolean; me: PersonId }) {
   const s = useStyles();
   const isMax = m.author === "max";
   const person = PEOPLE.find((p) => p.id === m.author);
@@ -179,28 +186,32 @@ function MessageView({ m, isReply }: { m: Message; isReply?: boolean }) {
           {isMax && (m.aiLabel ?? true) && <Badge appearance="tint" color="informative" size="small" className={s.aiTag}>AI generated</Badge>}
           {m.edited && <Text size={200} italic>Edited</Text>}
         </div>
-        <RichText text={m.text} />
-        {m.sources && <Sources sources={m.sources} />}
-        {isMax && (m.feedback ?? true) && (
-          <div className={s.feedback}>
-            <Button size="small" appearance="subtle" icon={<ThumbLike16Regular />} aria-label="Helpful" />
-            <Button size="small" appearance="subtle" icon={<ThumbDislike16Regular />} aria-label="Not helpful" />
-          </div>
-        )}
+        <RichText text={m.text} sources={m.sources} />
+        <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? true) ? (m.real
+          ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} />
+          : (
+            <div className={s.feedback}>
+              <Button size="small" appearance="subtle" icon={<ThumbLike16Regular />} aria-label="Like" />
+              <Button size="small" appearance="subtle" icon={<ThumbDislike16Regular />} aria-label="Dislike" />
+            </div>
+          )) : undefined} />
       </div>
     </div>
   );
 }
 
-function ThreadView({ t, me, onReply, maxTyping }: { t: Thread; me: PersonId; onReply: (id: string, text: string) => Promise<boolean>; maxTyping?: boolean }) {
+function ThreadView({ t, me, onReply, maxTyping, focus }: { t: Thread; me: PersonId; onReply: (id: string, text: string) => Promise<boolean>; maxTyping?: boolean; focus?: { id: string; n: number } | null }) {
   const s = useStyles();
   const [open, setOpen] = useState(t.replies.length <= 2);
+  useEffect(() => { // a link to one of the folded replies opens the thread
+    if (focus && t.replies.some((r) => r.id === focus.id)) setOpen(true);
+  }, [focus?.n, t.replies.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [draft, setDraft] = useState("");
   const shown = open ? t.replies : t.replies.slice(-1);
   const send = async () => { if (draft.trim() && await onReply(t.id, draft.trim())) setDraft(""); }; // keep the text if it failed
   return (
     <div className={s.thread} data-testid="thread" data-thread-id={t.id}>
-      <MessageView m={t.post} />
+      <MessageView m={t.post} me={me} />
       {!open && t.replies.length > 1 && (
         <div className={s.moreReplies}>
           <Link onClick={() => setOpen(true)}>
@@ -209,7 +220,7 @@ function ThreadView({ t, me, onReply, maxTyping }: { t: Thread; me: PersonId; on
           </Link>
         </div>
       )}
-      {shown.map((r) => <MessageView key={r.id} m={r} isReply />)}
+      {shown.map((r) => <MessageView key={r.id} m={r} me={me} isReply />)}
       {maxTyping && (
         <div className={mergeClasses(s.msg, s.reply)} data-testid="typing" style={{ alignItems: "center" }}>
           <MaxAvatar size={28} />
@@ -258,6 +269,8 @@ export function App() {
     setView(to.view);
   };
   const firstLoad = nav.n === 0;
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);   // a linked message to show
+  const [fileNav, setFileNav] = useState<{ id: string; n: number } | null>(null); // a linked file to open
 
   // ---- real mode vs showcase mode: THE one switch. Real = data from the simulator server, Max answers for real.
   const [world, setWorld] = useState<World | null>(null);
@@ -350,6 +363,39 @@ export function App() {
     u.searchParams.set("as", id);
     window.history.replaceState(null, "", u);
   };
+  // ---- opening a citation: a Teams message link goes to that message, a SharePoint / file link opens the file
+  const toasterId = useId("toaster");
+  const { dispatchToast } = useToastController(toasterId);
+  const notice = (text: string) => dispatchToast(<Toast><ToastTitle>{text}</ToastTitle></Toast>, { intent: "warning", timeout: 4000 });
+  const openLink = (url: string) => {
+    api.link(me, url).then((to) => {
+      const n = Date.now();
+      if (to.type === "file") {
+        setFileNav({ id: to.file_id, n });
+        open({ view: "teams", channel: to.channel, tab: "files" });
+        flashTarget(`[data-file-id="${CSS.escape(to.file_id)}"]`);
+        return;
+      }
+      if (to.kind === "channel") {
+        const team = myTeams.find((t) => t.channels.some((c) => c.id === to.where));
+        if (team) setOpenTeams((o) => ({ ...o, [team.id]: true }));
+        open({ view: "teams", channel: to.where, tab: "posts" });
+      } else {
+        open({ view: "chat", chat: to.where });
+      }
+      if (to.deleted) { notice("This message was deleted."); return; }
+      setFocus({ id: to.message_id, n });
+      flashMessage(to.message_id);
+    }, (e) => {
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 404 && !/^https:\/\/(teams\.microsoft\.com|[^/]+\.sharepoint\.com)\//.test(url)) {
+        window.open(url, "_blank", "noopener"); // a page outside Teams
+        return;
+      }
+      notice(status === 403 ? "You don't have access to this." : status === 404 ? "Couldn't find this. It may have been removed." : "Couldn't open this link.");
+    });
+  };
+
   const resetWorld = () => {
     if (!real) { setThreads(THREADS); return; }
     api.reset().then(() => setReloadKey((k) => k + 1)).catch(() => {});
@@ -399,6 +445,8 @@ export function App() {
 
   return (
     <FluentProvider theme={THEMES[themeName]} style={{ height: "100%" }}>
+      <OpenLinkContext.Provider value={real ? openLink : null}>
+      <Toaster toasterId={toasterId} position="bottom" />
       <div className={s.root}>
         {/* 1. Simulator bar: never part of the Teams look */}
         <div className={s.simBar}>
@@ -462,7 +510,7 @@ export function App() {
           </nav>
 
           {view === "chat" && real && !ready && <div className={s.empty} style={{ flex: 1 }}>Loading…</div>}
-          {view === "chat" && (!real || ready) && <ChatScreen me={me} initialChat={nav.chat ?? "max"} fresh={firstLoad && q.get("fresh") === "1"} demo={firstLoad ? q.get("demo") ?? undefined : undefined} dark={themeName !== "light"} onOpen={open}
+          {view === "chat" && (!real || ready) && <ChatScreen me={me} initialChat={nav.chat ?? "max"} focusChat={{ chat: nav.chat ?? "max", n: nav.n }} fresh={firstLoad && q.get("fresh") === "1"} demo={firstLoad ? q.get("demo") ?? undefined : undefined} dark={themeName !== "light"} onOpen={open}
             live={real ? world!.chats : undefined} key={real ? `${me}-${resetKey}` : me} />}
           {view === "calendar" && <CalendarScreen me={me} initialMeeting={nav.meeting} key={me} />}
           {view === "mail" && <MailScreen me={me} key={me} />}
@@ -512,7 +560,8 @@ export function App() {
                   </TabList>
                 </div>
                 {tab === "files" && (real
-                  ? <ChannelFiles key={`${me}-${current.id}`} me={me} channel={current.id} reload={reloadKey} initialFile={firstLoad ? q.get("file") : undefined} />
+                  ? <ChannelFiles key={`${me}-${current.id}-${fileNav?.n ?? 0}`} me={me} channel={current.id} reload={reloadKey}
+                      initialFile={fileNav?.id ?? (firstLoad ? q.get("file") : undefined)} />
                   : <FilesTab />)}
                 {tab === "plans" && <PlansTab me={me} initialView={q.get("pview") ?? "list"} />}
                 {tab === "posts" && <div className={s.feed} ref={feedRef} data-testid="feed"
@@ -527,7 +576,7 @@ export function App() {
                           <div className={s.dayDivider} data-testid="day-divider"><span>{day}</span></div>
                         )}
                         <ThreadView t={t} me={me} onReply={addReply}
-                          maxTyping={!!maxTyping && maxTyping.where === current.id && maxTyping.thread === t.id} />
+                          maxTyping={!!maxTyping && maxTyping.where === current.id && maxTyping.thread === t.id} focus={focus} />
                       </Fragment>
                     );
                   })}
@@ -549,6 +598,7 @@ export function App() {
           </>}
         </div>
       </div>
+      </OpenLinkContext.Provider>
     </FluentProvider>
   );
 }

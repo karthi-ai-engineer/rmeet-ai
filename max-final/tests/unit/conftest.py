@@ -28,6 +28,7 @@ class FakeBackend:
     def __init__(self, clock: FakeClock, script: dict[str, list]):
         self.clock, self.script = clock, {m: list(steps) for m, steps in script.items()}
         self.calls: list[str] = []
+        self.seen = []
 
     async def generate(self, model, prompt, system, max_output_tokens, timeout_s):
         self.calls.append(model)
@@ -41,7 +42,14 @@ class FakeBackend:
             self.clock.now += 0.2
             raise step
         self.clock.now += 0.5
-        return Result(step, {"in": 100, "out": 20})
+        return step if isinstance(step, Result) else Result(step, {"in": 100, "out": 20})
+
+    async def chat(self, model, turns, system, tools, max_output_tokens, timeout_s, effort=None, no_calls=False):
+        """Same script; a step may also be a Result with tool_calls. Remembers what the model was shown."""
+        self.seen.append({"model": model, "turns": list(turns), "system": system, "tools": [t.name for t in tools], "no_calls": no_calls})
+        return await self.generate(model, "", system, max_output_tokens, timeout_s)
+
+    seen: list = []
 
 
 @pytest.fixture(autouse=True)

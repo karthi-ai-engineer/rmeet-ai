@@ -314,7 +314,7 @@ export function ChannelFiles({ me, channel, reload, initialFile }: { me: string;
                 <TableBody>
                   {files.map((f) => (
                     <TableRow key={f.id} className={mergeClasses(s.row, open?.id === f.id && s.rowActive)} onClick={() => setOpenId(f.id)}
-                      data-testid="file-row" data-file-name={f.name}>
+                      data-testid="file-row" data-file-name={f.name} data-file-id={f.id}>
                       <TableCell>
                         <TableCellLayout media={<FileIcon kind={kindOf(f.name)} />}>
                           {f.name}{" "}

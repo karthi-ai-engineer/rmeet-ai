@@ -60,7 +60,7 @@ def test_new_post_edit_and_delete_reach_max_within_30s(ready):
     assert "flamingo" not in search(ready, "flamingo chassis", "praga")                 # Praga isn't in that team
     # Max's own reply also comes back as a note (the echo test): post to Max in a chat
     httpx.post(f"{ready}/api/messages", json={"as": "praga", "kind": "chat", "where": "max-praga", "text": "hello"})
-    assert wait_until(lambda: "connected" in search(ready, "Hi Praga I'm Max connected", "praga"))
+    assert wait_until(lambda: "Ask me anything" in search(ready, "Ask me anything about your team", "praga"))
 
 
 def test_reset_means_catch_up(ready):

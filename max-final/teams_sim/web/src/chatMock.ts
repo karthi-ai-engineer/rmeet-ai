@@ -17,6 +17,8 @@ export interface ChatMessage {
   botReaction?: string; // a reaction Max put on this message (status for long tasks: ⏳ while working, ✅ when done)
   system?: boolean; // Max's own notices (welcome, done, errors): no "AI generated" label, no 👍/👎
   feedback?: boolean; // real mode: 👍/👎 only when Max asked for them (mock-ups: every non-system Max message)
+  real?: boolean;      // from the server (👍/👎 really reach Max)
+  myReaction?: "like" | "dislike" | null;
 }
 
 export interface Chat {

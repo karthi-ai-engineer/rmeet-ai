@@ -130,7 +130,7 @@ def test_max_answers_the_validation_handshake(tmp_path):
     settings = load_teams_settings(_env_file=None, teams_mode="sim")
     k = Knowledge(settings, tmp_path / "max", LimitsStore(), notify_url="http://127.0.0.1:3978/graph/notify")
     _, web, _ = build_app(settings, k)
-    c = TestClient(web, client=("127.0.0.1", 50000))
+    c = TestClient(web, client=("127.0.0.1", 50000), base_url="http://127.0.0.1")
     r = c.post("/graph/notify?validationToken=abc%20123")                       # no body, no JSON: Graph's way
     assert r.status_code == 200 and r.text == "abc 123" and r.headers["content-type"].startswith("text/plain")
     bad = c.post("/graph/notify", json={"value": [{"clientState": "nope", "changeType": "created", "resource": "x"}]})
@@ -287,3 +287,73 @@ def test_a_new_chat_gets_notes_after_a_catch_up(setup):
     assert k.sync.health["subscribed"] == 7
     run(setup, k.sync.catch_up("test"))                # the catch-up finds the chat again ...
     assert k.sync.health["subscribed"] == 8            # ... and subscribes to it
+
+
+def test_a_rewritten_file_version_is_read_again(tmp_path):
+    """Found 30 Nov 2026 (Step 5 answer test): the simulator rebuilt its world on a new day; a file version kept its
+    id and size but got other dates inside. Max compared sizes only and kept answering from the old text."""
+    from datetime import datetime, timedelta, timezone
+    from max.knowledge import read
+    from max.store import connect
+    from max.store import knowledge as kn
+
+    conn = connect(tmp_path / "max.db")
+    body = {"text": b"valid until Fri 11 Dec", "at": "2026-11-27T01:00:00Z"}
+
+    class FakeGraph:
+        async def all(self, url):
+            yield {"id": "1.0", "lastModifiedDateTime": body["at"], "size": len(body["text"]),
+                   "lastModifiedBy": {"user": {"displayName": "Praga"}}}
+
+        async def content(self, url):
+            return body["text"]
+
+    item = {"id": "f1", "name": "quote.txt", "size": len(body["text"]), "lastModifiedDateTime": body["at"]}
+    horizon = datetime.now(timezone.utc) - timedelta(days=400)
+    report = {"files": 0, "file_versions": 0, "skipped_old": 0}
+
+    def read_once():
+        asyncio.run(read._read_file(FakeGraph(), conn, tmp_path / "files", "d", dict(item, lastModifiedDateTime=body["at"]),
+                                    "channel:t/c", horizon, report, set()))
+
+    read_once()
+    kn.put_extraction(conn, item_id="f1", version="1.0", method="text", quality="ok", note="", sections=[{"title": "t", "where": {}, "text": "old"}])
+    body.update(text=b"valid until Mon 14 Dec", at="2026-11-30T01:00:00Z")      # same size, same version id
+    read_once()
+    assert (tmp_path / "files" / "f1" / "1.0" / "quote.txt").read_bytes() == b"valid until Mon 14 Dec"
+    assert kn.get_extraction(conn, "f1", "1.0") is None                           # read again next refresh
+
+
+def test_no_meaning_vectors_now_is_not_a_failed_update(tmp_path):
+    """Found 30 Nov 2026: with the daily AI limit reached, embedding failed and the whole knowledge update was marked
+    failed. The pieces were fine (keyword search); vectors simply come later."""
+    from max.knowledge import index
+    from max.llm import LLMError
+    from max.store import connect, put_raw
+    from zoneinfo import ZoneInfo
+
+    conn = connect(tmp_path / "max.db")
+    from max.store import knowledge as kn
+    kn.upsert_place(conn, key="chat:c1", kind="chat", graph_id="c1", name="Chat", members=["u1"])
+    put_raw(conn, "message", "chat:c1#m1", {"id": "m1", "createdDateTime": "2026-11-30T01:00:00Z",
+                                            "from": {"user": {"displayName": "Prince"}}, "body": {"content": "Heron"}})
+
+    class NoBudget:
+        embed_model = "e"
+        async def embed(self, texts, **kw):
+            raise LLMError("budget", "daily request limit reached")
+
+    report = asyncio.run(index.refresh(conn, embed=NoBudget(), tz=ZoneInfo("Asia/Tokyo"), gap_min=45))
+    assert report["changed"] == 1 and report["embed_later"] == 1
+
+
+def test_a_reading_older_than_its_file_is_stale(tmp_path):
+    """Found 30 Nov 2026: a re-downloaded file kept its old reading (and Max answered with last week's dates)."""
+    import os
+    from max.knowledge.index import _older_than_file
+    f = tmp_path / "quote.pdf"
+    f.write_bytes(b"x")
+    os.utime(f, (1_800_000_000, 1_800_000_000))                    # the file changed after the reading below
+    assert _older_than_file({"made_at": "2026-11-27T01:00:00+00:00"}, str(f))
+    assert not _older_than_file({"made_at": "2030-01-01T00:00:00+00:00"}, str(f))
+    assert not _older_than_file({"made_at": "2026-11-27T01:00:00+00:00"}, str(tmp_path / "gone.pdf"))

@@ -41,16 +41,21 @@ def wait_until_up(url: str, proc: subprocess.Popen, log: Path, seconds: float = 
 def running(tmp_path_factory):
     """Starts both programs once for the whole e2e run. Yields the simulator's base URL."""
     import run
+    from tests.e2e import fake_ai
 
     run.build_screens()  # always test the current screens, never an old build
     folder = tmp_path_factory.mktemp("run")
-    sim_port, bot_port = free_port(), free_port()
+    sim_port, bot_port, ai_port = free_port(), free_port(), free_port()
+    ai = fake_ai.start(ai_port)          # Max's AI model: scripted, free, the same every run
     env = {**os.environ, "PYTHONUTF8": "1", "TEAMS_SIM_PORT": str(sim_port), "BOT_PORT": str(bot_port),
            "TEAMS_MODE": "sim", "MAX_BOT_URL": f"http://127.0.0.1:{bot_port}/api/messages",
            "TEAMS_SIM_DB": str(folder / "teams_sim.db"),
            "TEAMS_SIM_TODAY": "2026-11-27", "WORLD_CACHE_DIR": str(folder / "world_cache"),  # a fixed day: fixed dates
            "MAX_DATA_DIR": str(folder / "max_data"), "LIMITS_FILE": str(folder / "limits.toml"),
-           "GRAPH_URL": f"http://127.0.0.1:{sim_port}/graph/v1.0"}
+           "GRAPH_URL": f"http://127.0.0.1:{sim_port}/graph/v1.0",
+           "LLM_PROVIDER": "openai_compatible", "LLM_BASE_URL": f"http://127.0.0.1:{ai_port}/v1",
+           "LLM_API_KEY": "fake", "LLM_MODEL": "fake", "LLM_FALLBACK_MODEL": "", "LLM_EMBED_MODEL": "",
+           "AI_USAGE_DIR": str(folder / "ai_usage")}
     # free runs: Max reads everything but uses no AI for it (keyword search; pictures by OCR)
     (folder / "limits.toml").write_text("[knowledge]\nai_vision = false\nmeaning_search = false\n", encoding="utf-8")
     procs, logs = [], []
@@ -74,6 +79,7 @@ def running(tmp_path_factory):
                 p.kill()
         for _, out in logs:
             out.close()
+        ai.should_exit = True
 
 
 @pytest.fixture

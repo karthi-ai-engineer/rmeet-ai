@@ -3,7 +3,7 @@ Max, the bot program (port 3978). Built with Microsoft's Teams SDK for Python, s
 simulated Teams (TEAMS_MODE=sim, default) and real Teams (TEAMS_MODE=teams). Start: `python run.py start`
 (or `python -m max.app`).
 
-Step 2: Max says hello when spoken to. No AI yet.
+Step 5: Max answers questions from what he has read (max/agent), with sources. Without an AI model he says so.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import warnings
 from pathlib import Path
 
@@ -23,10 +24,14 @@ from microsoft_teams.api import MessageActivity
 from microsoft_teams.api.activities.utils import StripMentionsTextOptions
 from microsoft_teams.apps import ActivityContext, App, FastAPIAdapter
 
+from max.agent.intake import Incoming
+from max.agent.service import Answers
 from max.config import ROOT, ConfigError, TeamsSettings, load_settings, load_teams_settings
 from max.knowledge.service import Knowledge
 from max.llm import LLM
 from max.log import setup_logging
+from max.store import runs as rs
+from max.teams.answer import typing_activity
 from max.teams.hello import hello_text, should_answer
 
 log = logging.getLogger("max.app")
@@ -36,6 +41,7 @@ log = logging.getLogger("max.app")
 SIM_UNSAFE_ENV = ("CLIENT_ID", "CLIENT_SECRET", "TENANT_ID", "MANAGED_IDENTITY_CLIENT_ID", "SERVICE_URL",
                   "DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS", "SKIP_AUTH")
 LOCAL_HOSTS = {"127.0.0.1", "::1"}
+LOCAL_NAMES = {"127.0.0.1", "localhost", "::1"}
 
 
 def _only_this_pc(web: FastAPI) -> None:
@@ -45,7 +51,9 @@ def _only_this_pc(web: FastAPI) -> None:
     @web.middleware("http")
     async def guard(request: Request, call_next):
         host = request.client.host if request.client else ""
-        if host not in LOCAL_HOSTS or "forwarded" in request.headers or "x-forwarded-for" in request.headers:
+        named = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in LOCAL_HOSTS or "forwarded" in request.headers or "x-forwarded-for" in request.headers \
+                or named not in LOCAL_NAMES:   # a web page using another name for this PC (DNS rebinding)
             return JSONResponse({"error": "simulator mode: only this PC"}, status_code=403)
         handshake = request.url.path == "/graph/notify" and "validationToken" in request.query_params
         if request.method == "POST" and not handshake and                 not request.headers.get("content-type", "").lower().startswith("application/json"):
@@ -53,7 +61,71 @@ def _only_this_pc(web: FastAPI) -> None:
         return await call_next(request)
 
 
-def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None) -> tuple[App, FastAPI, uvicorn.Server]:
+class ContextOut:
+    """How a run talks to Teams while answering: through the incoming message's context (its conversation,
+    service address and thread)."""
+
+    def __init__(self, ctx: ActivityContext):
+        self.ctx = ctx
+
+    async def typing(self) -> None:
+        await self.ctx.send(typing_activity())
+
+    async def post(self, activity) -> str | None:
+        sent = await self.ctx.send(activity)
+        return getattr(sent, "id", None)
+
+
+class CaptureOut:
+    """Answer tests: the answer is kept, nothing is sent to Teams."""
+
+    async def typing(self) -> None:
+        return None
+
+    async def post(self, activity) -> str | None:
+        return None
+
+
+class ProactiveOut:
+    """Max speaks first in a conversation (e.g. after a restart), with what the run row kept about it."""
+
+    def __init__(self, app: App, run: dict):
+        self.app, self.run = app, run
+
+    async def typing(self) -> None:
+        return None
+
+    async def post(self, activity) -> str | None:
+        from microsoft_teams.api import Account, ConversationAccount, ConversationReference
+        from microsoft_teams.apps.activity_send import send_or_update_activity
+
+        r = self.run
+        conv = r["conversation"]
+        ref = ConversationReference(channel_id="msteams", service_url=r["service_url"] or self.app.api.service_url,
+                                    bot=Account(id=r["bot_id"] or (self.app.id or "")),
+                                    conversation=ConversationAccount(id=conv))
+        sent = await send_or_update_activity(self.app.api, activity, ref)
+        return getattr(sent, "id", None)
+
+
+def incoming_from(a: MessageActivity) -> Incoming:
+    """The parts of a Teams message the agent needs."""
+    conv = a.conversation
+    data = a.channel_data
+    team = getattr(data, "team", None) if data else None
+    channel = getattr(data, "channel", None) if data else None
+    root = None
+    if conv.conversation_type == "channel":
+        root = conv.id.split(";messageid=", 1)[1] if ";messageid=" in conv.id else (a.reply_to_id or a.id)
+    return Incoming(id=a.id, text=(a.text or "").strip(), conversation_id=conv.id,
+                    conversation_type=conv.conversation_type or "personal",
+                    asker_id=a.from_.aad_object_id or a.from_.id, asker_name=a.from_.name or "",
+                    team_id=getattr(team, "aad_group_id", None), channel_id=getattr(channel, "id", None),
+                    thread_root=root)
+
+
+def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
+              answers: Answers | None = None) -> tuple[App, FastAPI, uvicorn.Server]:
     web = FastAPI(title="Max")
 
     @web.get("/health")
@@ -82,6 +154,28 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None) -> tu
             hits = await knowledge.search(q, user, top=max(1, min(top, 40)))
             return {"question": q, "hits": hits}
 
+    if answers is not None and settings.teams_mode == "sim":
+        @web.post("/agent/ask")
+        async def agent_ask(request: Request):
+            """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an
+            optional conversation so far. Nothing is posted to Teams; the answer comes back with its sources."""
+            import uuid
+
+            body = await request.json()
+            question, user = str(body.get("question") or "").strip(), str(body.get("user") or "")
+            if not question or not user:
+                return JSONResponse({"error": "question and user are required"}, status_code=400)
+            mid = uuid.uuid4().hex
+            inc = Incoming(id=mid, text=question, conversation_id=f"test:{mid}", conversation_type="personal",
+                           asker_id=user, asker_name=str(body.get("name") or ""),
+                           history=[str(h) for h in body.get("history") or []])
+            started = time.monotonic()
+            rid = await answers.take(inc, CaptureOut(), test=True)
+            run = await answers.finished(rid)
+            return {"answer": run["answer"], "status": run["status"], "state": run["state"], "error": run["error"],
+                    "sources": run["sources"], "steps": run["steps"], "cost_usd": run["cost_usd"],
+                    "seconds": round(time.monotonic() - started, 2), "trail": rs.trail(knowledge.conn, rid)}
+
     server = uvicorn.Server(uvicorn.Config(web, host=settings.bot_host, port=settings.bot_port, log_level="warning"))
     options: dict = {"http_server_adapter": FastAPIAdapter(app=web, server_factory=lambda _: server)}
     if settings.teams_mode == "sim":
@@ -106,9 +200,42 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None) -> tu
             return
         a.strip_mentions_text(StripMentionsTextOptions(account_id=a.recipient.id))
         log.info("message in %s from %s", conv_type, a.from_.name)
-        sent = await ctx.send(hello_text(a.from_.name))
-        if knowledge is not None and getattr(sent, "id", None):
-            knowledge.sync.expect_echo(sent.id)  # it must come back as a change note (echo test)
+        if answers is None:  # no knowledge service (tests of the bare contract): Max just says hello
+            sent = await ctx.send(hello_text(a.from_.name))
+            if knowledge is not None and getattr(sent, "id", None):
+                knowledge.sync.expect_echo(sent.id)
+            return
+        # Teams wants the request answered quickly: the run happens in the background, answers come via the context
+        await answers.take(incoming_from(a), ContextOut(ctx), service_url=a.service_url or "",
+                           bot_id=a.recipient.id if a.recipient else "")
+
+    @app.on_message_submit_feedback
+    async def on_feedback(ctx) -> None:
+        """Teams' 👍/👎 under an answer (and the reason someone typed): kept for lessons (Step 7)."""
+        a = ctx.activity
+        if knowledge is None or a.value is None:
+            return
+        target = a.reply_to_id or ""
+        run = rs.by_answer(knowledge.conn, target) if target else None
+        text = str(a.value.action_value.feedback or "")
+        try:  # Teams sends the typed reason as JSON text: {"feedbackText": "..."}
+            import json
+            parsed = json.loads(text) if text.strip().startswith("{") else None
+            if isinstance(parsed, dict):
+                text = str(parsed.get("feedbackText") or "")
+        except ValueError:
+            pass
+        rs.add_feedback(knowledge.conn, message_id=target, run_id=run["id"] if run else None,
+                        user_id=a.from_.aad_object_id or a.from_.id, reaction=str(a.value.action_value.reaction),
+                        text=text)
+        log.info("feedback %s on %s", a.value.action_value.reaction, target)
+
+    if answers is not None:
+        @web.on_event("startup")
+        async def recover_runs():
+            n = await answers.recover(lambda run: ProactiveOut(app, run))
+            if n:
+                log.info("%d unfinished run(s) from before the restart were stopped; the askers were told", n)
 
     return app, web, server
 
@@ -130,8 +257,11 @@ def knowledge_for(settings: TeamsSettings) -> Knowledge:
 
 
 async def serve(settings: TeamsSettings) -> None:
+    from limits import LimitsStore
+
     knowledge = knowledge_for(settings)
-    app, _, _ = build_app(settings, knowledge)
+    answers = Answers(knowledge, knowledge.llm, LimitsStore())
+    app, _, _ = build_app(settings, knowledge, answers)
     reading = asyncio.create_task(knowledge.run())  # Max reads the team and keeps up, in the background
     try:
         await app.start(settings.bot_port)

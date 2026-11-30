@@ -84,6 +84,16 @@ class World(_Section):
     generation_budget_usd: float = Field(ge=0)
 
 
+class Agent(_Section):
+    answer_steps: int = Field(ge=1)
+    answer_seconds: float = Field(ge=5)
+    answer_cost_usd: float = Field(ge=0)
+    conversation_messages: int = Field(ge=0)
+    rerank: bool
+    fact_check: bool
+    thinking: str = Field(pattern=r"^(off|minimal|low|medium|high)$")
+
+
 class Limits(_Section):
     ai: AI
     messages: Messages
@@ -92,6 +102,7 @@ class Limits(_Section):
     search: Search
     knowledge: Knowledge
     world: World
+    agent: Agent
 
 
 def _merge(base: dict, extra: dict) -> dict:

@@ -10,6 +10,8 @@ Each process writes its own file, because appends from several processes to one 
 on Windows. Readers merge all files of a day.
 Limits come from the one limits file (limits.toml + data/limits.toml, see limits.py): ai.daily_budget_usd and
 ai.daily_requests (0 = no limit). Pause switch: the file `paused` in the usage folder.
+Quality tests (source "test", e.g. the answer test) have their OWN budget, ai.test_budget_usd_per_week over the last
+7 days (07-rag.md Decision 4): they never use up the team's daily budget, and the daily limits don't count them.
 Folder: AI_USAGE_DIR if set, else <repo>/data/ai_usage (the old data/gemini_cost folder is moved there once).
 This module must not import max/ or teams_sim/: both use it.
 """
@@ -32,6 +34,9 @@ from . import prices
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = REPO / "data" / "ai_usage"
 OLD_DIR = REPO / "data" / "gemini_cost"          # Step 0 name, moved once
+
+
+TEST_SOURCE = "test"      # AI calls made by quality tests: counted against the weekly test budget only
 
 
 class Blocked(Exception):
@@ -134,8 +139,19 @@ class Meter:
         return out
 
     def today_totals(self) -> dict:
-        ev = self.read_events(day_of())
+        """Today's calls for the daily limits (quality tests left out: they have their own budget)."""
+        ev = [e for e in self.read_events(day_of()) if e.get("source") != TEST_SOURCE]
         return {"requests": len(ev), "cost": sum(e.get("cost") or 0 for e in ev)}
+
+    def test_cost_this_week(self, now: float | None = None) -> float:
+        """What quality tests spent in the last 7 days."""
+        now = now or time.time()
+        total = 0.0
+        for d in range(7):
+            for e in self.read_events(day_of(now - d * 86400)):
+                if e.get("source") == TEST_SOURCE and e.get("ts", 0) >= now - 7 * 86400:
+                    total += e.get("cost") or 0
+        return total
 
     def record(self, model: str, kind: str, source: str, status: int, ms: int,
                usage: dict | None = None, note: str = "") -> dict:
@@ -161,6 +177,12 @@ class Meter:
     def check(self, model: str, source: str) -> None:
         if self.paused():
             raise Blocked("AI calls are paused on the usage dashboard")
+        if source == TEST_SOURCE:
+            week = float(self.limits_store.get().ai.test_budget_usd_per_week)
+            spent = self.test_cost_this_week()
+            if week and spent >= week:
+                raise Blocked(f"weekly test budget reached (${spent:.4f} of ${week:.2f})")
+            return
         lim, t = self.limits(), self.today_totals()
         if lim["daily_requests"] and t["requests"] >= lim["daily_requests"]:
             raise Blocked(f"daily request limit reached ({t['requests']}/{lim['daily_requests']:.0f})")

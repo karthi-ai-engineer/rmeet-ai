@@ -246,6 +246,9 @@ def ocr_picture(data: bytes) -> str:
 MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
 
 
+OCR_ONLY = "(picture read by OCR only: its words, not which number belongs to which bar or line) "
+
+
 async def extract(path: Path, name: str, see: See | None = None, *, max_mb: float | None = None,
                   max_pictures: int | None = None) -> tuple[list[dict], dict]:
     """Sections of one file + how it went. Never raises: a file that can't be read gets quality 'failed' (final)
@@ -265,7 +268,9 @@ async def extract(path: Path, name: str, see: See | None = None, *, max_mb: floa
                 return await see(data, mime, context)
             except Exception as e:  # AI vision failed: OCR now, AI again at the next catch-up
                 vision_errors.append(f"{type(e).__name__}: {str(e)[:80]}")
-        return await asyncio.to_thread(ocr_picture, data)
+        # Found 30 Nov 2026: OCR of a chart gives its words and axis numbers, not which value belongs to which bar.
+        # The label tells whoever reads the piece (Max) not to take values off it.
+        return OCR_ONLY + await asyncio.to_thread(ocr_picture, data)
 
     sections, info = await _extract(path, name, ext, careful if see is not None else None)
     if vision_errors and info["quality"] != "failed":

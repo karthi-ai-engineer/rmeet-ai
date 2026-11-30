@@ -1,0 +1,88 @@
+"""
+A tiny scripted AI server for the end-to-end runs: it speaks the OpenAI chat-completions contract (Max's
+openai_compatible provider), so Max runs exactly as with a real model, for free and the same every time.
+
+The script, like a careful model would do it:
+  a greeting ("hi", "hello")       -> "Hi <name>, I'm Max 👋"
+  a question, nothing searched yet -> call search_knowledge with the question
+  after a search                   -> answer with the first source found, or "not found"
+  helper steps (no tools)          -> re-rank: the first pieces in order; fact-check: ok
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+
+import uvicorn
+from fastapi import FastAPI, Request
+
+GREETING = re.compile(r"^\s*(@max\s*)?(hi|hello|hey)\b", re.I)
+
+
+def _question(messages: list[dict]) -> tuple[str, str]:
+    """(asker's first name, the new message) from Max's situation text."""
+    user = next((m["content"] for m in messages if m["role"] == "user" and isinstance(m.get("content"), str)), "")
+    m = re.search(r"The new message from ([^:\n]+):\n(.*)\Z", user, re.S)
+    if not m:
+        return "", user
+    return m.group(1).split()[0], m.group(2).strip()
+
+
+def reply(body: dict) -> dict:
+    messages, tools = body.get("messages", []), body.get("tools") or []
+    if not tools:                                            # a helper step
+        prompt = messages[-1].get("content", "") if messages else ""
+        if "JSON list of piece numbers" in prompt:
+            n = len(re.findall(r"^#\d+ ", prompt, re.M))
+            return {"content": json.dumps(list(range(1, min(n, 8) + 1)))}
+        if "Check an answer against its sources" in prompt:
+            return {"content": '{"ok": true}'}
+        if "A check found problems" in prompt:                # the fixer: keeps the answer as it was
+            m = re.search(r"Your answer:\n(.*?)\n\nTool results", prompt, re.S)
+            return {"content": (m.group(1) if m else "ok") + "\nSTATUS: answered"}
+        return {"content": "ok"}
+    name, text = _question(messages)
+    results = [m for m in messages if m["role"] == "tool"]
+    if GREETING.match(text) and len(text.split()) <= 3:
+        return {"content": f"Hi {name}, I'm Max 👋 Ask me anything about your team's chats and files.\nSTATUS: answered"}
+    if not results and body.get("tool_choice") != "none":
+        query = re.sub(r"^@max\s*", "", text, flags=re.I)[:200]
+        return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
+                                                 "function": {"name": "search_knowledge",
+                                                              "arguments": json.dumps({"query": query})}}]}
+    found = re.search(r"\[(S\d+)\] ([^\n·]+)", results[-1]["content"]) if results else None
+    if not found:
+        return {"content": "🔍 I couldn't find that in what I can see here.\nSTATUS: not_found"}
+    return {"content": f"Here is what I found: {found.group(2).strip()} [{found.group(1)}].\nSTATUS: answered"}
+
+
+def make_app() -> FastAPI:
+    app = FastAPI()
+    app.state.calls = []
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request):
+        body = await request.json()
+        app.state.calls.append(body)
+        message = {"role": "assistant", **reply(body)}
+        return {"choices": [{"message": message, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
+
+    @app.get("/v1/models")
+    async def models():
+        return {"data": [{"id": "fake"}]}
+
+    return app
+
+
+def start(port: int) -> uvicorn.Server:
+    server = uvicorn.Server(uvicorn.Config(make_app(), host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            return server
+        time.sleep(0.05)
+    raise RuntimeError("fake AI server did not start")

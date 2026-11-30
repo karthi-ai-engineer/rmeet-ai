@@ -8,8 +8,9 @@ Rules for Claude: `CLAUDE.md`. Approved stack: `docs/decisions.md`. Step plans: 
 
 **Status:** Step 0 (foundation), Step 1 (any AI provider + one limits file) and Step 2 (simulated Teams in the
 browser; Max connects through the real bot protocol and says hello), Step 3 (Thirdwave's simulated world) and
-Step 4 (Max reads everything through Microsoft Graph, keeps up to date through change notes, searches it) built and
-tested.
+Step 4 (Max reads everything through Microsoft Graph, keeps up to date through change notes, searches it) and
+Step 5 (ask Max anything: he answers from what he has read, with Teams citations, checked before posting, 👍/👎)
+built and tested.
 
 ## Setup
 
@@ -33,11 +34,14 @@ tested.
 | `python run.py stop` | Stops them |
 | `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (a few minutes) |
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
+| `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |
 
 In the simulated Teams: **Playing as** (top bar) switches between Prince, Praga, Rachitaa and Karthi; **Reset world**
-goes back to the start set. Write `@Max` in a channel or group chat, or anything in your chat with Max: Max answers.
+goes back to the start set. Write `@Max` in a channel or group chat, or anything in your chat with Max: Max answers
+from what he has read, with numbered sources (hover a [1] to see it, Open jumps to the exact message or file), and
+only with what everyone in that conversation may see.
 Max's search page: **Max** (left rail) → **Knowledge**: search as the person you play (you only see what they may see),
 plus what Max has read. Logs: `data/logs/` (`max.log`, `teams_sim.out`, `max.out`).
 

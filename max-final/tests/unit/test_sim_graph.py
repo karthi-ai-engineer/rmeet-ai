@@ -111,3 +111,28 @@ def test_channel_files_with_versions_and_content(client):
     assert [v["id"] for v in versions] == ["2.0", "1.0"]                    # newest first, like Graph
     old = client.get(f"{G}/drives/{drive}/items/{pp['id']}/versions/1.0/content")
     assert old.status_code == 200 and old.content != content.content
+
+
+def test_files_have_a_sharepoint_web_url(client):
+    team = team_id(client, "Procurement")
+    folder = client.get(f"{G}/teams/{team}/channels/19:pr-suppliers@thread.tacv2/filesFolder").json()
+    items = client.get(f"{G}/drives/{folder['parentReference']['driveId']}/items/{folder['id']}/children").json()["value"]
+    pp = next(i for i in items if i["name"] == "Parts prices.xlsx")
+    assert pp["webUrl"] == "https://thirdwave.sharepoint.com/sites/Procurement/Shared%20Documents/Suppliers/Parts%20prices.xlsx"
+    team = team_id(client, "Product Planning")
+    folder = client.get(f"{G}/teams/{team}/channels/19:pp-budget@thread.tacv2/filesFolder").json()
+    items = client.get(f"{G}/drives/{folder['parentReference']['driveId']}/items/{folder['id']}/children").json()["value"]
+    assert items and all(i["webUrl"].startswith("https://thirdwave.sharepoint.com/sites/Product%20Planning-Budget/")
+                         for i in items)                                # a private channel has its own site
+
+
+def test_the_directory_has_job_titles_and_departments(tmp_path):
+    from fastapi.testclient import TestClient
+    from teams_sim.server import create_app
+    from teams_sim.cloud.bot_connector import guid
+    c = TestClient(create_app(db_path=tmp_path / "sim.db", bot_url=None))
+    users = c.get("/graph/v1.0/users").json()["value"]
+    lena = next(u for u in users if u["displayName"] == "Lena Fischer")
+    assert (lena["jobTitle"], lena["department"], lena["id"]) == ("controller", "Finance", guid("user", "lena"))
+    assert c.get(f"/graph/v1.0/users/{lena['id']}").json()["department"] == "Finance"
+    assert all(u["displayName"] != "Max" for u in users)

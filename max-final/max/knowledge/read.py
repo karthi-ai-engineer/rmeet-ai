@@ -122,10 +122,15 @@ async def _read_file(graph: Graph, conn, files_dir: Path, drive: str, item: dict
     put_raw(conn, "file", item["id"], item)
     versions = [v async for v in graph.all(path("drives", drive, "items", item["id"], "versions"))]
     newest = versions[0]["id"] if versions else "1.0"
+    known_versions = {r["version"]: r for r in kn.file_versions(conn, item["id"])}
     for v in versions or [{"id": "1.0", "lastModifiedDateTime": item["lastModifiedDateTime"], "size": item["size"],
                            "lastModifiedBy": item.get("lastModifiedBy", {})}]:
         target = files_dir / item["id"] / v["id"] / item["name"]
-        if not (target.exists() and target.stat().st_size == v.get("size")):
+        known = known_versions.get(v["id"])
+        changed = known is not None and known["modified"] != v["lastModifiedDateTime"]
+        if changed:  # the same version id with other content (a rebuilt Teams world): read it again from scratch
+            kn.drop_extraction(conn, item["id"], v["id"])
+        if changed or not (target.exists() and target.stat().st_size == v.get("size")):
             url = (path("drives", drive, "items", item["id"], "content") if v["id"] == newest
                    else path("drives", drive, "items", item["id"], "versions", v["id"], "content"))
             data = await graph.content(url)

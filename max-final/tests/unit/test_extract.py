@@ -81,6 +81,7 @@ def test_ai_vision_failure_falls_back_to_ocr_and_is_retried(made, monkeypatch):
     sections, info = read(made, "launch-deck", 2, see=broken)
     assert info["quality"] == "retry" and "budget" in info["note"]
     assert "by OCR" in " ".join(s["text"] for s in sections)
+    assert ex.OCR_ONLY + "Week 3: 700 (by OCR)" in " ".join(s["text"] for s in sections)   # labelled: values unsure
 
 
 def test_pictures_beyond_the_limit_are_read_by_ocr(made, monkeypatch):

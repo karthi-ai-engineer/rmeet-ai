@@ -3,6 +3,7 @@ The fake Microsoft bot service. It speaks the real Bot Framework contract, so Ma
 Python) can't tell it from real Teams:
 
   to Max     POST {bot_url} with an "activity" (the same JSON Teams sends: sender, conversation, mentions, ...)
+             POST {bot_url} with an "invoke" message/submitAction when someone sends 👍/👎 on Max's answer
   from Max   POST   /v3/conversations/{conversation}/activities          new message / typing / streaming
              POST   /v3/conversations/{conversation}/activities/{id}     reply (older SDK style)
              PUT    /v3/conversations/{conversation}/activities/{id}     edit Max's own message
@@ -18,6 +19,7 @@ chats only messages that @mention it. Conversation ids look like Teams ids:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import uuid
@@ -33,6 +35,8 @@ NS = uuid.UUID("6f1d3c52-7a0e-4b8e-9d55-1c2a3b4c5d6e")  # makes stable, real-loo
 BOT_APP_ID = str(uuid.uuid5(NS, "app:max"))
 BOT_ID = f"28:{BOT_APP_ID}"
 TENANT_ID = str(uuid.uuid5(NS, "tenant:thirdwave"))
+INVOKE_TIMEOUT_S = 15  # Teams gives a bot about 15 s to answer an invoke
+MAX_CITATIONS = 20     # Teams shows at most 20 citations on a message
 
 
 def guid(kind: str, key: str) -> str:
@@ -123,6 +127,34 @@ def build_activity(conn, msg: dict, service_url: str) -> dict:
     if msg["thread_id"]:
         activity["replyToId"] = msg["thread_id"]
     return activity
+
+
+def build_feedback_invoke(conn, msg: dict, pid: str, reaction: str, text: str, service_url: str) -> dict:
+    """What Teams sends the bot when someone submits its default feedback form on the bot's message `msg`."""
+    activity = build_activity(conn, {**msg, "author": pid, "mentions": [], "text": ""}, service_url)
+    for k in ("text", "textFormat"):
+        activity.pop(k)
+    now = store._now()
+    activity.update({
+        "type": "invoke", "name": "message/submitAction", "id": f"f:{uuid.uuid4()}", "timestamp": now,
+        "localTimestamp": now, "replyToId": msg["id"],
+        "value": {"actionName": "feedback",
+                  "actionValue": {"reaction": reaction, "feedback": json.dumps({"feedbackText": text})}},
+    })
+    return activity
+
+
+async def send_invoke(bot_url: str, activity: dict) -> int:
+    """POST an invoke and wait for the bot's answer, like Teams (0 = not reachable)."""
+    try:
+        async with httpx.AsyncClient(timeout=INVOKE_TIMEOUT_S) as client:
+            r = await client.post(bot_url, json=activity)
+        if r.status_code >= 300:
+            log.warning("Max answered %s to %s: %s", r.status_code, activity.get("name"), r.text[:200])
+        return r.status_code
+    except httpx.HTTPError as e:
+        log.warning("Max is not reachable at %s (%s)", bot_url, e.__class__.__name__)
+        return 0
 
 
 async def deliver(conn, msg: dict, bot_url: str, service_url: str) -> None:
@@ -228,7 +260,7 @@ def make_router(conn, live, notifier=None) -> APIRouter:
         mentions = [p for p in (_pid_of(conn, (e.get("mentioned") or {}).get("id", ""))
                                 for e in body.get("entities") or [] if e.get("type") == "mention")
                     if p in members and p != "max"]
-        flags = {"ai_label": _ai_generated(body), "feedback": _feedback(body)}
+        flags = {"ai_label": _ai_generated(body), "feedback": _feedback(body), "citations": _citations(body)}
         try:
             if sid:  # the final message of a stream
                 own_message(sid, kind, where)
@@ -266,11 +298,11 @@ def make_router(conn, live, notifier=None) -> APIRouter:
         try:
             if old["pending"]:  # the SDK's fallback when a stream times out: the final text as an edit of the stream
                 msg = store.finish(conn, mid, text, attachments=body.get("attachments"),
-                                   ai_label=_ai_generated(body), feedback=_feedback(body))
+                                   ai_label=_ai_generated(body), feedback=_feedback(body), citations=_citations(body))
                 await live.send({"type": "message", "message": msg, "stream_id": mid}, kind, where)
                 await _note(msg, "created")
                 return {"id": mid}
-            msg = store.edit(conn, mid, text, body.get("attachments"))
+            msg = store.edit(conn, mid, text, body.get("attachments"), citations=_citations(body))
         except store.NotFound as e:
             raise HTTPException(404, str(e))
         except store.NotAllowed as e:
@@ -301,6 +333,25 @@ def _feedback(body: dict) -> bool:
     """Teams shows 👍/👎 when the bot turns on the feedback loop."""
     data = body.get("channelData") or {}
     return bool(data.get("feedbackLoop")) or data.get("feedbackLoopEnabled") is True
+
+
+def _citations(body: dict) -> list[dict]:
+    """Teams' citations (the SDK's add_citation()): numbered claims on the schema.org Message entity.
+    Kept as {n, title, abstract, url, keywords}; only web links are kept as links."""
+    out = {}
+    for e in body.get("entities") or []:
+        if e.get("type") != "https://schema.org/Message":
+            continue
+        for claim in e.get("citation") or []:
+            a = claim.get("appearance") or {}
+            n = claim.get("position")
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1 or not isinstance(a.get("name"), str):
+                continue
+            url = a.get("url")
+            out[n] = {"n": n, "title": a["name"], "abstract": a.get("abstract") if isinstance(a.get("abstract"), str) else "",
+                      "url": url if isinstance(url, str) and url.startswith(("https://", "http://")) else None,
+                      "keywords": [k for k in a.get("keywords") or [] if isinstance(k, str)]}
+    return [out[n] for n in sorted(out)][:MAX_CITATIONS]
 
 
 def _stream_info(body: dict) -> dict | None:

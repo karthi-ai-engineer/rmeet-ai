@@ -27,6 +27,16 @@ expire_after_h = 24              # then: "Expired, nothing was done"
 [search]
 max_searches_per_question = 3
 
+[agent]
+# One answer (a question to Max). Settings for the other task types come with the steps that use them.
+answer_steps = 8                 # tool calls (searches, reading a thread or file, sums); then Max answers with what he has
+answer_seconds = 60              # time for searching and reading; finishing the answer + checks may add up to 30 s
+answer_cost_usd = 0.02           # AI cost one answer may use (most cost under $0.01)
+conversation_messages = 20       # how many earlier messages of the thread / chat Max sees (for follow-ups)
+rerank = true                    # the AI picks the best 8 of the 40 best search hits (~$0.0005 each search)
+fact_check = true                # an extra AI check of answers with numbers or decisions before they are posted
+thinking = "low"                 # how hard the model thinks: off (as little as the model allows) | minimal | low | medium | high
+
 [world]
 generation_budget_usd = 3.0      # one-time cost cap for writing the simulated world's messages (python run.py world-write)
 

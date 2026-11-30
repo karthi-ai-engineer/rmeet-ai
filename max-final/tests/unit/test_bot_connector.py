@@ -300,3 +300,63 @@ def test_half_streamed_answers_are_cleared_on_start(tmp_path):
     with TestClient(create_app(db_path=path, bot_url=None)) as c:
         with pytest.raises(store.NotFound):
             store.get_message(c.app.state.conn, draft["id"])
+
+
+# ---------------------------------------------------------------- Step 5: citations (Teams' own entity)
+
+def cited(*claims):
+    return {**AI_ENTITY, "citation": [
+        {"@type": "Claim", "position": n, "appearance": {"@type": "DigitalDocument", "name": name, "abstract": quote,
+                                                         "url": url, "keywords": ["Pricing", "20 Nov"],
+                                                         "encodingFormat": "application/vnd.microsoft.card.adaptive"}}
+        for n, name, quote, url in claims]}
+
+
+LINK = "https://teams.microsoft.com/l/message/19%3App-pricing%40thread.tacv2/123?groupId=g&parentMessageId=123"
+
+
+def test_citations_are_kept_and_served(client, db):
+    body = {"text": "Old price [1]. Up 5% [2].", "entities": [cited((2, "Price sheet", "+5%", "javascript:alert(1)"),
+                                                                     (1, "Pricing thread", "Old price", LINK))]}
+    mid = bot_send(client, "a:max-prince", body).json()["id"]
+    msg = client.get("/api/chats/max-prince/messages", params={"as": "prince"}).json()[-1]
+    assert msg["id"] == mid and msg["citations"] == [
+        {"n": 1, "title": "Pricing thread", "abstract": "Old price", "url": LINK, "keywords": ["Pricing", "20 Nov"]},
+        {"n": 2, "title": "Price sheet", "abstract": "+5%", "url": None, "keywords": ["Pricing", "20 Nov"]}]  # web links only
+
+
+def test_citations_of_a_streamed_answer_and_an_edit(client, db):
+    sid = stream_post(client, "a:max-prince", {"type": "typing", "text": "Thinking",
+                      "entities": [{"type": "streaminfo", "streamType": "informative", "streamSequence": 1}]}).json()["id"]
+    stream_post(client, "a:max-prince", {"type": "message", "text": "Old price [1].", "id": sid, "entities": [
+        {"type": "streaminfo", "streamId": sid, "streamType": "final"}, cited((1, "Pricing thread", "Old price", LINK))]})
+    assert [c["n"] for c in store.get_message(db, sid)["citations"]] == [1]
+    client.put(f"/v3/conversations/a:max-prince/activities/{sid}", json={"type": "message", "text": "Corrected"})
+    assert store.get_message(db, sid)["citations"] == []                # an update replaces the whole message
+
+
+def test_channel_answer_with_citations(client, db):
+    root = store.post(db, "rachitaa", "channel", "pp-pricing", "@Max price?", mentions=["max"])
+    mid = bot_send(client, f"19:pp-pricing@thread.tacv2;messageid={root['id']}",
+                   {"text": "Old price [1].", "entities": [cited((1, "Pricing thread", "Old price", LINK))]}).json()["id"]
+    thread = next(t for t in client.get("/api/channels/pp-pricing/threads", params={"as": "prince"}).json()
+                  if t["id"] == root["id"])
+    assert thread["replies"][-1]["id"] == mid and thread["replies"][-1]["citations"][0]["title"] == "Pricing thread"
+
+
+def test_the_feedback_invoke_is_what_teams_sends(db):
+    from microsoft_teams.api.activities import ActivityTypeAdapter
+    from microsoft_teams.api.activities.invoke.message.submit_action import MessageSubmitActionInvokeActivity
+
+    root = store.post(db, "rachitaa", "channel", "pp-pricing", "@Max price?", mentions=["max"])
+    answer = store.post(db, "max", "channel", "pp-pricing", "Old price", thread_id=root["id"], feedback=True)
+    a = bc.build_feedback_invoke(db, answer, "prince", "dislike", "old numbers", SU)
+    assert a["type"] == "invoke" and a["name"] == "message/submitAction" and a["replyToId"] == answer["id"]
+    assert a["from"]["name"] == "Prince" and a["recipient"]["id"] == bc.BOT_ID and a["serviceUrl"] == SU
+    assert a["conversation"]["id"] == f"19:pp-pricing@thread.tacv2;messageid={root['id']}"
+    assert a["value"] == {"actionName": "feedback",
+                          "actionValue": {"reaction": "dislike", "feedback": '{"feedbackText": "old numbers"}'}}
+    assert "text" not in a
+    parsed = ActivityTypeAdapter.validate_python(a)                    # the SDK routes it to its feedback handler
+    assert isinstance(parsed, MessageSubmitActionInvokeActivity)
+    assert parsed.value.action_value.reaction == "dislike"

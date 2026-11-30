@@ -144,3 +144,17 @@ def test_several_programs_writing_at_once_lose_nothing(tmp_path):
     procs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], cwd=root) for _ in range(4)]
     assert all(p.wait(timeout=60) == 0 for p in procs)
     assert len(Meter(tmp_path).read_events()) == 800
+
+
+def test_quality_tests_have_their_own_weekly_budget(tmp_path):
+    from ai_usage import TEST_SOURCE
+    (tmp_path / "limits.toml").write_text("[ai]\ndaily_requests = 2\ntest_budget_usd_per_week = 0.001\n",
+                                          encoding="utf-8")
+    m = Meter(tmp_path / "u", limits=LimitsStore(user_file=tmp_path / "limits.toml"))
+    for _ in range(3):
+        m.record("gemini-3.1-flash-lite", "agent", TEST_SOURCE, 200, 10, {"in": 1000, "out": 100})
+    m.check("gemini-3.1-flash-lite", "max")                 # tests don't use up the team's daily limits
+    assert m.today_totals()["requests"] == 0
+    m.record("gemini-3.1-flash-lite", "agent", TEST_SOURCE, 200, 10, {"in": 1_000_000, "out": 0})
+    with pytest.raises(Blocked, match="weekly test budget"):
+        m.check("gemini-3.1-flash-lite", TEST_SOURCE)

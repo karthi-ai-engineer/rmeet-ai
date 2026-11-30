@@ -147,3 +147,116 @@ def test_outsiders_learn_nothing_about_private_versions(client):
     assert client.get("/api/files/gpu-budget", params={"as": "rachitaa", "v": 1}).status_code == 403
     assert client.get("/api/files/gpu-budget", params={"as": "prince", "v": 0}).status_code == 404
     assert client.get("/api/files/gpu-budget", params={"as": "prince", "v": 9}).status_code == 404
+
+
+# ---------------------------------------------------------------- Step 5: 👍/👎 reach Max, citation links open
+
+from teams_sim.cloud import bot_connector, store  # noqa: E402
+
+
+@pytest.fixture
+def with_max(tmp_path, monkeypatch):
+    """The simulator with Max "connected": invokes are captured instead of sent."""
+    sent = []
+
+    async def fake_send(bot_url, activity):
+        sent.append((bot_url, activity))
+        return 200
+
+    monkeypatch.setattr(bot_connector, "send_invoke", fake_send)
+    with TestClient(create_app(db_path=tmp_path / "teams_sim.db", bot_url="http://max.test/api/messages")) as c:
+        yield c, sent
+
+
+def answer(db, where="sync", feedback=True):
+    return store.post(db, "max", "chat", where, "The launch is 15 Jan [1].", feedback=feedback, ai_label=True)
+
+
+def test_feedback_reaches_max_as_an_invoke(with_max):
+    client, sent = with_max
+    mid = answer(client.app.state.conn)["id"]
+    r = client.post("/api/feedback", json={"as": "praga", "message_id": mid, "reaction": "like", "text": "clear"})
+    assert r.status_code == 200 and r.json() == {"message_id": mid, "reaction": "like"}
+    url, a = sent[0]
+    assert url == "http://max.test/api/messages"
+    assert a["type"] == "invoke" and a["name"] == "message/submitAction" and a["replyToId"] == mid
+    assert a["conversation"]["id"] == "19:sync@thread.v2" and a["from"]["name"] == "Praga"
+    assert a["value"]["actionValue"] == {"reaction": "like", "feedback": '{"feedbackText": "clear"}'}
+    # the choice is remembered for that person only
+    mine = {m["id"]: m for m in client.get("/api/chats/sync/messages", params={"as": "praga"}).json()}
+    theirs = {m["id"]: m for m in client.get("/api/chats/sync/messages", params={"as": "prince"}).json()}
+    assert mine[mid]["my_reaction"] == "like" and theirs[mid]["my_reaction"] is None
+
+
+def test_empty_feedback_text_is_fine(with_max):
+    client, sent = with_max
+    mid = answer(client.app.state.conn, where="max-prince")["id"]
+    assert client.post("/api/feedback", json={"as": "prince", "message_id": mid, "reaction": "dislike"}).status_code == 200
+    assert sent[0][1]["value"]["actionValue"]["feedback"] == '{"feedbackText": ""}'
+    assert sent[0][1]["conversation"]["id"] == "a:max-prince"
+
+
+def test_feedback_only_on_max_answers_that_ask_for_it(with_max):
+    client, sent = with_max
+    db = client.app.state.conn
+    person = store.post(db, "prince", "chat", "sync", "hi")["id"]
+    no_loop = answer(db, feedback=False)["id"]
+    for mid in (person, no_loop):
+        assert client.post("/api/feedback", json={"as": "prince", "message_id": mid, "reaction": "like"}).status_code == 400
+    assert client.post("/api/feedback", json={"as": "prince", "message_id": "999", "reaction": "like"}).status_code == 404
+    bad = client.post("/api/feedback", json={"as": "prince", "message_id": answer(db)["id"], "reaction": "love"})
+    assert bad.status_code == 400 and sent == []
+
+
+def test_feedback_only_by_people_who_can_see_the_chat(with_max):
+    client, sent = with_max
+    mid = answer(client.app.state.conn, where="max-prince")["id"]
+    assert client.post("/api/feedback", json={"as": "praga", "message_id": mid, "reaction": "like"}).status_code == 403
+    assert client.post("/api/feedback", json={"as": "max", "message_id": mid, "reaction": "like"}).status_code == 403
+    assert sent == []
+
+
+def test_feedback_fails_clearly_when_max_is_not_there(client):
+    mid = answer(client.app.state.conn)["id"]               # `client` has no Max connected
+    assert client.post("/api/feedback", json={"as": "prince", "message_id": mid, "reaction": "like"}).status_code == 503
+
+
+def test_feedback_not_remembered_when_max_refuses(with_max, monkeypatch):
+    client, _ = with_max
+
+    async def refused(bot_url, activity):
+        return 500
+
+    monkeypatch.setattr(bot_connector, "send_invoke", refused)
+    mid = answer(client.app.state.conn)["id"]
+    assert client.post("/api/feedback", json={"as": "prince", "message_id": mid, "reaction": "like"}).status_code == 502
+    assert store.my_votes(client.app.state.conn, "prince") == {}
+
+
+def test_message_links_open_for_people_who_can_see_them(client):
+    db = client.app.state.conn
+    root = store.post(db, "prince", "channel", "pp-pricing", "Prices up 5%")
+    reply = store.post(db, "prince", "channel", "pp-pricing", "Quotes keep the old price", thread_id=root["id"])
+    url = (f"https://teams.microsoft.com/l/message/19%3App-pricing%40thread.tacv2/{reply['id']}"
+           f"?groupId=x&parentMessageId={root['id']}")
+    r = client.get("/api/links", params={"as": "rachitaa", "url": url})
+    assert r.status_code == 200 and r.json() == {"type": "message", "kind": "channel", "where": "pp-pricing",
+                                                 "thread_id": root["id"], "message_id": reply["id"], "deleted": False}
+    assert client.get("/api/links", params={"as": "praga", "url": url}).status_code == 403   # not in that team
+    chat = store.post(db, "prince", "chat", "sync", "GPU quotes")
+    url = (f"https://teams.microsoft.com/l/message/19%3Async%40thread.v2/{chat['id']}"
+           "?context=%7B%22contextType%22%3A%22chat%22%7D")
+    assert client.get("/api/links", params={"as": "praga", "url": url}).json()["where"] == "sync"
+    wrong_place = f"https://teams.microsoft.com/l/message/19%3App-models%40thread.tacv2/{reply['id']}"
+    assert client.get("/api/links", params={"as": "prince", "url": wrong_place}).status_code == 404
+
+
+def test_file_links_open_the_file(client):
+    sp = "https://thirdwave.sharepoint.com/sites/Procurement/Shared%20Documents/Suppliers/Parts%20prices.xlsx"
+    r = client.get("/api/links", params={"as": "praga", "url": sp})
+    assert r.status_code == 200 and r.json()["type"] == "file" and r.json()["channel"] == "pr-suppliers"
+    fid = r.json()["file_id"]
+    item = f"https://teams.microsoft.com/l/file/{bot_connector.guid('file', fid)}?name=Parts%20prices.xlsx"
+    assert client.get("/api/links", params={"as": "praga", "url": item}).json()["file_id"] == fid
+    assert client.get("/api/links", params={"as": "rachitaa", "url": sp}).status_code == 403
+    assert client.get("/api/links", params={"as": "praga", "url": "https://example.com/x"}).status_code == 404

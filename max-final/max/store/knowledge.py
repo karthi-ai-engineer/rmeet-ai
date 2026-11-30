@@ -43,6 +43,36 @@ def visible_places(conn, user_id: str) -> set[str]:
     return {p["key"] for p in places(conn) if user_id in p["members"]}
 
 
+def places_for_audience(conn, audience: set[str] | frozenset[str]) -> set[str]:
+    """The places EVERY person in the audience may see: an answer everyone in a conversation reads may only use
+    these (R-8). An empty audience sees nothing."""
+    if not audience:
+        return set()
+    return {p["key"] for p in places(conn) if set(audience) <= set(p["members"])}
+
+
+def place(conn, key: str) -> dict | None:
+    r = conn.execute("SELECT * FROM places WHERE key = ?", (key,)).fetchone()
+    return {**dict(r), "members": json.loads(r["members"])} if r else None
+
+
+def set_members(conn, key: str, members: list[str]) -> None:
+    conn.execute("UPDATE places SET members = ?, updated_at = ? WHERE key = ?", (json.dumps(sorted(members)), _now(), key))
+
+
+def messages_in(conn, place_key: str) -> list[dict]:
+    """The newest version of every message Max has of one place, oldest first, deleted ones left out.
+    Each: the Graph message (payload) as stored."""
+    prefix = place_key + "#"
+    rows = conn.execute(
+        """SELECT r.payload FROM raw_items r
+           JOIN (SELECT item_id, MAX(seq) AS seq FROM raw_items WHERE kind = 'message' AND substr(item_id, 1, ?) = ?
+                 GROUP BY item_id) m ON m.seq = r.seq
+           WHERE r.deleted = 0""", (len(prefix), prefix)).fetchall()
+    msgs = [json.loads(r["payload"]) for r in rows]
+    return sorted((m for m in msgs if m.get("createdDateTime")), key=lambda m: m["createdDateTime"])
+
+
 # ---------------------------------------------------------------- files
 
 def save_file_version(conn, *, item_id: str, version: str, place_key: str, name: str, modified: str, by_name: str,
@@ -67,8 +97,17 @@ def file_versions(conn, item_id: str) -> list[dict]:
                                           (item_id,))]
 
 
+def current_file(conn, item_id: str) -> dict | None:
+    r = conn.execute("SELECT * FROM file_versions WHERE item_id = ? AND current = 1", (item_id,)).fetchone()
+    return dict(r) if r else None
+
+
 def current_files(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM file_versions WHERE current = 1 ORDER BY name")]
+
+
+def drop_extraction(conn, item_id: str, version: str) -> None:
+    conn.execute("DELETE FROM extractions WHERE item_id = ? AND version = ?", (item_id, version))
 
 
 def get_extraction(conn, item_id: str, version: str) -> dict | None:

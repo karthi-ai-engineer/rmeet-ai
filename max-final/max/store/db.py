@@ -115,6 +115,57 @@ MIGRATIONS: list[list[str]] = [
     [
         "ALTER TABLE inbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0",
     ],
+    # 5: answering (Step 5): every run of the agent, every step it took (audit), and 👍/👎 on answers
+    [
+        """CREATE TABLE runs (
+            id           TEXT PRIMARY KEY,
+            conversation TEXT NOT NULL,           -- the Teams conversation id (a channel thread, a chat)
+            place_key    TEXT,                    -- Max's knowledge place for it (NULL if not read yet)
+            asker        TEXT NOT NULL,           -- AAD id of the person who asked
+            asker_name   TEXT NOT NULL DEFAULT '',
+            audience     TEXT NOT NULL,           -- JSON: AAD ids of everyone who will see the answer
+            message_id   TEXT NOT NULL,           -- the question's message id
+            thread_root  TEXT,                    -- channels: the thread the answer goes into
+            service_url  TEXT NOT NULL DEFAULT '',-- where Teams wants Max's messages for this conversation
+            bot_id       TEXT NOT NULL DEFAULT '',-- Max's own id in this conversation
+            question     TEXT NOT NULL,
+            task_type    TEXT NOT NULL,
+            state        TEXT NOT NULL,           -- queued | running | done | failed | stopped
+            status       TEXT,                    -- answered | partial | not_found | conflict (when done)
+            answer       TEXT,
+            answer_id    TEXT,                    -- the posted answer's message id
+            sources      TEXT,                    -- JSON: the numbered sources of the answer
+            steps        INTEGER NOT NULL DEFAULT 0,
+            cost_usd     REAL NOT NULL DEFAULT 0,
+            error        TEXT,
+            created_at   TEXT NOT NULL,
+            started_at   TEXT,
+            ended_at     TEXT
+        )""",
+        "CREATE INDEX runs_by_state ON runs (state, created_at)",
+        "CREATE UNIQUE INDEX runs_by_question ON runs (conversation, message_id)",
+        """CREATE TABLE audit (
+            seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id    TEXT NOT NULL,
+            at        TEXT NOT NULL,
+            node      TEXT NOT NULL,              -- intake | think | tool | check | reply | end
+            tool      TEXT,
+            input     TEXT,                       -- JSON (tools: the arguments)
+            size      INTEGER,                    -- result size in characters
+            ms        INTEGER,
+            note      TEXT
+        )""",
+        "CREATE INDEX audit_by_run ON audit (run_id, seq)",
+        """CREATE TABLE feedback (
+            seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_id TEXT NOT NULL,             -- the answer it is about
+            run_id     TEXT,
+            user_id    TEXT NOT NULL,
+            reaction   TEXT NOT NULL,             -- like | dislike
+            text       TEXT NOT NULL DEFAULT '',
+            at         TEXT NOT NULL
+        )""",
+    ],
 ]
 
 

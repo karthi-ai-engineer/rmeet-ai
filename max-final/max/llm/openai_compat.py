@@ -7,10 +7,12 @@ Plain httpx (no provider SDK); errors become the same BackendError kinds as the 
 from __future__ import annotations
 
 import base64
+import json
+import uuid
 
 import httpx
 
-from .backend import BackendError, Result
+from .backend import BackendError, Result, ToolCall, ToolSpec, Turn
 
 
 def _message(resp: httpx.Response) -> str:
@@ -84,6 +86,41 @@ def _text(content) -> str:
     return str(content)
 
 
+def chat_messages(turns: list[Turn], system: str | None) -> list[dict]:
+    """Our neutral turns in the OpenAI chat format."""
+    out: list[dict] = [{"role": "system", "content": system}] if system else []
+    for t in turns:
+        if t.role == "tool":
+            out.append({"role": "tool", "tool_call_id": t.tool_call_id, "content": t.text})
+        elif t.role == "assistant":
+            m: dict = {"role": "assistant", "content": t.text or None}
+            if t.tool_calls:
+                m["tool_calls"] = [{"id": c.id, "type": "function",
+                                    "function": {"name": c.name, "arguments": json.dumps(c.args, ensure_ascii=False)}}
+                                   for c in t.tool_calls]
+            out.append(m)
+        else:
+            out.append({"role": "user", "content": t.text})
+    return out
+
+
+def read_tool_calls(message: dict) -> list[ToolCall]:
+    """Tool calls from an OpenAI-format answer. Arguments the model wrote as broken JSON reach the tool as
+    {"_bad_arguments": text}, so the tool can say so (and the model can fix it) instead of the run failing."""
+    calls = []
+    for c in message.get("tool_calls") or []:
+        fn = c.get("function") or {}
+        raw = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+            if not isinstance(args, dict):
+                args = {"_bad_arguments": str(raw)[:500]}
+        except (ValueError, TypeError):
+            args = {"_bad_arguments": str(raw)[:500]}
+        calls.append(ToolCall(id=c.get("id") or f"max-{uuid.uuid4().hex[:12]}", name=fn.get("name") or "", args=args))
+    return calls
+
+
 class OpenAICompatBackend:
     def __init__(self, base_url: str, api_key: str | None = None, extra_body: dict | None = None,
                  transport: httpx.AsyncBaseTransport | None = None):
@@ -127,6 +164,44 @@ class OpenAICompatBackend:
         except Exception:
             raise BackendError("unexpected", 200, note="answer was not in the OpenAI chat format") from None
         return Result(text=text, usage=usage_from(data.get("usage")))
+
+    async def chat(self, model: str, turns: list[Turn], system: str | None, tools: list[ToolSpec],
+                   max_output_tokens: int | None, timeout_s: float, effort: str | None = None,
+                   no_calls: bool = False) -> Result:
+        body: dict = {"model": model, "messages": chat_messages(turns, system), **self.extra_body}
+        if tools:
+            body["tools"] = [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                                               "parameters": t.parameters}} for t in tools]
+            if no_calls:
+                body["tool_choice"] = "none"
+        if max_output_tokens:
+            body["max_tokens"] = max_output_tokens
+        # `effort` is not sent: servers differ (vLLM / Qwen use enable_thinking, set in LLM_EXTRA_BODY)
+        data = await self._post("/chat/completions", body, timeout_s)
+        try:
+            message = data["choices"][0]["message"]
+            text = _text(message.get("content"))
+            calls = read_tool_calls(message)
+        except Exception:
+            raise BackendError("unexpected", 200, note="answer was not in the OpenAI chat format") from None
+        return Result(text=text, usage=usage_from(data.get("usage")), tool_calls=calls)
+
+    async def _post(self, path: str, body: dict, timeout_s: float) -> dict:
+        try:
+            async with self._client(timeout_s) as client:
+                resp = await client.post(f"{self.base_url}{path}", json=body)
+        except httpx.TimeoutException:
+            raise BackendError("timeout") from None
+        except httpx.HTTPError as e:
+            raise BackendError("network", note=type(e).__name__) from None
+        except Exception as e:  # bad address, odd library errors: never escape as-is
+            raise BackendError("unexpected", note=type(e).__name__) from None
+        if resp.status_code != 200:
+            raise convert(resp, self.api_key)
+        try:
+            return resp.json()
+        except ValueError:
+            raise BackendError("unexpected", 200, note="answer was not JSON") from None
 
     async def embed(self, model: str, texts: list[str], timeout_s: float, kind: str = "document"):
         try:

@@ -18,6 +18,10 @@ export interface World { me: ApiPerson; people: ApiPerson[]; directory: Record<s
 export interface ApiFileVersion { v: number; by: string; at: string; size: number }
 export interface ApiFile { id: string; name: string; place: string; version: number; by: string; at: string; size: number; versions: ApiFileVersion[] }
 
+/** One of Max's citations (Teams' citation entity): the [n] marker in the text, the card it opens, the exact spot. */
+export interface ApiCitation { n: number; title: string; abstract: string; url: string | null; keywords: string[] }
+export type Reaction = "like" | "dislike";
+
 export interface ApiMessage {
   id: string;
   where_kind: "channel" | "chat";
@@ -33,7 +37,14 @@ export interface ApiMessage {
   deleted: number;
   ai_label: number; // the bot marked it "AI generated"
   feedback: number; // the bot asked for 👍/👎
+  citations: ApiCitation[];
+  my_reaction?: Reaction | null; // lists only: the thumb this person sent (live events don't carry it)
 }
+
+/** Where a Teams / SharePoint link points (GET /api/links). */
+export type LinkTarget =
+  | { type: "message"; kind: "channel" | "chat"; where: string; thread_id: string | null; message_id: string; deleted: boolean }
+  | { type: "file"; channel: string; file_id: string };
 export interface ApiThread extends ApiMessage { replies: ApiMessage[] }
 
 export type LiveEvent =
@@ -98,6 +109,11 @@ export const api = {
   fileUrl: (me: string, id: string, v?: number) => `/api/files/${encodeURIComponent(id)}?${as(me)}${v ? `&v=${v}` : ""}`,
   post: (body: { as: string; kind: "channel" | "chat"; where: string; text: string; thread_id?: string; quote_id?: string }) =>
     call<ApiMessage>("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  /** Teams' default feedback form: the server hands it to Max (invoke message/submitAction). */
+  feedback: (body: { as: string; message_id: string; reaction: Reaction; text: string }) =>
+    call<{ message_id: string; reaction: Reaction }>("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  /** Where a link points, if `me` may open it (403 = no access, 404 = not in this Teams). */
+  link: (me: string, url: string) => call<LinkTarget>(`/api/links?url=${encodeURIComponent(url)}&${as(me)}`),
   reset: () => call<{ ok: boolean }>("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
   /** What Max has read and how far it is (503 = Max is not running). */
   maxStatus: (me?: string) => call<KnowledgeStatus>(`/api/max/status${me ? `?${as(me)}` : ""}`), // names: only what `me` may see

@@ -44,14 +44,12 @@ import {
   ThumbLike16Regular,
   Video20Regular,
   Sparkle20Regular,
-  ChevronDown12Regular,
-  ChevronUp12Regular,
   ThumbLike16Filled,
   ThumbDislike16Filled,
 } from "@fluentui/react-icons";
 import { CHATS, maxChatFor, type Chat, type ChatMessage } from "./chatMock";
 import { PEOPLE, type PersonId } from "./mock";
-import { MAX_ORANGE, MaxAvatar, RichText, Sources, personName } from "./ui";
+import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, RichText, personName, toSources } from "./ui";
 import { CardFrame } from "./CardsGallery";
 import { CARDS, SORRY_CARD, SORRY_RETRIED_CARD, celebrateCard, welcomeCard } from "./cards";
 import { api, chatTime, useLive, type ApiChat, type ApiMessage } from "./api";
@@ -143,7 +141,7 @@ const useStyles = makeStyles({
     animationDuration: "360ms", animationTimingFunction: "cubic-bezier(0.2, 0.9, 0.3, 1)", animationFillMode: "both",
     "@media (prefers-reduced-motion: reduce)": { animationName: "none" },
   },
-  feedback: { display: "flex", gap: "2px", marginTop: "4px" },
+  feedback: { display: "flex", gap: "2px" },
   time: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase100 },
   typing: { display: "inline-flex", gap: "4px", padding: "12px 14px" },
   dot: {
@@ -331,13 +329,15 @@ function toChatMessage(m: ApiMessage): ChatMessage {
     quote: m.quote ? { author: personName(m.quote.author), text: plain(m.quote.text) } : undefined,
     card: card ? { before: card } : undefined,
     system: !m.ai_label, feedback: !!m.feedback, // what Max marked, like Teams does
+    sources: toSources(m.citations), real: true, myReaction: m.my_reaction,
   };
 }
 /** A new or changed message merged into a chat's messages (same id = replace, deleted = remove). */
 function mergeChatMessage(list: ChatMessage[], m: ApiMessage): ChatMessage[] {
   if (m.deleted) return list.filter((x) => x.id !== m.id);
   const msg = toChatMessage(m);
-  return list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? msg : x)) : [...list, msg];
+  // live events don't say which thumb you pressed: keep it
+  return list.some((x) => x.id === m.id) ? list.map((x) => (x.id === m.id ? { ...msg, myReaction: msg.myReaction ?? x.myReaction } : x)) : [...list, msg];
 }
 const MAX_WAIT_MS = 20_000; // the compose box in the Max chat unlocks by itself if no answer comes
 
@@ -377,7 +377,6 @@ function TypingBubble() {
 }
 
 function MessageRow({ m, me, first, onReply, latest, onPick, fb, onThumb, onCard, dark }: { m: ChatMessage; me: PersonId; first: boolean; onReply: (m: ChatMessage) => void; latest?: boolean; onPick?: (t: string) => void; fb?: string; onThumb?: (m: ChatMessage, k: "up" | "down") => void; onCard?: (m: ChatMessage, verb: string) => void; dark?: boolean }) {
-  const [refsOpen, setRefsOpen] = useState(false);
   const s = useStyles();
   const mine = m.author === me;
   const isMax = m.author === "max";
@@ -397,7 +396,7 @@ function MessageRow({ m, me, first, onReply, latest, onPick, fb, onThumb, onCard
             {isMax && !m.system && <Badge appearance="tint" color="informative" size="small">AI generated</Badge>}
           </div>
         )}
-        <div className={mergeClasses(s.bubble, mine && s.bubbleMine)}>
+        <div className={mergeClasses(s.bubble, mine && s.bubbleMine)} data-flash>
           <div className={mergeClasses(s.actions, "msg-actions")}>
             {["👍", "❤️", "😆", "😮"].map((e) => <button key={e} className={s.react} aria-label={`React ${e}`}>{e}</button>)}
             <Tooltip content="Reply" relationship="label">
@@ -418,26 +417,18 @@ function MessageRow({ m, me, first, onReply, latest, onPick, fb, onThumb, onCard
               <CardFrame json={m.card.done && m.card.after ? m.card.after : m.card.before} dark={!!dark} onAction={(v) => onCard?.(m, v)} />
             </div>
           )}
-          {m.sources && (
-            <div style={{ marginTop: 8 }}>
-              <Button size="small" appearance="transparent" style={{ padding: 0, minWidth: 0 }}
-                icon={refsOpen ? <ChevronUp12Regular /> : <ChevronDown12Regular />} iconPosition="after"
-                onClick={() => setRefsOpen((o) => !o)}>
-                {m.sources.length} {m.sources.length === 1 ? "reference" : "references"}
-              </Button>
-              {refsOpen && <Sources sources={m.sources} />}
-            </div>
-          )}
-          {isMax && (m.feedback ?? !m.system) && (
-            <div className={s.feedback}>
-              <Button size="small" appearance="subtle" aria-label="Helpful" onClick={() => onThumb?.(m, "up")}
-                icon={fb === "up" ? <ThumbLike16Filled primaryFill={tokens.colorBrandForeground1} /> : <ThumbLike16Regular />} />
-              <Button size="small" appearance="subtle" aria-label="Not helpful" onClick={() => onThumb?.(m, "down")}
-                icon={fb?.startsWith("down") ? <ThumbDislike16Filled primaryFill={tokens.colorBrandForeground1} /> : <ThumbDislike16Regular />} />
-              {fb?.startsWith("down:") && <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: "center", marginLeft: 4 }}>{fb.slice(5)}</Text>}
-              {fb === "up" && <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: "center", marginLeft: 4 }}>Thanks!</Text>}
-            </div>
-          )}
+          <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? !m.system) ? (m.real
+            ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} />
+            : ( // showcase: Max's own form design (custom feedback form), on mock data
+              <div className={s.feedback}>
+                {fb?.startsWith("down:") && <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: "center", marginRight: 4 }}>{fb.slice(5)}</Text>}
+                {fb === "up" && <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: "center", marginRight: 4 }}>Thanks!</Text>}
+                <Button size="small" appearance="subtle" aria-label="Like" onClick={() => onThumb?.(m, "up")}
+                  icon={fb === "up" ? <ThumbLike16Filled primaryFill={tokens.colorBrandForeground1} /> : <ThumbLike16Regular />} />
+                <Button size="small" appearance="subtle" aria-label="Dislike" onClick={() => onThumb?.(m, "down")}
+                  icon={fb?.startsWith("down") ? <ThumbDislike16Filled primaryFill={tokens.colorBrandForeground1} /> : <ThumbDislike16Regular />} />
+              </div>
+            )) : undefined} />
         </div>
         {latest && m.followUps && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -557,6 +548,7 @@ function FeedbackDialog({ open, me, onClose, onSend }: { open: boolean; me: Pers
 export interface NavTarget { view: string; chat?: string; mtab?: string; channel?: string; tab?: string; meeting?: string }
 interface ChatProps {
   me: PersonId; initialChat: string; fresh?: boolean; demo?: string; dark?: boolean; onOpen?: (to: NavTarget) => void;
+  focusChat?: { chat: string; n: number }; // a link opened this chat (n changes each time)
   live?: ApiChat[]; // real mode: this person's chats from the server (no fake Max answers then)
 }
 
@@ -579,7 +571,7 @@ export function ChatScreen(props: ChatProps) {
   return <ChatInner key={run} {...props} onRestart={() => setRun((r) => r + 1)} />;
 }
 
-function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live }: ChatProps & { onRestart?: () => void }) {
+function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live, focusChat }: ChatProps & { onRestart?: () => void }) {
   const s = useStyles();
   const real = !!live;
   const moments = demo === "moments";
@@ -624,6 +616,11 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
   const [waitingIn, setWaitingIn] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const active = chats.find((c) => c.id === activeId) ?? chats[0];
+  useEffect(() => { // a link (a citation) points into another chat: show it
+    if (!focusChat) return;
+    const want = real && focusChat.chat === "max" ? `max-${me}` : focusChat.chat;
+    if (chats.some((c) => c.id === want)) setActiveId(want);
+  }, [focusChat?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const shownStream = real
     ? (liveStream?.chatId === active.id && liveStream.text ? { status: null, text: liveStream.text } : null)
     : (stream && active.kind === "max" ? stream : null);

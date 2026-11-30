@@ -6,6 +6,8 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   GET  /api/channels/{id}/threads?as=...     posts with replies
   GET  /api/chats/{id}/messages?as=...
   POST /api/messages                         {as, kind, where, text, thread_id?, quote_id?, mentions?}
+  POST /api/feedback                         {as, message_id, reaction: like|dislike, text}: Teams' 👍/👎 form -> Max
+  GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
   POST /api/reset                            back to the start set
   WS   /api/live?as=prince                   every new/changed message this person can see
   /v3/...                                    the fake Bot Framework service (bot_connector.py)
@@ -26,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from teams_sim.cloud import bot_connector, graph, store
+from teams_sim.cloud import bot_connector, graph, links, store
 from teams_sim.cloud.notify import Notifier
 
 # All handlers are async on purpose: they all run on the one event loop, so the single SQLite connection is
@@ -44,6 +46,13 @@ class NewMessage(BaseModel):
     thread_id: str | None = None
     quote_id: str | None = None
     mentions: list[str] = []  # ignored: mentions are always read from the text (@Name of someone in that place)
+
+
+class Feedback(BaseModel):
+    as_: str = Field(alias="as")  # the person giving feedback
+    message_id: str
+    reaction: str                 # like | dislike
+    text: str = Field("", max_length=4000)
 
 
 class Live:
@@ -140,10 +149,16 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         return {"me": me, "people": store.people(conn), "directory": store.directory(conn),
                 "teams": store.teams_for(conn, as_), "chats": store.chats_for(conn, as_)}
 
+    def with_my_votes(pid: str, msgs: list[dict]) -> list[dict]:
+        """Each of Max's answers says which thumb this person pressed (Teams shows it filled)."""
+        votes = store.my_votes(conn, pid)
+        mark = lambda m: {**m, "my_reaction": votes.get(m["id"])}  # noqa: E731
+        return [{**mark(m), "replies": [mark(r) for r in m["replies"]]} if "replies" in m else mark(m) for m in msgs]
+
     @app.get("/api/channels/{cid}/threads")
     async def threads(cid: str, as_: str = Query(alias="as")):
         need_access(as_, "channel", cid)
-        return store.channel_threads(conn, cid)
+        return with_my_votes(as_, store.channel_threads(conn, cid))
 
     @app.get("/api/channels/{cid}/files")
     async def channel_files(cid: str, as_: str = Query(alias="as")):
@@ -164,7 +179,42 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     @app.get("/api/chats/{cid}/messages")
     async def chat_messages(cid: str, as_: str = Query(alias="as")):
         need_access(as_, "chat", cid)
-        return store.chat_messages(conn, cid)
+        return with_my_votes(as_, store.chat_messages(conn, cid))
+
+    @app.post("/api/feedback")
+    async def feedback(body: Feedback):
+        """Teams' default feedback form was sent: Teams hands it to the bot as an invoke and waits for its answer."""
+        need_person(body.as_)
+        try:
+            msg = store.get_message(conn, body.message_id)
+        except store.NotFound:
+            raise HTTPException(404, f"no message {body.message_id}")
+        if not store.can_see(conn, body.as_, msg["where_kind"], msg["where_id"]):
+            raise HTTPException(403, f"{body.as_} can't see this message")
+        if msg["author"] != "max" or not msg["feedback"] or msg["deleted"] or msg["pending"]:
+            raise HTTPException(400, "this message doesn't ask for feedback")
+        if body.reaction not in store.REACTIONS:
+            raise HTTPException(400, f"reaction must be one of {store.REACTIONS}")
+        if not bot_url:
+            raise HTTPException(503, "Max is not connected")
+        activity = bot_connector.build_feedback_invoke(conn, msg, body.as_, body.reaction, body.text, service_url)
+        status = await bot_connector.send_invoke(bot_url, activity)
+        if not 200 <= status < 300:
+            raise HTTPException(502, "Max didn't take the feedback" if status else "Max is not reachable")
+        return store.vote(conn, body.as_, msg["id"], body.reaction, body.text)
+
+    @app.get("/api/links")
+    async def open_link(url: str, as_: str = Query(alias="as")):
+        """Where a Teams or SharePoint link points (Max's citations), if this person may open it."""
+        need_person(as_)
+        try:
+            to = links.resolve(conn, url)
+        except store.NotFound as e:
+            raise HTTPException(404, str(e))
+        kind, where = ("channel", to["channel"]) if to["type"] == "file" else (to["kind"], to["where"])
+        if not store.can_see(conn, as_, kind, where):
+            raise HTTPException(403, "you don't have access to this")
+        return to
 
     @app.post("/api/messages")
     async def new_message(body: NewMessage):

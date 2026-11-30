@@ -25,7 +25,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from teams_sim.cloud import store
+from teams_sim.cloud import links, store
 from teams_sim.cloud.bot_connector import BOT_APP_ID, guid
 
 MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -136,10 +136,27 @@ def make_router(conn) -> APIRouter:
         return {"id": guid("file", f["id"]), "name": f["name"], "size": f["size"], "eTag": f'"{f["id"]},{f["version"]}"',
                 "createdDateTime": first["at"], "lastModifiedDateTime": f["at"],
                 "createdBy": identity(first["by"]), "lastModifiedBy": identity(f["by"]),
+                "webUrl": links.web_url(conn, f),  # where the file opens (SharePoint), like real Graph
                 "file": {"mimeType": MIME.get(ext, "application/octet-stream")},
                 "parentReference": {"driveId": guid("drive", f["team"]), "id": guid("folder", f["place"])}}
 
     # ---------------------------------------------------------------- teams and channels
+    # ---------------------------------------------------------------- the company directory (User.Read.All)
+    def user(p: dict) -> dict:
+        return {"id": guid("user", p["id"]), "displayName": p["name"], "jobTitle": p["role"],
+                "department": p["dept"] or None, "mail": f"{p['id']}@thirdwave.example"}
+
+    @router.get("/users")
+    async def list_users(request: Request):
+        return page(request, [user(p) for p in store.everyone(conn)])
+
+    @router.get("/users/{uid}")
+    async def get_user(uid: str):
+        p = next((p for p in store.everyone(conn) if guid("user", p["id"]) == uid), None)
+        if p is None:
+            raise HTTPException(404, f"user {uid} not found")
+        return user(p)
+
     @router.get("/teams")
     async def list_teams():
         return {"value": [{"id": tid, "displayName": t["name"]} for tid, t in teams().items()]}

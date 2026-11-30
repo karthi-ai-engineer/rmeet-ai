@@ -18,12 +18,12 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ai_usage import Blocked, Meter
 from limits import LimitsStore
 
-from .backend import Backend, BackendError
+from .backend import Backend, BackendError, Result, ToolCall, ToolSpec, Turn
 
 log = logging.getLogger("max.llm")
 
@@ -42,6 +42,8 @@ class Reply:
     ms: int
     used_fallback: bool
     attempts: int
+    tool_calls: list[ToolCall] = field(default_factory=list)   # chat(): tools the model wants run
+    usage: dict = field(default_factory=dict)                   # token counts of the answering call
 
 
 class LLMError(Exception):
@@ -68,6 +70,13 @@ class LLM:
         self.source, self.sleep, self.clock = source, sleep, clock
         self.embed_model = embed_model  # for meaning search; None = keyword search only
 
+    def for_source(self, source: str) -> "LLM":
+        """The same model client, logged under another source (e.g. "test" for quality tests)."""
+        other = LLM.__new__(LLM)
+        other.__dict__.update(self.__dict__)
+        other.source = source
+        return other
+
     def current_limits(self) -> tuple[float, float, float]:
         """(model time limit, whole-answer deadline, longest rate-limit wait), from the limits file if used."""
         if self.limits is None:
@@ -91,6 +100,22 @@ class LLM:
                   images: list[tuple[bytes, str]] | None = None) -> Reply:
         """`images`: pictures to read with the question, e.g. a chart: [(png_bytes, "image/png")]."""
         extra = {"images": images} if images else {}  # older backends (and test fakes) take no `images`
+        return await self._complete(
+            lambda model, timeout: self.backend.generate(model, prompt, system, max_output_tokens, timeout, **extra),
+            kind, models)
+
+    async def chat(self, turns: list[Turn], *, tools: list[ToolSpec] | None = None, system: str | None = None,
+                   kind: str = "agent", max_output_tokens: int | None = None, models: list[str] | None = None,
+                   effort: str | None = None, no_calls: bool = False) -> Reply:
+        """A conversation with tools (the agent loop). The reply has text, or tool_calls to run, or both.
+        Same rules as ask(): metered, time limits, retry, backup model, never an unexplained failure."""
+        return await self._complete(
+            lambda model, timeout: self.backend.chat(model, turns, system, list(tools or []), max_output_tokens,
+                                                     timeout, effort, **({"no_calls": True} if no_calls else {})),
+            kind, models)
+
+    async def _complete(self, call: Callable[[str, float], Awaitable[Result]], kind: str,
+                        models: list[str] | None) -> Reply:
         timeout_s, deadline_s, max_wait_s = self.current_limits()
         start = self.clock()
         attempts = 0
@@ -109,9 +134,9 @@ class LLM:
                 timeout = min(timeout_s, remaining)
                 t0 = self.clock()
                 try:
-                    result = await asyncio.wait_for(
-                        self.backend.generate(model, prompt, system, max_output_tokens, timeout, **extra), timeout)
-                    error = None if result.text.strip() else BackendError("empty", 200, note="empty answer")
+                    result = await asyncio.wait_for(call(model, timeout), timeout)
+                    empty = not result.text.strip() and not result.tool_calls
+                    error = BackendError("empty", 200, note="empty answer") if empty else None
                 except (asyncio.TimeoutError, TimeoutError):
                     result, error = None, BackendError("timeout", note=f"over {timeout:.0f}s")
                 except BackendError as e:
@@ -120,7 +145,8 @@ class LLM:
 
                 if error is None:
                     self._record(model, kind, 200, ms, result.usage)
-                    return Reply(result.text, model, ms, used_fallback=i > 0, attempts=attempts)
+                    return Reply(result.text, model, ms, used_fallback=i > 0, attempts=attempts,
+                                 tool_calls=list(result.tool_calls), usage=dict(result.usage or {}))
 
                 # Failed: log it (an empty answer was still billed: status 200 keeps its cost)
                 self._record(model, kind, 200 if error.kind == "empty" else error.status, ms,

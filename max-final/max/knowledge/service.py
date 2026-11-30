@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from max.graph.auth import graph_token
-from max.graph.client import Graph
+from max.graph.client import Graph, path
 from max.knowledge import index, read
 from max.knowledge.extract import picture_reader
 from max.knowledge.search import search
@@ -30,6 +30,8 @@ from max.store import connect
 from max.store import knowledge as kn
 
 log = logging.getLogger("max.knowledge")
+
+DIRECTORY_FRESH_S = 600     # the company directory (names, jobs, departments) is asked again after this long
 
 
 class Knowledge:
@@ -43,6 +45,8 @@ class Knowledge:
         self.lock = asyncio.Lock()
         self.state = {"state": "starting", "last_update": None, "seconds": None, "error": None, "read": {}, "built": {}}
         self.sync = Sync(self, notify_url)
+        self.names: dict[str, str] = {}      # AAD id -> display name, as Teams gave them with the members
+        self._directory: tuple[float, list[dict]] | None = None
 
     def _reader(self):
         """The AI model for pictures and file summaries, if switched on ([knowledge] ai_vision)."""
@@ -102,9 +106,41 @@ class Knowledge:
                  self.sync.nightly(self.limits.get().knowledge.nightly_check_at, self.tz)]
         await asyncio.gather(*tasks)
 
-    async def search(self, question: str, user_id: str, top: int = 8) -> list[dict]:
-        return await search(self.conn, question, user_id, llm=self._embed(), top=top,
+    async def search(self, question: str, user_id: str | None = None, top: int = 8,
+                     places: set[str] | None = None, embed_with=None) -> list[dict]:
+        """As `user_id` (the places that person may see), or only in `places` (an answer's audience).
+        embed_with: the model client for the question's meaning vector (a run's own: its usage is counted for it,
+        e.g. quality tests on the test budget); meaning search still only when it is switched on."""
+        embed = self._embed()
+        if embed is not None and embed_with is not None:
+            embed = embed_with
+        return await search(self.conn, question, user_id, places=places, llm=embed, top=top,
                             min_similarity=self.limits.get().knowledge.min_meaning_similarity)
+
+    async def directory(self) -> list[dict]:
+        """The company's people from Graph (/users: name, job title, department), reused for DIRECTORY_FRESH_S."""
+        if self._directory is None or time.monotonic() - self._directory[0] > DIRECTORY_FRESH_S:
+            people = [u async for u in self.graph.all("/users?$select=id,displayName,jobTitle,department,mail")]
+            self._directory = (time.monotonic(), people)
+            self.names.update({u["id"]: u.get("displayName", "") for u in people if u.get("id")})
+        return self._directory[1]
+
+    async def live_members(self, place_key: str) -> list[str]:
+        """Who is in a place NOW, asked from Teams (not Max's copy). Max's copy is updated when it changed."""
+        p = kn.place(self.conn, place_key)
+        if p is None:
+            return []
+        if p["kind"] == "channel":
+            url = path("teams", p["team_id"], "channels", p["graph_id"], "members")
+        else:
+            url = path("chats", p["graph_id"], "members")
+        found = [m async for m in self.graph.all(url) if m.get("userId")]
+        self.names.update({m["userId"]: m.get("displayName", "") for m in found})
+        members = [m["userId"] for m in found]
+        if sorted(members) != sorted(p["members"]):
+            kn.set_members(self.conn, place_key, members)
+            log.info("members of %s changed: now %d", p["name"], len(members))
+        return members
 
     def summary(self, user_id: str | None = None) -> dict:
         """State and counts; the lists of places and files only show what `user_id` may see (none without one)."""

@@ -16,6 +16,11 @@ Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 5 Max answers with sources** (branch `step-5`): the agent loop (`max/agent/`; Pydantic AI only in
+  `runner.py`; tool calling through `max/llm` `chat()`, any provider), reading tools (search with AI re-rank, threads,
+  files, sheets by code, calculator, people), the audience set by code + live member check, answer checks (sources,
+  numbers, AI fact-check; fix once, else "not sure"), Teams citations + "AI generated" + 👍/👎 saved, a separate
+  weekly test budget, `run.py answer-quality`. `docs/plans/step-5.md`.
 - **The design phase is DONE (26 Nov 2026).** All topics in `docs/plans/01-open-topics.md` are agreed, except
   **Max Meeting** (topic 7), which became its own module and is **paused until the chat Max (R1) is built**
   (`docs/plans/meeting/01-overview.md`). UI: `docs/plans/13-ui-design.md`; Max's character and chat animations:
@@ -95,16 +100,17 @@ Notes:
 ## 5. Next session: start here (30 Nov 2026)
 
 **Where we stopped:**
-- **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed): Karthi merges them
-  into `max-final` when happy.
+- **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed), **Step 5 DONE**
+  (`step-5`, built on `step-4`): Karthi merges them into `max-final` when happy.
 - **Git identity:** commit only as `karthi-ai-engineer` (repo-local `git config user.email` =
   `296384397+karthi-ai-engineer@users.noreply.github.com`; check it on a new clone). Old commits under the company
   account stay as they are (Karthi, 27 Nov).
 - **Karthi wants to play with examples** in the simulated Teams to check everything (`python run.py start`).
-- **Next: Step 5** of `docs/plans/12-build-plan.md`: the agent loop (Max answers questions from his knowledge, with
-  sources; AI re-rank of search results; live member check before a private answer). Write `docs/plans/step-5.md` first.
-- Try Step 4: `python run.py start`, then http://localhost:5100/?view=max&mtab=knowledge&as=prince (search as each
-  person; Rachitaa never sees the Budget channel). Post something in a channel and search for it a second later.
+- **Next: Step 6** of `docs/plans/12-build-plan.md`: cards (Stop, approvals, Continue, cards updating in place) and
+  follow-ups without @Max. A card visual design pass comes first. Write `docs/plans/step-6.md` and get Karthi's OK.
+- Try Step 5: `python run.py start`, open http://localhost:5100, play Rachitaa, ask in Sales > Big accounts
+  "@Max what's Northwind's order number?"; hover [1]; 👍. Ask Max in your 1:1 chat as Prince and as Rachitaa about
+  the GPU budget (only Prince gets it). Step 4's search page: Max → Knowledge.
 
 **Keep the rules in `CLAUDE.md`:** one part at a time, limits are settings, model stays swappable, Claude decides UI
 details and shows images, test end to end before saying something works.

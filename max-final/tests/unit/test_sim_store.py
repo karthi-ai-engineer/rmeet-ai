@@ -160,3 +160,32 @@ def test_streamed_answer_is_hidden_until_finished(db):
 def test_plain_messages_have_no_ai_label(db):
     msg = store.post(db, "max", "chat", "max-prince", "Hi")
     assert msg["ai_label"] == 0 and msg["feedback"] == 0
+
+
+# ---------------------------------------------------------------- Step 5: citations and 👍/👎
+
+CITES = [{"n": 1, "title": "Pricing thread", "abstract": "Quotes before 1 Dec keep the old price",
+          "url": "https://teams.microsoft.com/l/message/x/1", "keywords": ["Pricing", "20 Nov"]}]
+
+
+def test_citations_are_kept_on_post_finish_and_edit(db):
+    posted = store.post(db, "max", "chat", "max-prince", "Old price [1].", citations=CITES)
+    assert store.get_message(db, posted["id"])["citations"] == CITES
+    draft = store.post(db, "max", "chat", "max-prince", "", pending=True)
+    done = store.finish(db, draft["id"], "Old price [1].", citations=CITES)
+    assert done["citations"] == CITES
+    assert store.edit(db, done["id"], "Still old [1].")["citations"] == CITES      # an edit without citations keeps them
+    assert store.edit(db, done["id"], "No sources", citations=[])["citations"] == []
+    assert store.post(db, "prince", "chat", "max-prince", "hi")["citations"] == []
+
+
+def test_votes_are_per_person_and_replaced(db):
+    mid = store.post(db, "max", "chat", "sync", "Answer", feedback=True)["id"]
+    store.vote(db, "prince", mid, "like", "")
+    store.vote(db, "prince", mid, "dislike", "old numbers")
+    store.vote(db, "praga", mid, "like", "")
+    assert store.my_votes(db, "prince") == {mid: "dislike"} and store.my_votes(db, "praga") == {mid: "like"}
+    with pytest.raises(store.NotAllowed):
+        store.vote(db, "prince", mid, "love", "")
+    store.reset(db)
+    assert store.my_votes(db, "prince") == {}

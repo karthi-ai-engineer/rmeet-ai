@@ -61,10 +61,14 @@ export const TEAMS: Team[] = [
   },
 ];
 
+/** A citation. Mock-ups: title + where. Real mode (Max's citations): also the quote, keywords and the link. */
 export interface Source {
   n: number;
   title: string;
-  where: string;
+  where: string;      // shown under the title: "place · date" (real: the keywords)
+  abstract?: string;  // the short quote
+  keywords?: string[]; // real: the citation's keywords (each one a chip on the card)
+  url?: string | null; // the exact spot (Teams message link, SharePoint file)
 }
 
 export interface Message {
@@ -77,6 +81,8 @@ export interface Message {
   edited?: boolean;
   aiLabel?: boolean;  // real mode: only when Max marked it (mock-ups: every Max message)
   feedback?: boolean; // real mode: only when Max asked for 👍/👎
+  real?: boolean;      // from the server (👍/👎 really reach Max)
+  myReaction?: "like" | "dislike" | null;
 }
 
 export interface Thread {

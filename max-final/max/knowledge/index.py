@@ -11,7 +11,9 @@ longer current) lose their pieces at once. Safe to run any number of times.
 from __future__ import annotations
 
 import logging
+import os
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -43,11 +45,21 @@ def _put(conn, item_key: str, pieces: list[dict], report: dict) -> None:
     report["changed"] += 1
 
 
+def _older_than_file(extraction: dict, path: str) -> bool:
+    """A reading made before the file on disk last changed is stale (found 30 Nov 2026: a re-downloaded file kept
+    its old reading, so Max answered with last week's dates)."""
+    try:
+        made = datetime.fromisoformat(extraction["made_at"]).timestamp()
+        return os.path.getmtime(path) > made + 1
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 async def _sections(conn, f: dict, llm, see, file_limits: dict) -> list[dict]:
     """A file version's sections: from the cache, else read now (and summarised once, if an AI model is there).
     A reading that can pass later ('retry': AI vision failed, models missing) is done again next time."""
     cached = kn.get_extraction(conn, f["item_id"], f["version"])
-    if cached is not None and cached["quality"] != "retry":
+    if cached is not None and cached["quality"] != "retry" and not _older_than_file(cached, f["path"]):
         return cached["sections"]
     sections, info = await extract(Path(f["path"]), f["name"], see, **file_limits)
     if sections and llm is not None:
@@ -97,8 +109,7 @@ async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min
             _put(conn, item, thread_pieces(place, root, replies.get(root["id"], []), tz), report)
 
     if only is not None:  # a few items from change notes: no file or removal pass
-        if embed is not None and embed.embed_model:
-            report["embedded"] = await embed_new(conn, embed)
+        await _embed_safely(conn, embed, report)
         return report
 
     # ---- files: the version people see now
@@ -115,10 +126,21 @@ async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min
         kn.replace_pieces(conn, item, [])
         report["removed"] += 1
 
-    if embed is not None and embed.embed_model:
-        report["embedded"] = await embed_new(conn, embed)
+    await _embed_safely(conn, embed, report)
     log.info("knowledge refreshed: %s", report)
     return report
+
+
+async def _embed_safely(conn, embed, report: dict) -> None:
+    """Meaning vectors for new pieces. If they can't be made now (AI budget reached, provider down), the pieces are
+    still found by keywords and get their vectors at the next refresh: never a failed update (found 30 Nov 2026)."""
+    if embed is None or not embed.embed_model:
+        return
+    try:
+        report["embedded"] = await embed_new(conn, embed)
+    except Exception as e:
+        report["embed_later"] = len(kn.pieces_without_vectors(conn, embed.embed_model))
+        log.warning("meaning vectors postponed (%s): %d pieces by keywords until then", e, report["embed_later"])
 
 
 async def embed_new(conn, llm) -> int:

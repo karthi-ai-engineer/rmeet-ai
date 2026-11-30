@@ -1,4 +1,5 @@
-"""Step 2 end to end (no browser): a person writes, the fake Microsoft service tells Max, Max answers in place."""
+"""End to end (no browser): a person writes, the fake Microsoft service tells Max, Max answers in place.
+(Since Step 5 Max answers through his agent; in these runs his AI model is the scripted one in fake_ai.py.)"""
 
 import time
 
@@ -27,9 +28,9 @@ def replies(sim, channel, root_id, person="prince"):
 
 
 def test_mention_in_a_channel_gets_a_reply_in_the_thread(sim):
-    root = post(sim, **{"as": "prince", "kind": "channel", "where": "pp-models", "text": "@Max are you there?"})
+    root = post(sim, **{"as": "prince", "kind": "channel", "where": "pp-models", "text": "@Max hi"})
     got = wait_for(lambda: replies(sim, "pp-models", root["id"]))
-    assert [(m["author"], m["text"]) for m in got] == [("max", "Hi Prince, I'm Max. I'm connected 👋")]
+    assert [m["author"] for m in got] == ["max"] and got[0]["text"].startswith("Hi Prince, I'm Max")
 
 
 def test_mention_inside_a_reply_thread(sim):
@@ -43,7 +44,7 @@ def test_own_chat_with_max(sim):
     post(sim, **{"as": "praga", "kind": "chat", "where": "max-praga", "text": "hello"})
     msgs = lambda: httpx.get(f"{sim}/api/chats/max-praga/messages", params={"as": "praga"}).json()
     got = wait_for(lambda: [m for m in msgs() if m["author"] == "max"])
-    assert got[0]["text"] == "Hi Praga, I'm Max. I'm connected 👋"
+    assert got[0]["text"].startswith("Hi Praga, I'm Max")
 
 
 def test_no_mention_no_answer(sim):

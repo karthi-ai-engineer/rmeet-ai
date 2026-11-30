@@ -8,6 +8,7 @@ only through the fake Bot Framework service (bot_connector.py), the same way it 
   channel_threads(conn, channel) / chat_messages(conn, chat)
   teams_for(conn, person) / chats_for(conn, person) / can_see(conn, person, kind, where)
   edit / delete / reset
+  vote(conn, person, message, reaction, text) / my_votes(conn, person)   👍/👎 on a bot answer (Teams feedback loop)
 
 Message ids are numbers that grow, like Teams ids (milliseconds since 1970).
 """
@@ -21,11 +22,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 4  # simulator data can always be rebuilt: a new version simply starts from the start set
+SCHEMA_VERSION = 5  # simulator data can always be rebuilt: a new version simply starts from the start set
 
 SCHEMA = [
     """CREATE TABLE people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, is_bot INTEGER NOT NULL DEFAULT 0,
-        playable INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL DEFAULT 0)""",  # playable = Karthi can play them
+        playable INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL DEFAULT 0,
+        dept TEXT NOT NULL DEFAULT '')""",  # dept = the department (Graph's user.department)  # playable = Karthi can play them
     "CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos INTEGER NOT NULL)",
     "CREATE TABLE team_members (team_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (team_id, person_id))",
     """CREATE TABLE channels (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -48,6 +50,7 @@ SCHEMA = [
         deleted     INTEGER NOT NULL DEFAULT 0,
         ai_label    INTEGER NOT NULL DEFAULT 0, -- the bot marked it "AI generated" (Teams shows the label)
         feedback    INTEGER NOT NULL DEFAULT 0, -- the bot asked for 👍/👎 (Teams shows the buttons)
+        citations   TEXT NOT NULL DEFAULT '[]', -- the bot's citations: [{n, title, abstract, url, keywords}]
         pending     INTEGER NOT NULL DEFAULT 0  -- a bot answer still streaming: not shown in lists until final
     )""",
     "CREATE INDEX messages_by_place ON messages (where_kind, where_id, created_at)",
@@ -55,9 +58,12 @@ SCHEMA = [
     "CREATE TABLE files (id TEXT PRIMARY KEY, place TEXT NOT NULL, name TEXT NOT NULL)",  # a channel's Files tab
     """CREATE TABLE file_versions (file_id TEXT NOT NULL, v INTEGER NOT NULL, path TEXT NOT NULL, by TEXT NOT NULL,
         at TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (file_id, v))""",
+    # what each person last sent through Teams' 👍/👎 on a bot answer (Teams shows their choice again)
+    """CREATE TABLE feedback_votes (message_id TEXT NOT NULL, person_id TEXT NOT NULL, reaction TEXT NOT NULL,
+        text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message_id, person_id))""",
 ]
 TABLES = ["people", "teams", "team_members", "channels", "channel_members", "chats", "chat_members", "messages",
-          "files", "file_versions", "meta"]
+          "files", "file_versions", "feedback_votes", "meta"]
 
 
 class NotAllowed(Exception):
@@ -136,9 +142,15 @@ def _fill(conn: sqlite3.Connection) -> None:
 
 # ---------------------------------------------------------------- filling (used by the world loader, inside a transaction)
 
-def add_person(conn, pid: str, name: str, role: str, *, playable: bool, is_bot: bool = False, pos: int = 0) -> None:
-    conn.execute("INSERT INTO people (id, name, role, is_bot, playable, pos) VALUES (?, ?, ?, ?, ?, ?)",
-                 (pid, name, role, int(is_bot), int(playable), pos))
+def add_person(conn, pid: str, name: str, role: str, *, playable: bool, is_bot: bool = False, pos: int = 0,
+               dept: str = "") -> None:
+    conn.execute("INSERT INTO people (id, name, role, is_bot, playable, pos, dept) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (pid, name, role, int(is_bot), int(playable), pos, dept))
+
+
+def everyone(conn) -> list[dict]:
+    """Every person in the company directory (not the bot)."""
+    return [dict(r) for r in conn.execute("SELECT * FROM people WHERE is_bot = 0 ORDER BY pos")]
 
 
 def add_team(conn, tid: str, name: str, pos: int, members: list[str]) -> None:
@@ -211,6 +223,13 @@ def teams_for(conn, pid: str) -> list[dict]:
     return out
 
 
+def team(conn, tid: str) -> dict:
+    row = conn.execute("SELECT * FROM teams WHERE id = ?", (tid,)).fetchone()
+    if not row:
+        raise NotFound(f"no team {tid!r}")
+    return dict(row)
+
+
 def channel(conn, cid: str) -> dict:
     row = conn.execute("SELECT * FROM channels WHERE id = ?", (cid,)).fetchone()
     if not row:
@@ -256,6 +275,11 @@ def file_version(conn, fid: str, v: int | None = None) -> dict:
         raise NotFound(f"the content of {fid!r} is gone (its made files were removed): press Reset world")
     name = conn.execute("SELECT name FROM files WHERE id = ?", (fid,)).fetchone()["name"]
     return {**dict(row), "name": name, "path": Path(row["path"])}
+
+
+def all_files(conn) -> list[dict]:
+    """Every file (id, place = its channel, name), for turning links back into files."""
+    return [dict(r) for r in conn.execute("SELECT id, place, name FROM files ORDER BY id")]
 
 
 def file_exists(conn, fid: str) -> bool:
@@ -313,7 +337,8 @@ def can_see(conn, pid: str, kind: str, where: str) -> bool:
 
 def post(conn, author: str, kind: str, where: str, text: str, *, thread_id: str | None = None,
          quote_id: str | None = None, mentions: list[str] | None = None, attachments: list[dict] | None = None,
-         ai_label: bool = False, feedback: bool = False, pending: bool = False) -> dict:
+         ai_label: bool = False, feedback: bool = False, citations: list[dict] | None = None,
+         pending: bool = False) -> dict:
     """A new message. In a channel: a new post, or a reply when thread_id is the root post's id.
     pending=True: a bot answer that is still streaming (finish() makes it visible)."""
     if not can_see(conn, author, kind, where):
@@ -330,10 +355,11 @@ def post(conn, author: str, kind: str, where: str, text: str, *, thread_id: str 
         mid = str(max(int(time.time() * 1000), _last_id(conn) + 1))
         conn.execute(
             """INSERT INTO messages (id, where_kind, where_id, thread_id, author, text, mentions, attachments, quote,
-                                     created_at, ai_label, feedback, pending)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                     created_at, ai_label, feedback, citations, pending)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (mid, kind, where, thread_id, author, text, json.dumps(mentions or []), json.dumps(attachments or []),
-             json.dumps(quote) if quote else None, _now(), int(ai_label), int(feedback), int(pending)),
+             json.dumps(quote) if quote else None, _now(), int(ai_label), int(feedback),
+             json.dumps(citations or [], ensure_ascii=False), int(pending)),
         )
         conn.execute("COMMIT")
     except BaseException:
@@ -352,7 +378,8 @@ def _quote(conn, quote_id: str | None, kind: str, where: str) -> dict | None:
 
 
 def finish(conn, mid: str, text: str, *, attachments: list[dict] | None = None, quote_id: str | None = None,
-           mentions: list[str] | None = None, ai_label: bool = False, feedback: bool = False) -> dict:
+           mentions: list[str] | None = None, ai_label: bool = False, feedback: bool = False,
+           citations: list[dict] | None = None) -> dict:
     """The final version of a streamed answer: now it is a normal message (its time = when it was finished)."""
     row = _row(conn, mid)
     if not row["pending"]:
@@ -362,23 +389,25 @@ def finish(conn, mid: str, text: str, *, attachments: list[dict] | None = None, 
     quote = _quote(conn, quote_id, row["where_kind"], row["where_id"])
     conn.execute(
         """UPDATE messages SET text = ?, attachments = ?, quote = ?, mentions = ?, ai_label = ?, feedback = ?,
-                               pending = 0, created_at = ? WHERE id = ?""",
+                               citations = ?, pending = 0, created_at = ? WHERE id = ?""",
         (text, json.dumps(attachments or []), json.dumps(quote) if quote else None, json.dumps(mentions or []),
-         int(ai_label), int(feedback), _now(), mid))
+         int(ai_label), int(feedback), json.dumps(citations or [], ensure_ascii=False), _now(), mid))
     return get_message(conn, mid)
 
 
-def edit(conn, mid: str, text: str, attachments: list[dict] | None = None) -> dict:
+def edit(conn, mid: str, text: str, attachments: list[dict] | None = None,
+         citations: list[dict] | None = None) -> dict:
+    """attachments / citations None = keep them; a list (also empty) = the new ones (an edit replaces the activity)."""
     row = _row(conn, mid)
     if row["deleted"]:
         raise NotFound(f"message {mid} was deleted")
     if not text.strip() and not attachments:
         raise NotAllowed("empty message")
-    if attachments is None:
-        conn.execute("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?", (text, _now(), mid))
-    else:
-        conn.execute("UPDATE messages SET text = ?, attachments = ?, edited_at = ? WHERE id = ?",
-                     (text, json.dumps(attachments), _now(), mid))
+    conn.execute("UPDATE messages SET text = ?, edited_at = ? WHERE id = ?", (text, _now(), mid))
+    if attachments is not None:
+        conn.execute("UPDATE messages SET attachments = ? WHERE id = ?", (json.dumps(attachments), mid))
+    if citations is not None:
+        conn.execute("UPDATE messages SET citations = ? WHERE id = ?", (json.dumps(citations, ensure_ascii=False), mid))
     return get_message(conn, mid)
 
 
@@ -386,6 +415,24 @@ def delete(conn, mid: str) -> dict:
     _row(conn, mid)
     conn.execute("UPDATE messages SET deleted = 1, edited_at = ? WHERE id = ?", (_now(), mid))
     return get_message(conn, mid)
+
+
+# ---------------------------------------------------------------- 👍/👎 (Teams feedback loop)
+
+REACTIONS = ("like", "dislike")
+
+
+def vote(conn, pid: str, mid: str, reaction: str, text: str) -> dict:
+    """Remember what this person sent on this answer (a new vote replaces the old one, like pressing again)."""
+    if reaction not in REACTIONS:
+        raise NotAllowed(f"reaction must be one of {REACTIONS}")
+    conn.execute("INSERT OR REPLACE INTO feedback_votes VALUES (?, ?, ?, ?, ?)", (mid, pid, reaction, text, _now()))
+    return {"message_id": mid, "reaction": reaction}
+
+
+def my_votes(conn, pid: str) -> dict[str, str]:
+    """{message id: "like" | "dislike"} for this person."""
+    return {r[0]: r[1] for r in conn.execute("SELECT message_id, reaction FROM feedback_votes WHERE person_id = ?", (pid,))}
 
 
 def get_message(conn, mid: str) -> dict:
@@ -431,6 +478,7 @@ def _to_dict(row) -> dict:
     d["mentions"] = json.loads(d["mentions"])
     d["attachments"] = json.loads(d["attachments"])
     d["quote"] = json.loads(d["quote"]) if d["quote"] else None
+    d["citations"] = json.loads(d["citations"])
     return d
 
 

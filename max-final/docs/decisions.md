@@ -65,6 +65,14 @@ Cost per full end-to-end run: about $0.15 on Gemini (estimated in the research w
 
 Switching to LangGraph means rewriting `runner.py` only. The same tests check both.
 
+**How the agent reaches the model (Step 5, 30 Nov 2026).** Tool calling goes through `max/llm` like every other AI
+call: `LLM.chat(turns, tools=...)` with our own neutral `Turn` / `ToolCall` / `ToolSpec` shapes; each provider translates
+them (`gemini.py`: function calling + Gemini 3 thought signatures; `openai_compat.py`: the OpenAI tools format).
+Pydantic AI reaches it through a `FunctionModel` adapter inside `runner.py`, so the usage meter, time limits, retries
+and the backup model apply to the agent too, and neither Pydantic AI nor the provider leaks into other files.
+**Quality tests have their own budget:** AI calls labelled `test` (the answer test) count only against
+`ai.test_budget_usd_per_week`, never against the team's daily limits.
+
 **Final choice: Pydantic AI.** LangGraph only if long multi-step or multi-agent flows become a real need.
 
 **Other tools later (Slack, Notion, ...):** these will be added through **MCP**, the standard way to plug tools
@@ -93,6 +101,10 @@ permissions and approval rules. Not now.
 5. Timeouts line up end to end (the UI waits longer than Max).
 6. No `sys.path` hacks and no global state. Runtime files only go in `data/`.
 7. A test fails if `max/` imports anything from `teams_sim/` or `world/`.
+8. **Settings vs. constants (Karthi, 30 Nov 2026).** Every price, budget and limit a person might change is a setting
+   (`limits.toml`). Machinery numbers stay named constants in the code, each with a comment: protocol rules
+   (Graph subscription length and renewal), retry counts, grouping pauses, housekeeping times, search tuning (merge
+   constant, candidate pool) and piece sizes. Changing those needs a re-measure or a re-read, not a settings edit.
 
 ## 6. Folder layout (proposed)
 

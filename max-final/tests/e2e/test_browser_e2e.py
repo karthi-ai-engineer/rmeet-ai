@@ -12,12 +12,12 @@ def test_mention_in_channel_max_replies_live_for_everyone(browser, sim):
     prince = open_as(browser, sim, "prince", "channel=pp-models")
     rachitaa = open_as(browser, sim, "rachitaa", "channel=pp-models")
     max_before = messages(rachitaa, "max").count()
-    prince.get_by_test_id("post-box").fill("@Max are you there?")
+    prince.get_by_test_id("post-box").fill("@Max hi")
     prince.get_by_test_id("post-send").click()
-    expect(messages(prince, "prince").filter(has_text="@Max are you there?")).to_be_visible()
-    expect(messages(rachitaa).filter(has_text="@Max are you there?")).to_be_visible()  # live in another window
+    expect(messages(prince, "prince").filter(has_text="@Max hi")).to_be_visible()
+    expect(messages(rachitaa).filter(has_text="@Max hi")).to_be_visible()  # live in another window
     expect(messages(rachitaa, "max")).to_have_count(max_before + 1)
-    expect(messages(rachitaa, "max").filter(has_text="Hi Prince, I'm Max. I'm connected 👋")).to_be_visible()
+    expect(messages(rachitaa, "max").filter(has_text="Hi Prince, I'm Max")).to_be_visible()
     prince.close(), rachitaa.close()
 
 
@@ -25,7 +25,7 @@ def test_chat_with_max(browser, sim):
     page = open_as(browser, sim, "praga", "view=chat&chat=max-praga")
     page.get_by_test_id("chat-box").fill("hello")
     page.get_by_test_id("chat-send").click()
-    expect(messages(page, "max").filter(has_text="Hi Praga, I'm Max. I'm connected 👋")).to_be_visible()
+    expect(messages(page, "max").filter(has_text="Hi Praga, I'm Max")).to_be_visible()
     page.close()
 
 
@@ -53,19 +53,19 @@ def test_post_survives_reload_and_reset_clears_it(browser, sim):
 
 def test_mention_in_group_chat(browser, sim):
     praga = open_as(browser, sim, "praga", "view=chat&chat=sync")
-    praga.get_by_test_id("chat-box").fill("@Max are you in this chat too?")
+    praga.get_by_test_id("chat-box").fill("@Max hello")
     praga.get_by_test_id("chat-send").click()
-    expect(messages(praga, "max").filter(has_text="Hi Praga, I'm Max. I'm connected 👋")).to_be_visible()
+    expect(messages(praga, "max").filter(has_text="Hi Praga, I'm Max")).to_be_visible()
     praga.close()
 
 
-def test_plain_hello_has_no_ai_label(browser, sim):
-    """Teams shows "AI generated" and 👍/👎 only when the bot marks the message; the hello isn't AI-written."""
+def test_answers_are_marked_ai_generated_with_feedback(browser, sim):
+    """Teams shows "AI generated" and 👍/👎 only when the bot marks the message: since Step 5 every answer is."""
     page = open_as(browser, sim, "prince", "view=chat&chat=max-prince")
     page.get_by_test_id("chat-box").fill("hi")
     page.get_by_test_id("chat-send").click()
     reply = messages(page, "max").filter(has_text="Hi Prince")
     expect(reply).to_be_visible()
-    expect(reply.get_by_text("AI generated")).to_have_count(0)
-    expect(reply.get_by_label("Helpful")).to_have_count(0)
+    expect(reply.get_by_text("AI generated")).to_have_count(1)
+    expect(reply.get_by_test_id("feedback-like")).to_have_count(1)
     page.close()

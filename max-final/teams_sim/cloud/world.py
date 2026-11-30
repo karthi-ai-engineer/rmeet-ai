@@ -91,7 +91,8 @@ def fill(conn) -> None:
     store.set_meta(conn, "world_version", version())
     playable = [p for p in world["people"] if p.get("playable")]
     for pos, p in enumerate(world["people"]):
-        store.add_person(conn, p["id"], p["name"], p["role"], playable=bool(p.get("playable")), pos=pos)
+        store.add_person(conn, p["id"], p["name"], p["role"], playable=bool(p.get("playable")), pos=pos,
+                         dept=p.get("dept", ""))
     store.add_person(conn, "max", "Max", "AI teammate", playable=False, is_bot=True, pos=99)
     for pos, t in enumerate(world["teams"]):
         store.add_team(conn, t["id"], t["name"], pos, [*t["members"], "max"])  # Max is installed in every department

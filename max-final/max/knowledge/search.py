@@ -2,7 +2,7 @@
 Searching Max's knowledge (07-rag.md Part 6 + Decision 2):
 question -> PRIVACY FILTER FIRST (only places the asker is a member of) -> keyword search (exact words, names,
 numbers, file names) + meaning search (embeddings) -> weighted merge -> best pieces.
-(The AI re-rank of the best 40 belongs to answering, Step 5.)
+(The AI re-rank of the best 40 is part of answering: max/agent/tools.py.)
 
   hits = await search(conn, "memory price rise", user_id, llm=llm, top=8)
   hit = {"piece": {...}, "score": 0.03, "keyword_rank": 1, "meaning_rank": 4}
@@ -61,8 +61,11 @@ async def meaning_search(conn, question: str, places: set[str], llm, limit: int,
     return [(ids[i], float(sims[i])) for i in best if sims[i] >= min_similarity]  # too weak = not related
 
 
-async def search(conn, question: str, user_id: str, *, llm=None, top: int = 8, min_similarity: float = 0.0) -> list[dict]:
-    places = kn.visible_places(conn, user_id)          # privacy first: nothing else is ever looked at
+async def search(conn, question: str, user_id: str | None = None, *, places: set[str] | None = None, llm=None,
+                 top: int = 8, min_similarity: float = 0.0) -> list[dict]:
+    """`places`: only these places (the answer's audience, set by code); else the places `user_id` may see."""
+    if places is None:
+        places = kn.visible_places(conn, user_id) if user_id else set()   # privacy first: nothing else is looked at
     if not places or not question.strip():
         return []
     keyword = kn.keyword_search(conn, fts_query(question), places, POOL)
