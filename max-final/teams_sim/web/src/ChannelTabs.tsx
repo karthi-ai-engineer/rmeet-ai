@@ -112,14 +112,14 @@ const ICONS: Record<Kind, { icon: JSX.Element; color: string }> = {
 };
 
 /** The file kind by its extension ("Parts prices.xlsx" -> xlsx, ".jpg" -> image). */
-function kindOf(name: string): Kind {
+export function kindOf(name: string): Kind {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "png";
   return (["xlsx", "pptx", "docx", "pdf"] as const).find((k) => k === ext) ?? "other";
 }
 const APP: Partial<Record<Kind, string>> = { xlsx: "Excel", pptx: "PowerPoint", docx: "Word" };
 
-function FileIcon({ kind }: { kind: Kind }) {
+export function FileIcon({ kind }: { kind: Kind }) {
   return <span style={{ color: ICONS[kind].color, display: "inline-flex" }}>{ICONS[kind].icon}</span>;
 }
 

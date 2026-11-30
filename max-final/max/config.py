@@ -28,12 +28,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 GEMINI_DEFAULT_MODEL = "gemini-3.1-flash-lite"
 GEMINI_DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
+GEMINI_DEFAULT_EMBED_MODEL = "gemini-embedding-2"   # meaning search (07-rag Part 6)
 GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"   # Gemini's OpenAI-style door
 
 # field -> the name people write in .env (used in error messages)
 ENV_NAME = {"llm_provider": "LLM_PROVIDER", "llm_api_key": "LLM_API_KEY", "llm_model": "LLM_MODEL",
             "llm_fallback_model": "LLM_FALLBACK_MODEL", "llm_base_url": "LLM_BASE_URL",
-            "llm_extra_body": "LLM_EXTRA_BODY", "data_dir": "DATA_DIR", "log_level": "LOG_LEVEL",
+            "llm_extra_body": "LLM_EXTRA_BODY", "llm_embed_model": "LLM_EMBED_MODEL", "data_dir": "DATA_DIR",
+            "log_level": "LOG_LEVEL",
             "gemini_api_key": "GEMINI_API_KEY", "gemini_model": "GEMINI_MODEL",
             "gemini_fallback_model": "GEMINI_FALLBACK_MODEL"}
 
@@ -56,6 +58,7 @@ class Settings(BaseSettings):
     gemini_fallback_model: str = Field("", validation_alias=AliasChoices("GEMINI_FALLBACK_MODEL"), exclude=True)
     llm_base_url: str = ""          # openai_compatible only, e.g. http://gpu-server:8000/v1
     llm_extra_body: Annotated[dict, NoDecode] = Field(default_factory=dict)  # extra request fields, e.g. Qwen: thinking off
+    llm_embed_model: str = ""       # meaning search; empty with openai_compatible = keyword search only
 
     data_dir: Path = ROOT / "data"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
@@ -78,7 +81,7 @@ class Settings(BaseSettings):
         return v
 
     @field_validator("llm_model", "llm_fallback_model", "llm_base_url", "gemini_model", "gemini_fallback_model",
-                     mode="before")
+                     "llm_embed_model", mode="before")
     @classmethod
     def _strip(cls, v):
         return v.strip() if isinstance(v, str) else ("" if v is None else v)
@@ -106,6 +109,7 @@ class Settings(BaseSettings):
             self.llm_model = self.llm_model or self.gemini_model or GEMINI_DEFAULT_MODEL
             self.llm_fallback_model = (self.llm_fallback_model or self.gemini_fallback_model
                                        or GEMINI_DEFAULT_FALLBACK_MODEL)
+            self.llm_embed_model = self.llm_embed_model or GEMINI_DEFAULT_EMBED_MODEL
         else:
             if not self.llm_base_url:
                 raise ValueError("LLM_BASE_URL is missing (the server address, e.g. http://gpu-server:8000/v1)")
@@ -164,6 +168,9 @@ class TeamsSettings(BaseSettings):
 
     teams_mode: Literal["sim", "teams"] = "sim"
     bot_port: int = Field(3978, ge=1, le=65535)
+    graph_url: str = ""             # Microsoft Graph; empty = the simulator's (sim) or Microsoft's (teams)
+    notify_url: str = ""            # where Graph sends change notes; empty in sim = this PC; real Teams: public https
+    team_timezone: str = "Asia/Tokyo"
     client_id: str = ""
     client_secret: SecretStr | None = None
     tenant_id: str = ""
@@ -181,6 +188,18 @@ class TeamsSettings(BaseSettings):
             if missing:
                 raise ValueError(f"{', '.join(missing)} missing (needed for TEAMS_MODE=teams)")
         return self
+
+    @property
+    def graph(self) -> str:
+        if self.graph_url:
+            return self.graph_url.rstrip("/")
+        return "http://127.0.0.1:5100/graph/v1.0" if self.teams_mode == "sim" else "https://graph.microsoft.com/v1.0"
+
+    @property
+    def notes_url(self) -> str | None:
+        if self.notify_url:
+            return self.notify_url
+        return f"http://127.0.0.1:{self.bot_port}/graph/notify" if self.teams_mode == "sim" else None
 
     @property
     def bot_host(self) -> str:
@@ -220,7 +239,8 @@ def describe(settings: Settings, limits_store=None) -> str:
     lines = ["AI provider", f"  provider        {settings.llm_provider}",
              f"  API key         {'set (hidden)' if settings.llm_api_key else 'none'}",
              f"  main model      {settings.llm_model}",
-             f"  backup model    {settings.llm_fallback_model or '(none)'}"]
+             f"  backup model    {settings.llm_fallback_model or '(none)'}",
+             f"  embedding model {settings.llm_embed_model or '(none: keyword search only)'}"]
     if settings.llm_provider == "openai_compatible":
         lines.append(f"  server          {safe_url(settings.llm_base_url)}")
         if settings.llm_extra_body:

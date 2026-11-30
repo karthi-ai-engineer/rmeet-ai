@@ -70,6 +70,14 @@ class Search(_Section):
 
 class Knowledge(_Section):
     history_window_days: int = Field(ge=1)
+    chat_gap_min: float = Field(gt=0)
+    ai_vision: bool
+    meaning_search: bool
+    min_meaning_similarity: float = Field(ge=0, le=1)
+    nightly_check_at: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    echo_wait_s: float = Field(gt=0)
+    max_file_mb: float = Field(gt=0)
+    max_pictures_per_file: int = Field(ge=0)
 
 
 class World(_Section):

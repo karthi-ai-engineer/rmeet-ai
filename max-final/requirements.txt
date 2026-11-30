@@ -28,6 +28,13 @@ pillow==13.0.0
 reportlab==5.1.2
 pypdf==7.2.0
 
+# Max reads files (Step 4): Docling (Word, PDF, tables, OCR), RapidOCR, models run on the CPU.
+# The models themselves are downloaded once with `python run.py models` (data/models/, not in git).
+docling==2.154.0
+rapidocr==3.10.0
+onnxruntime==1.32.0
+numpy==2.5.5
+
 # Tests (Playwright drives the Edge already on the PC: no browser download)
 pytest==9.2.0
 playwright==1.58.0

@@ -6,6 +6,8 @@ Plain httpx (no provider SDK); errors become the same BackendError kinds as the 
 
 from __future__ import annotations
 
+import base64
+
 import httpx
 
 from .backend import BackendError, Result
@@ -97,8 +99,13 @@ class OpenAICompatBackend:
         return httpx.AsyncClient(timeout=timeout_s, transport=self.transport, headers=self._headers())
 
     async def generate(self, model: str, prompt: str, system: str | None,
-                       max_output_tokens: int | None, timeout_s: float) -> Result:
-        messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+                       max_output_tokens: int | None, timeout_s: float, images=None) -> Result:
+        user: str | list = prompt
+        if images:  # the OpenAI format: text part + one image part per picture (as a data URL)
+            user = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+                for data, mime in images]
+        messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
         body = {"model": model, "messages": messages, **self.extra_body}
         if max_output_tokens:
             body["max_tokens"] = max_output_tokens
@@ -120,6 +127,28 @@ class OpenAICompatBackend:
         except Exception:
             raise BackendError("unexpected", 200, note="answer was not in the OpenAI chat format") from None
         return Result(text=text, usage=usage_from(data.get("usage")))
+
+    async def embed(self, model: str, texts: list[str], timeout_s: float, kind: str = "document"):
+        try:
+            async with self._client(timeout_s) as client:
+                resp = await client.post(f"{self.base_url}/embeddings", json={"model": model, "input": texts})
+        except httpx.TimeoutException:
+            raise BackendError("timeout") from None
+        except httpx.HTTPError as e:
+            raise BackendError("network", note=type(e).__name__) from None
+        except Exception as e:
+            raise BackendError("unexpected", note=type(e).__name__) from None
+        if resp.status_code != 200:
+            raise convert(resp, self.api_key)
+        try:
+            data = resp.json()
+            rows = sorted(data["data"], key=lambda d: d.get("index", 0))
+            vectors = [list(map(float, r["embedding"])) for r in rows]
+        except Exception:
+            raise BackendError("unexpected", 200, note="answer was not in the OpenAI embeddings format") from None
+        if len(vectors) != len(texts):
+            raise BackendError("unexpected", 200, note=f"{len(vectors)} vectors for {len(texts)} texts")
+        return vectors, {"in": _count(data.get("usage"), "prompt_tokens")}
 
     async def model_listed(self, model: str) -> bool:
         """Does the server offer this model? (used by the live check)"""

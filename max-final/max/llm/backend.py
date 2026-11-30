@@ -28,6 +28,14 @@ class BackendError(Exception):
         self.kind, self.status, self.retry_after, self.note = kind, status, retry_after, note
 
 
+Image = tuple[bytes, str]  # (file bytes, mime type), e.g. a chart picture to read
+
+
 class Backend(Protocol):
     async def generate(self, model: str, prompt: str, system: str | None,
-                       max_output_tokens: int | None, timeout_s: float) -> Result: ...
+                       max_output_tokens: int | None, timeout_s: float, images: list[Image] | None = None) -> Result: ...
+
+    async def embed(self, model: str, texts: list[str], timeout_s: float,
+                    kind: str = "document") -> tuple[list[list[float]], dict]:
+        """One vector per text (same order) + usage. kind: document (to store) or query (to search with)."""
+        ...

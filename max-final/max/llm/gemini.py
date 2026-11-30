@@ -66,28 +66,56 @@ def convert(e: errors.APIError) -> BackendError:
     return BackendError("bad_request", code, note=note)
 
 
+def contents(prompt: str, images: list[tuple[bytes, str]] | None):
+    """What goes to Gemini: the text alone, or the pictures followed by the text."""
+    if not images:
+        return prompt
+    return [*(types.Part.from_bytes(data=data, mime_type=mime) for data, mime in images), prompt]
+
+
+def embed_contents(texts: list[str]) -> list:
+    """Each text as its own content: multimodal embedding models (gemini-embedding-2) treat a plain list of
+    strings as ONE input and return one vector (found 30 Nov 2026)."""
+    return [types.Content(parts=[types.Part(text=t)]) for t in texts]
+
+
+async def _call(coro):
+    """Run an SDK call; its errors become our BackendError."""
+    try:
+        return await coro
+    except errors.APIError as e:
+        raise convert(e) from None
+    except _TIMEOUTS:
+        raise BackendError("timeout") from None
+    except _HTTP_ERRORS as e:
+        raise BackendError("network", note=type(e).__name__) from None
+    except Exception as e:  # anything else from the SDK (odd responses, bad URLs): never escape as-is
+        raise BackendError("unexpected", note=type(e).__name__) from None
+
+
 class GeminiBackend:
     def __init__(self, api_key: str):
         self.client = genai.Client(api_key=api_key)
 
     async def generate(self, model: str, prompt: str, system: str | None,
-                       max_output_tokens: int | None, timeout_s: float) -> Result:
+                       max_output_tokens: int | None, timeout_s: float, images=None) -> Result:
         config = types.GenerateContentConfig(
             system_instruction=system,
             max_output_tokens=max_output_tokens,
             http_options=types.HttpOptions(timeout=int(timeout_s * 1000)),
         )
-        try:
-            resp = await self.client.aio.models.generate_content(model=model, contents=prompt, config=config)
-        except errors.APIError as e:
-            raise convert(e) from None
-        except _TIMEOUTS:
-            raise BackendError("timeout") from None
-        except _HTTP_ERRORS as e:
-            raise BackendError("network", note=type(e).__name__) from None
-        except Exception as e:  # anything else from the SDK (odd responses, bad URLs): never escape as-is
-            raise BackendError("unexpected", note=type(e).__name__) from None
+        resp = await _call(self.client.aio.models.generate_content(model=model, contents=contents(prompt, images),
+                                                                   config=config))
         return Result(text=resp.text or "", usage=usage_from(resp.usage_metadata))
+
+    async def embed(self, model: str, texts: list[str], timeout_s: float, kind: str = "document"):
+        config = types.EmbedContentConfig(http_options=types.HttpOptions(timeout=int(timeout_s * 1000)))
+        resp = await _call(self.client.aio.models.embed_content(model=model, contents=embed_contents(texts),
+                                                                config=config))
+        vectors = [list(e.values or []) for e in (resp.embeddings or [])]
+        if len(vectors) != len(texts):
+            raise BackendError("unexpected", 200, note=f"{len(vectors)} vectors for {len(texts)} texts")
+        return vectors, {"in": sum(len(t) for t in texts) // 4}  # Gemini doesn't report tokens here: ~4 chars each
 
     async def model_info(self, model: str) -> dict:
         """Input/output token limits of a model (used by the live check)."""

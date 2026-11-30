@@ -405,6 +405,14 @@ def channel_threads(conn, cid: str) -> list[dict]:
     return roots
 
 
+def history(conn, kind: str, where: str) -> list[dict]:
+    """Every message of a place as Microsoft keeps it (oldest first): deleted ones included and marked,
+    answers still streaming left out. This is what Graph shows an app."""
+    return [_to_dict(r) for r in conn.execute(
+        "SELECT * FROM messages WHERE where_kind = ? AND where_id = ? AND pending = 0 ORDER BY created_at, id",
+        (kind, where))]
+
+
 def chat_messages(conn, cid: str) -> list[dict]:
     return [_to_dict(r) for r in conn.execute(
         "SELECT * FROM messages WHERE where_kind = 'chat' AND where_id = ? AND deleted = 0 AND pending = 0 "

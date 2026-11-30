@@ -1,0 +1,121 @@
+"""
+Max's knowledge, as one service the bot program runs: read everything through Graph, keep the index fresh, search.
+
+  k = Knowledge(teams_settings, data_dir, limits_store, llm=llm_or_None)
+  await k.update()                       read what changed + refresh pieces/vectors (one at a time)
+  hits = await k.search("memory price", user_id)
+  k.summary()                            state, counts, last read, files that couldn't be read
+
+Without an AI model (no key) Max still reads and searches by keywords; pictures are then read by OCR.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from max.graph.auth import graph_token
+from max.graph.client import Graph
+from max.knowledge import index, read
+from max.knowledge.extract import picture_reader
+from max.knowledge.search import search
+from max.knowledge.sync import Sync
+from max.store import connect
+from max.store import knowledge as kn
+
+log = logging.getLogger("max.knowledge")
+
+
+class Knowledge:
+    def __init__(self, settings, data_dir: Path, limits_store, *, llm=None,
+                 transport: httpx.AsyncBaseTransport | None = None, notify_url: str | None = None):
+        self.conn = connect(Path(data_dir) / "max.db")
+        self.files_dir = Path(data_dir) / "files"
+        self.graph = Graph(settings.graph, token=graph_token(settings), transport=transport)
+        self.tz = ZoneInfo(settings.team_timezone)
+        self.limits, self.llm = limits_store, llm
+        self.lock = asyncio.Lock()
+        self.state = {"state": "starting", "last_update": None, "seconds": None, "error": None, "read": {}, "built": {}}
+        self.sync = Sync(self, notify_url)
+
+    def _reader(self):
+        """The AI model for pictures and file summaries, if switched on ([knowledge] ai_vision)."""
+        return self.llm if self.llm is not None and self.limits.get().knowledge.ai_vision else None
+
+    def _see(self):
+        return picture_reader(self._reader()) if self._reader() is not None else None
+
+    def _embed(self):
+        """The AI model for meaning search, if switched on ([knowledge] meaning_search) and one is set."""
+        ok = self.llm is not None and self.llm.embed_model and self.limits.get().knowledge.meaning_search
+        return self.llm if ok else None
+
+    async def update(self) -> dict:
+        """Read what is new or changed and refresh the index. Never two at once; errors are kept, not raised."""
+        async with self.lock:
+            t0 = time.monotonic()
+            self.state["state"] = "reading" if self.state["last_update"] is None else self.state["state"]
+            try:
+                lim = self.limits.get().knowledge
+                self.state["read"] = await read.read_all(self.graph, self.conn, self.files_dir,
+                                                         window_days=lim.history_window_days)
+                await self._refresh(lim)
+                self.state.update(state="ready", error=None, last_update=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                  seconds=round(time.monotonic() - t0, 1))
+            except Exception as e:  # Max keeps answering from what he already has; the problem is shown in the status
+                log.exception("knowledge update failed")
+                self.state.update(state="error" if self.state["last_update"] is None else "ready",
+                                  error=f"{type(e).__name__}: {str(e)[:200]}")
+            return dict(self.state)
+
+    async def _refresh(self, lim, only: set[str] | None = None) -> None:
+        self.state["built"] = await index.refresh(self.conn, llm=self._reader(), see=self._see(), embed=self._embed(),
+                                                  tz=self.tz, gap_min=lim.chat_gap_min, only=only,
+                                                  file_limits={"max_mb": lim.max_file_mb,
+                                                               "max_pictures": lim.max_pictures_per_file})
+
+    async def refresh_index(self, only: set[str] | None = None, locked: bool = False) -> None:
+        """After notes were worked off: only the index, only the touched items (raw already has the news).
+        locked=True: the caller already holds self.lock."""
+        if not locked:
+            async with self.lock:
+                return await self.refresh_index(only, locked=True)
+        await self._refresh(self.limits.get().knowledge, only)
+        self.state["last_update"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    async def run(self) -> None:
+        """Max's knowledge for as long as he runs: catch up, subscribe to change notes, work them off; renew;
+        the echo test; the nightly compare. (No polling: Microsoft allows a full read about once a day.)"""
+        await self.update()
+        try:
+            await self.sync.subscribe()
+        except Exception as e:  # no notes: Max still has what he read, and catches up at night
+            log.exception("could not subscribe to change notes")
+            self.sync.health["problem"] = f"no change notes: {type(e).__name__}: {str(e)[:150]}"
+        tasks = [self.sync.worker(), self.sync.renew(), self.sync.echo_check(),
+                 self.sync.nightly(self.limits.get().knowledge.nightly_check_at, self.tz)]
+        await asyncio.gather(*tasks)
+
+    async def search(self, question: str, user_id: str, top: int = 8) -> list[dict]:
+        return await search(self.conn, question, user_id, llm=self._embed(), top=top,
+                            min_similarity=self.limits.get().knowledge.min_meaning_similarity)
+
+    def summary(self, user_id: str | None = None) -> dict:
+        """State and counts; the lists of places and files only show what `user_id` may see (none without one)."""
+        visible = kn.visible_places(self.conn, user_id) if user_id else set()
+        files = []
+        for f in kn.current_files(self.conn):
+            if f["place_key"] in visible:
+                ex = kn.get_extraction(self.conn, f["item_id"], f["version"]) or {}
+                files.append({"name": f["name"], "version": f["version"], "quality": ex.get("quality"), "note": ex.get("note", "")})
+        return {**self.state, "stats": kn.stats(self.conn), "meaning_search": self._embed() is not None,
+                "sync": dict(self.sync.health), "busy": self.lock.locked(),  # busy = reading or catching up now
+                "ai_vision": self._see() is not None, "files": files,
+                "places": [{"name": p["name"], "private": bool(p["private"]), "members": len(p["members"])}
+                           for p in kn.places(self.conn) if p["key"] in visible]}

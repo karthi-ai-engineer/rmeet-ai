@@ -32,3 +32,13 @@ generation_budget_usd = 3.0      # one-time cost cap for writing the simulated w
 
 [knowledge]
 history_window_days = 30         # how far back Max reads a chat when it joins (15 / 30 / 60 / 90)
+chat_gap_min = 45                # a plain chat is split into conversations where it was quiet this long
+ai_vision = true                 # charts, photos and pictures in files are read by the AI model (~$0.001 each),
+                                 # plus a short AI summary per file
+meaning_search = true            # search by meaning too (embeddings; ~$0.05 for the whole simulated world, once)
+min_meaning_similarity = 0.60    # weaker meaning-only matches are dropped. Measured 30 Nov 2026 with gemini-embedding-2:
+                                 # right pieces >= 0.64, nonsense <= 0.55. Measure again when the embedding model changes
+nightly_check_at = "02:00"       # team time: Max compares his copy with Teams and fixes differences (at next start if off)
+echo_wait_s = 60                 # each message Max posts must come back as a change note this fast, else he catches up
+max_file_mb = 50                 # bigger files are kept but not read (shown as "too big" on the Knowledge page)
+max_pictures_per_file = 30       # pictures read by AI vision per file; the rest are read by OCR on this PC (free)

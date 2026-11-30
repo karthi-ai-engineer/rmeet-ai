@@ -1,4 +1,4 @@
-// UI design mock-up: Max's own app (left rail "Max"): Home (everyone), Setup, Health, Costs, My settings. Static data.
+// Max's own app (left rail "Max"): Home and Knowledge (everyone; Knowledge is real), Setup, Health, Costs, My settings (mock-ups, static data).
 import { useState, type ReactNode } from "react";
 import {
   Avatar,
@@ -28,6 +28,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowSync16Regular,
+  BookSearch20Regular,
   Checkmark12Filled,
   CheckmarkCircle20Filled,
   Clock20Regular,
@@ -46,6 +47,7 @@ import { PEOPLE, type PersonId } from "./mock";
 import { MAX_ORANGE, MaxAvatar, personName } from "./ui";
 import { RunViewer, SearchTester } from "./DevTools";
 import { MaxHome } from "./MaxHome";
+import { KnowledgeTab } from "./KnowledgeTab";
 import type { NavTarget } from "./ChatScreen";
 
 const ADMINS: PersonId[] = ["prince", "karthi"]; // team lead + developer
@@ -57,9 +59,9 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground1, borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
     backgroundImage: `linear-gradient(90deg, ${MAX_ORANGE}14 0%, transparent 45%)`,
   },
-  heroText: { paddingBottom: "14px" },
+  heroText: { paddingBottom: "14px", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, // many tabs: the subtitle gives way
   heroName: { fontSize: tokens.fontSizeBase600, fontWeight: tokens.fontWeightBold, color: MAX_ORANGE, lineHeight: 1.1 },
-  tabs: { marginLeft: "auto", alignSelf: "flex-end" },
+  tabs: { marginLeft: "auto", alignSelf: "flex-end", flexShrink: 0 },
   body: { flex: 1, overflowY: "auto", padding: "24px 28px 40px" },
   inner: { maxWidth: "1180px", margin: "0 auto" },
   card: { backgroundColor: tokens.colorNeutralBackground1, borderRadius: tokens.borderRadiusXLarge, boxShadow: tokens.shadow4, padding: "22px 24px" },
@@ -442,10 +444,14 @@ function MySettingsTab({ me }: { me: PersonId }) {
   );
 }
 
+const EVERYONE_TABS = ["home", "knowledge", "mine"];
+
 export function MaxApp({ me, initialTab, initialStep, onOpen }: { me: PersonId; initialTab?: string; initialStep?: number; onOpen?: (to: NavTarget) => void }) {
   const s = useStyles();
   const admin = ADMINS.includes(me);
-  const [tab, setTab] = useState(initialTab && (admin || initialTab === "mine" || initialTab === "home") && (me === "karthi" || !["search", "runs"].includes(initialTab)) ? initialTab : "home");
+  const [tab, setTab] = useState(initialTab && (admin || EVERYONE_TABS.includes(initialTab)) && (me === "karthi" || !["search", "runs"].includes(initialTab)) ? initialTab : "home");
+  // ?mtab=knowledge&q=... opens Knowledge and runs that search (first open only)
+  const [initialQuery] = useState(() => (tab === "knowledge" ? new URLSearchParams(window.location.search).get("q") ?? undefined : undefined));
   const person = PEOPLE.find((p) => p.id === me)!;
   return (
     <div className={s.page}>
@@ -453,15 +459,16 @@ export function MaxApp({ me, initialTab, initialStep, onOpen }: { me: PersonId; 
         <div style={{ paddingBottom: 14 }}><MaxAvatar size={52} /></div>
         <div className={s.heroText}>
           <div className={s.heroName}>Max</div>
-          <Text className={s.muted}>Your AI teammate · Thirdwave · Product Planning</Text>
+          <Text className={s.muted} wrap={false} truncate block>Your AI teammate · Thirdwave · Product Planning</Text>
         </div>
-        <div style={{ paddingBottom: 14, marginLeft: 12 }}>
+        <div style={{ paddingBottom: 14, marginLeft: 12, flexShrink: 0, whiteSpace: "nowrap" }}>
           <Badge appearance="outline" icon={<Avatar size={16} name={person.name} color={person.color} />}>
             {admin ? (me === "karthi" ? "Developer and admin" : "Team lead") : "Member"}
           </Badge>
         </div>
         <TabList className={s.tabs} selectedValue={tab} onTabSelect={(_, d) => setTab(String(d.value))}>
           <Tab value="home" icon={<Home20Regular />}>Home</Tab>
+          <Tab value="knowledge" icon={<BookSearch20Regular />} data-testid="knowledge-tab">Knowledge</Tab>
           {admin && <Tab value="setup" icon={<Settings20Regular />}>Setup</Tab>}
           {admin && <Tab value="health" icon={<HeartPulse20Regular />}>Health</Tab>}
           {admin && <Tab value="costs" icon={<DataBarVertical20Regular />}>Costs</Tab>}
@@ -473,6 +480,7 @@ export function MaxApp({ me, initialTab, initialStep, onOpen }: { me: PersonId; 
       <div className={s.body}>
         <div className={s.inner}>
           {tab === "home" && <MaxHome me={me} onOpen={onOpen} onSettings={() => setTab("mine")} />}
+          {tab === "knowledge" && <KnowledgeTab me={me} initialQuery={initialQuery} />}
           {tab === "setup" && <SetupTab initialStep={initialStep ?? 0} />}
           {tab === "health" && <HealthTab />}
           {tab === "costs" && <CostsTab />}

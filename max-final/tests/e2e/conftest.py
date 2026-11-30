@@ -48,7 +48,11 @@ def running(tmp_path_factory):
     env = {**os.environ, "PYTHONUTF8": "1", "TEAMS_SIM_PORT": str(sim_port), "BOT_PORT": str(bot_port),
            "TEAMS_MODE": "sim", "MAX_BOT_URL": f"http://127.0.0.1:{bot_port}/api/messages",
            "TEAMS_SIM_DB": str(folder / "teams_sim.db"),
-           "TEAMS_SIM_TODAY": "2026-11-27", "WORLD_CACHE_DIR": str(folder / "world_cache")}  # a fixed day: fixed dates
+           "TEAMS_SIM_TODAY": "2026-11-27", "WORLD_CACHE_DIR": str(folder / "world_cache"),  # a fixed day: fixed dates
+           "MAX_DATA_DIR": str(folder / "max_data"), "LIMITS_FILE": str(folder / "limits.toml"),
+           "GRAPH_URL": f"http://127.0.0.1:{sim_port}/graph/v1.0"}
+    # free runs: Max reads everything but uses no AI for it (keyword search; pictures by OCR)
+    (folder / "limits.toml").write_text("[knowledge]\nai_vision = false\nmeaning_search = false\n", encoding="utf-8")
     procs, logs = [], []
     for name, module in (("teams_sim", "teams_sim.server"), ("max", "max.app")):
         log = folder / f"{name}.log"

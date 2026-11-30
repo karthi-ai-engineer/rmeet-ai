@@ -1,0 +1,131 @@
+"""
+Building Max's knowledge from what he has read (the raw layer + kept files): pieces, keyword index, meaning vectors.
+
+  report = await refresh(conn, llm=llm, see=see, tz=ZoneInfo("Asia/Tokyo"), gap_min=45)
+
+Only what changed is redone: an item whose pieces come out the same keeps them (and their vectors); a file version
+is read once (OCR and AI vision are paid once, kept in `extractions`). Items that are gone (deleted thread, file no
+longer current) lose their pieces at once. Safe to run any number of times.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from max.knowledge.extract import extract
+from max.knowledge.pieces import chat_pieces, file_pieces, thread_pieces
+from max.store import knowledge as kn
+from max.store import latest_all
+
+log = logging.getLogger("max.knowledge")
+
+EMBED_BATCH = 32
+EMBED_CHARS = 6000          # the start of a piece is enough to find it by meaning
+SUMMARY_CHARS = 8000        # how much of a file the summary sees
+SUMMARY_PROMPT = ("Summarise the file '{name}' in 2-3 sentences for a search index: what kind of document it is "
+                  "and what it covers (people, products, customers, suppliers, topics). Use only what is in the text; "
+                  "don't repeat numbers.\n\n{text}")
+
+
+def _same(conn, item_key: str, pieces: list[dict]) -> bool:
+    old = conn.execute("SELECT title, text, place_key FROM pieces WHERE item_key = ? ORDER BY id", (item_key,)).fetchall()
+    return [(r["title"], r["text"], r["place_key"]) for r in old] == [(p["title"], p["text"], p["place_key"]) for p in pieces]
+
+
+def _put(conn, item_key: str, pieces: list[dict], report: dict) -> None:
+    if _same(conn, item_key, pieces):
+        report["unchanged"] += 1
+        return
+    kn.replace_pieces(conn, item_key, pieces)
+    report["changed"] += 1
+
+
+async def _sections(conn, f: dict, llm, see, file_limits: dict) -> list[dict]:
+    """A file version's sections: from the cache, else read now (and summarised once, if an AI model is there).
+    A reading that can pass later ('retry': AI vision failed, models missing) is done again next time."""
+    cached = kn.get_extraction(conn, f["item_id"], f["version"])
+    if cached is not None and cached["quality"] != "retry":
+        return cached["sections"]
+    sections, info = await extract(Path(f["path"]), f["name"], see, **file_limits)
+    if sections and llm is not None:
+        try:
+            text = "\n\n".join(s["text"] for s in sections)[:SUMMARY_CHARS]
+            reply = await llm.ask(SUMMARY_PROMPT.format(name=f["name"], text=text), kind="summary", max_output_tokens=200)
+            sections = [{"title": "summary", "where": {"summary": True},
+                         "text": f"Summary of {f['name']}: {reply.text.strip()}"}] + sections
+        except Exception as e:  # no summary is fine; the sections are what matter
+            log.warning("no summary for %s: %s", f["name"], e)
+    kn.put_extraction(conn, item_id=f["item_id"], version=f["version"], method=info["method"], quality=info["quality"],
+                      note=info["note"], sections=sections)
+    return sections
+
+
+async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min: float,
+                  only: set[str] | None = None, file_limits: dict | None = None) -> dict:
+    """llm: writes the file summaries (None = no summaries). see: reads pictures. embed: makes meaning vectors.
+    only: rebuild just these items (thread:/chat: keys from change notes); None = everything."""
+    report = {"changed": 0, "unchanged": 0, "removed": 0, "embedded": 0}
+    places = {p["key"]: p for p in kn.places(conn)}
+    wanted: set[str] = set()
+
+    # ---- messages: threads in channels, conversations in chats
+    by_place: dict[str, list[dict]] = defaultdict(list)
+    for row in latest_all(conn, "message"):
+        key = row["item_id"].rsplit("#", 1)[0]
+        by_place[key].append(row["payload"])
+    only_places = None if only is None else {k.split(":", 1)[1].split("#")[0] for k in only}
+    for key, msgs in by_place.items():
+        place = places.get(key)
+        if place is None or (only_places is not None and key not in only_places):
+            continue
+        if place["kind"] == "chat":
+            wanted.add(f"chat:{key}")
+            _put(conn, f"chat:{key}", chat_pieces(place, msgs, tz, gap_min), report)
+            continue
+        replies: dict[str, list[dict]] = defaultdict(list)
+        for m in msgs:
+            if m.get("replyToId"):
+                replies[m["replyToId"]].append(m)
+        for root in (m for m in msgs if not m.get("replyToId")):
+            item = f"thread:{key}#{root['id']}"
+            if only is not None and item not in only:
+                continue
+            wanted.add(item)
+            _put(conn, item, thread_pieces(place, root, replies.get(root["id"], []), tz), report)
+
+    if only is not None:  # a few items from change notes: no file or removal pass
+        if embed is not None and embed.embed_model:
+            report["embedded"] = await embed_new(conn, embed)
+        return report
+
+    # ---- files: the version people see now
+    for f in kn.current_files(conn):
+        place = places.get(f["place_key"])
+        if place is None:
+            continue
+        item = f"file:{f['item_id']}"
+        wanted.add(item)
+        _put(conn, item, file_pieces(place, f, await _sections(conn, f, llm, see, file_limits or {})), report)
+
+    # ---- what is gone loses its pieces now
+    for item in kn.item_keys(conn) - wanted:
+        kn.replace_pieces(conn, item, [])
+        report["removed"] += 1
+
+    if embed is not None and embed.embed_model:
+        report["embedded"] = await embed_new(conn, embed)
+    log.info("knowledge refreshed: %s", report)
+    return report
+
+
+async def embed_new(conn, llm) -> int:
+    """Meaning vectors for pieces that don't have one yet (in batches)."""
+    todo = kn.pieces_without_vectors(conn, llm.embed_model)
+    for i in range(0, len(todo), EMBED_BATCH):
+        batch = todo[i:i + EMBED_BATCH]
+        vecs = await llm.embed([(p["title"] + "\n" + p["text"])[:EMBED_CHARS] for p in batch], kind="embed")
+        kn.set_vectors(conn, llm.embed_model, [(p["id"], v) for p, v in zip(batch, vecs)])
+    return len(todo)

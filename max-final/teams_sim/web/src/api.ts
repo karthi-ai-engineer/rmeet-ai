@@ -44,11 +44,47 @@ export type LiveEvent =
   | { type: "reset" }
   | { type: "connected" }; // made here: the connection is (again) open, so reload: anything sent before it opened was missed
 
+// ---------------- Max's knowledge (the simulator passes these through to Max: /api/max/*)
+
+/** Where a piece comes from, exactly (file pieces: sheet + rows, slide, page, section, picture or summary). */
+export interface KnowledgeLocation {
+  kind: "thread" | "chat" | "file";
+  place: string;
+  messages?: string[]; root?: string;
+  name?: string; version?: string; sheet?: string; rows?: [number, number];
+  slide?: number; page?: number; section?: string; image?: boolean | string; summary?: boolean;
+}
+export interface KnowledgePiece {
+  id: number; title: string; text: string; author: string;
+  modified: string; // UTC ISO
+  source: "thread" | "chat" | "file"; location: KnowledgeLocation; place_key: string;
+}
+/** One search result. The ranks say which search found it (keyword, meaning or both). */
+export interface KnowledgeHit { piece: KnowledgePiece; score: number; keyword_rank?: number | null; meaning_rank?: number | null }
+export interface KnowledgeSearch { question: string; hits: KnowledgeHit[] }
+export type FileQuality = "ok" | "partly_ocr" | "failed";
+export interface KnowledgeStatus {
+  state: "starting" | "reading" | "ready" | "error";
+  last_update: string | null; seconds: number | null; error: string | null;
+  read: { places?: number; messages?: number; files?: number; file_versions?: number; skipped_old?: number };
+  stats: { places: number; messages?: number; pieces: number; vectors: number; files: number; extractions_failed: number };
+  meaning_search: boolean; ai_vision: boolean;
+  files: { name: string; version: string; quality: FileQuality | null; note: string }[];
+  places: { name: string; private: boolean; members: number }[];
+}
+
 // ---------------------------------------------------------------- fetch helpers
 
+/** A failed call; `status` is the HTTP status (0 = the server could not be reached). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, init);
-  if (!r.ok) throw new Error(`${init?.method ?? "GET"} ${path}: ${r.status}`);
+  let r: Response;
+  try { r = await fetch(path, init); } catch { throw new ApiError(`${init?.method ?? "GET"} ${path}: not reachable`, 0); }
+  if (!r.ok) throw new ApiError(`${init?.method ?? "GET"} ${path}: ${r.status}`, r.status);
   return r.json() as Promise<T>;
 }
 const as = (me: string) => `as=${encodeURIComponent(me)}`;
@@ -63,6 +99,11 @@ export const api = {
   post: (body: { as: string; kind: "channel" | "chat"; where: string; text: string; thread_id?: string; quote_id?: string }) =>
     call<ApiMessage>("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   reset: () => call<{ ok: boolean }>("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
+  /** What Max has read and how far it is (503 = Max is not running). */
+  maxStatus: (me?: string) => call<KnowledgeStatus>(`/api/max/status${me ? `?${as(me)}` : ""}`), // names: only what `me` may see
+  /** Search Max's knowledge as a person: only what that person may see. */
+  maxSearch: (me: string, q: string, top = 8) =>
+    call<KnowledgeSearch>(`/api/max/search?q=${encodeURIComponent(q)}&${as(me)}&top=${top}`),
 };
 
 // ---------------------------------------------------------------- live updates: one WebSocket per tab

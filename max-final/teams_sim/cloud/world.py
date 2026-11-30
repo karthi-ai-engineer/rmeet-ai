@@ -44,12 +44,13 @@ def _now() -> datetime | None:
 
 
 def version() -> str:
-    """Changes whenever anything in world/ changes (fact sheet, messages, any of its code): then the simulated
-    Teams is rebuilt and its files are made again."""
+    """Changes whenever anything in world/ changes (fact sheet, messages, any of its code) or this loader does (e.g.
+    who is added where): then the simulated Teams is rebuilt and its files are made again."""
     h = hashlib.sha256()
     folder = model.FACTS.parent
     for p in sorted([*folder.rglob("*.yaml"), *folder.rglob("*.py")]):
         h.update(p.relative_to(folder).as_posix().encode() + p.read_bytes())
+    h.update(Path(__file__).read_bytes())  # this loader (found 30 Nov 2026: Max added to a channel, old world kept)
     return h.hexdigest()[:10]
 
 
@@ -95,7 +96,8 @@ def fill(conn) -> None:
     for pos, t in enumerate(world["teams"]):
         store.add_team(conn, t["id"], t["name"], pos, [*t["members"], "max"])  # Max is installed in every department
         for cpos, c in enumerate(t["channels"]):
-            store.add_channel(conn, c["id"], t["id"], c["name"], cpos, c.get("private"))
+            private = [*c["private"], "max"] if c.get("private") else None  # the team lead added Max (setup)
+            store.add_channel(conn, c["id"], t["id"], c["name"], cpos, private)
     for p in playable:  # everyone's 1:1 chat with Max starts empty: Max arrives today
         store.add_chat(conn, f"max-{p['id']}", "max", None, [p["id"], "max"])
     for c in world["chats"]:
@@ -104,7 +106,7 @@ def fill(conn) -> None:
     ids: dict[str, str] = {}
     for m in already_happened(messages.load_all(world, clock), _now()):
         edited_at = None
-        if m["original"]:  # edited a few minutes after posting; only the new text is kept (like Teams shows it)
+        if m["original"] or m["deleted"]:  # edited (or deleted) a few minutes after posting; Teams keeps that time
             edited_at = (datetime.fromisoformat(m["at"].rstrip("Z")) + timedelta(minutes=3)).isoformat(
                 timespec="milliseconds") + "Z"
         ids[m["id"]] = store.add_history(conn, kind=m["kind"], where=m["place"], author=m["by"], text=m["text"],

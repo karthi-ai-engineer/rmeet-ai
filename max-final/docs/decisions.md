@@ -45,7 +45,8 @@ Risk: Gemini free-tier limits (HTTP 429). A paid key with a daily cap is strongl
 | Hearing (speech to text) | **Local faster-whisper `small.en`** (1.9 s per 5 s of speech on this PC) | Gemini |
 | Voice (text to speech) | **Local Kokoro**, sentence by sentence (about 1 s per sentence) | Gemini TTS |
 | Live meeting pipeline (later) | Small hand-written pipeline + Silero (voice detection) | |
-| Search | Keyword search (SQLite FTS5) first | Local `bge-small` "meaning search" only if tests show it's needed |
+| Search | **Keyword (SQLite FTS5) + meaning search (embeddings) from R1**, merged (agreed 26 Nov in `docs/plans/07-rag.md` Part 6; built in Step 4) | Embedding model behind one `embed()`: `gemini-embedding-2` now; open `Qwen3-Embedding-0.6B` if tests show it is as good |
+| Reading files | **Docling** (Word, PDF: headings, tables, OCR) + exact readers for Excel / PowerPoint + **RapidOCR** + AI vision for pictures (`07-rag.md` Part 4; Step 4) | Models stored once in `data/models/` (`run.py models`), never fetched while running |
 | Simulated colleagues | **Scripted replay by default** (same every run); live Gemini as an option | |
 
 Cost per full end-to-end run: about $0.15 on Gemini (estimated in the research while Qwen was still the main model; to be re-measured).
@@ -78,8 +79,8 @@ permissions and approval rules. Not now.
 | **Working** | Clean tables + search index | Can be wiped and rebuilt from Raw any time |
 | **App** | Max's tasks, approvals, audit log | Cannot be rebuilt, so it is backed up |
 
-- **Sync:** every Teams notification triggers a catch-up (delta), plus a safety check every ~15 minutes. The fake Teams misbehaves on purpose (duplicates, drops, throttling) so we catch problems early.
-- **Files:** original files in a folder, extracted text in the database (MarkItDown).
+- **Sync (Step 4, as agreed in `07-rag.md` Parts 2-3):** Graph change notes → inbox → one worker → only the changed item; no polling (Microsoft allows a full read about once a day): catch-up on start, on "missed" notes, on a failed echo test, and the nightly compare at a time the team lead sets.
+- **Files:** original files in a folder (`data/files/`, every version kept), extracted text in the database (Docling + exact readers; see the search row above).
 - **Max reads data through search tools**, never by dumping everything into the prompt.
 - **Hand-off to the central database:** an export of Raw.
 

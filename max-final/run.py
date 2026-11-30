@@ -11,6 +11,8 @@ One command for everything (standard library only, so it works before anything i
   python run.py e2e         end-to-end tests (starts its own copies on free ports; slower)
   python run.py world       check Thirdwave's simulated world for today (facts proven / pending / problems)
   python run.py world-write write the full world's everyday messages with the AI model (--plan: just show the plan)
+  python run.py models      download the file-reading models once (Docling: layout, tables, OCR; ~730 MB)
+  python run.py search-quality   is the right piece in Max's top 8 for every planted fact? (needs `start`)
 """
 
 from __future__ import annotations
@@ -192,6 +194,8 @@ COMMANDS = {
     "e2e": e2e,
     "world": lambda: run_py("-m", "world.check"),
     "world-write": lambda: run_py("-m", "world.make.write_messages", *sys.argv[2:]),
+    "search-quality": lambda: run_py("-m", "tests.search_quality", *sys.argv[2:]),
+    "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 
 

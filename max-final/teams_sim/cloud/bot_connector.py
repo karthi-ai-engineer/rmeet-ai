@@ -145,7 +145,7 @@ QUOTE = re.compile(r'^\s*<quoted messageId="(\d+)"\s*/>\s*')
 AT = re.compile(r"<at>([^<]+)</at>")
 
 
-def make_router(conn, live) -> APIRouter:
+def make_router(conn, live, notifier=None) -> APIRouter:
     router = APIRouter()
 
     async def json_body(request: Request) -> dict:
@@ -242,7 +242,12 @@ def make_router(conn, live) -> APIRouter:
         except store.NotFound as e:
             raise HTTPException(404, str(e))
         await live.send({"type": "message", "message": msg, "stream_id": sid}, kind, where)
+        await _note(msg, "created")
         return {"id": msg["id"]}
+
+    async def _note(msg: dict, change: str) -> None:
+        if notifier is not None:
+            await notifier.changed(msg["where_kind"], msg["where_id"], msg, change)
 
     @router.post("/v3/conversations/{conv}/activities")
     async def send_to_conversation(conv: str, request: Request):
@@ -263,6 +268,7 @@ def make_router(conn, live) -> APIRouter:
                 msg = store.finish(conn, mid, text, attachments=body.get("attachments"),
                                    ai_label=_ai_generated(body), feedback=_feedback(body))
                 await live.send({"type": "message", "message": msg, "stream_id": mid}, kind, where)
+                await _note(msg, "created")
                 return {"id": mid}
             msg = store.edit(conn, mid, text, body.get("attachments"))
         except store.NotFound as e:
@@ -270,6 +276,7 @@ def make_router(conn, live) -> APIRouter:
         except store.NotAllowed as e:
             raise HTTPException(400, str(e))
         await live.send({"type": "update", "message": msg}, msg["where_kind"], msg["where_id"])
+        await _note(msg, "updated")
         return {"id": mid}
 
     @router.delete("/v3/conversations/{conv}/activities/{mid}")
@@ -278,6 +285,7 @@ def make_router(conn, live) -> APIRouter:
         own_message(mid, kind, where)
         msg = store.delete(conn, mid)
         await live.send({"type": "update", "message": msg}, msg["where_kind"], msg["where_id"])
+        await _note(msg, "deleted")
         return {}
 
     return router

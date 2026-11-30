@@ -36,6 +36,85 @@ MIGRATIONS: list[list[str]] = [
         )""",
         "CREATE INDEX raw_items_by_item ON raw_items (kind, item_id, seq)",
     ],
+    # 2: working layer for knowledge (Step 4): rebuildable from raw at any time
+    [
+        """CREATE TABLE places (
+            key        TEXT PRIMARY KEY,          -- channel:<team>/<channel> or chat:<chat>
+            kind       TEXT NOT NULL,             -- channel | chat
+            team_id    TEXT,                      -- channels only
+            graph_id   TEXT NOT NULL,             -- channel or chat id as Graph gives it
+            name       TEXT NOT NULL,             -- "Product Planning > New models", "New model sync"
+            private    INTEGER NOT NULL DEFAULT 0,
+            members    TEXT NOT NULL DEFAULT '[]',-- AAD user ids who may see it (privacy filter)
+            updated_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE file_versions (
+            item_id   TEXT NOT NULL,              -- Graph driveItem id
+            version   TEXT NOT NULL,              -- "1.0", "2.0", ...
+            place_key TEXT NOT NULL,
+            name      TEXT NOT NULL,
+            modified  TEXT NOT NULL,
+            by_name   TEXT NOT NULL,
+            size      INTEGER NOT NULL,
+            path      TEXT NOT NULL,              -- the original file, kept (data/files/...)
+            current   INTEGER NOT NULL DEFAULT 0, -- 1 = the version people see now
+            PRIMARY KEY (item_id, version)
+        )""",
+        """CREATE TABLE extractions (             -- text taken out of a file version (OCR / AI vision are paid once)
+            item_id   TEXT NOT NULL,
+            version   TEXT NOT NULL,
+            method    TEXT NOT NULL,              -- which reader made it (re-read when a better one comes)
+            quality   TEXT NOT NULL,              -- ok | partly_ocr | retry | failed
+            note      TEXT NOT NULL DEFAULT '',
+            sections  TEXT NOT NULL,              -- JSON: [{title, where, text}]
+            made_at   TEXT NOT NULL,
+            PRIMARY KEY (item_id, version)
+        )""",
+        """CREATE TABLE pieces (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_key  TEXT NOT NULL,              -- thread:<id> | chat:<id>#<n> | file:<item_id>
+            place_key TEXT NOT NULL,              -- who may see it = the members of this place
+            source    TEXT NOT NULL,              -- thread | chat | file
+            title     TEXT NOT NULL,              -- the label on top: "Parts prices.xlsx > Memory > rows 1-3"
+            location  TEXT NOT NULL,              -- JSON: where exactly (message ids, file + sheet/slide/page)
+            text      TEXT NOT NULL,
+            search_text TEXT NOT NULL,            -- what keyword search sees: text with numbers written one way (16900)
+            author    TEXT NOT NULL DEFAULT '',
+            modified  TEXT NOT NULL,
+            tokens    INTEGER NOT NULL
+        )""",
+        "CREATE INDEX pieces_by_item ON pieces (item_key)",
+        "CREATE INDEX pieces_by_place ON pieces (place_key)",
+        """CREATE VIRTUAL TABLE pieces_fts USING fts5(title, search_text, content='pieces', content_rowid='id',
+            tokenize='unicode61 remove_diacritics 2')""",
+        """CREATE TRIGGER pieces_ai AFTER INSERT ON pieces BEGIN
+            INSERT INTO pieces_fts (rowid, title, search_text) VALUES (new.id, new.title, new.search_text); END""",
+        """CREATE TRIGGER pieces_ad AFTER DELETE ON pieces BEGIN
+            INSERT INTO pieces_fts (pieces_fts, rowid, title, search_text)
+            VALUES ('delete', old.id, old.title, old.search_text); END""",
+        """CREATE TABLE piece_vectors (
+            piece_id INTEGER PRIMARY KEY REFERENCES pieces(id) ON DELETE CASCADE,
+            model    TEXT NOT NULL,
+            vector   BLOB NOT NULL                -- float32 values
+        )""",
+    ],
+    # 3: staying up to date (Step 4b): every change note is saved the moment it arrives, then worked off
+    [
+        """CREATE TABLE inbox (
+            seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+            received_at  TEXT NOT NULL,
+            change_type  TEXT NOT NULL,           -- created | updated | deleted | missed (lifecycle) | ...
+            resource     TEXT NOT NULL,           -- teams('..')/channels('..')/messages('..') or chats('..')/...
+            item_id      TEXT,                    -- the message id in the note
+            done_at      TEXT,                    -- when the worker finished it (NULL = to do)
+            error        TEXT
+        )""",
+        "CREATE INDEX inbox_todo ON inbox (done_at, seq)",
+    ],
+    # 4: a note that keeps failing is tried a few times, then left to the next catch-up (never blocks the others)
+    [
+        "ALTER TABLE inbox ADD COLUMN tries INTEGER NOT NULL DEFAULT 0",
+    ],
 ]
 
 
@@ -129,3 +208,12 @@ def latest_raw(conn: sqlite3.Connection, kind: str, item_id: str) -> dict | None
         return None
     return {"payload": json.loads(row["payload"]), "deleted": bool(row["deleted"]),
             "received_at": row["received_at"]}
+
+
+def latest_all(conn: sqlite3.Connection, kind: str) -> list[dict]:
+    """The newest stored version of every item of one kind: [{'item_id', 'payload', 'deleted'}], oldest item first."""
+    rows = conn.execute(
+        """SELECT r.item_id, r.payload, r.deleted FROM raw_items r
+           JOIN (SELECT item_id, MAX(seq) AS seq FROM raw_items WHERE kind = ? GROUP BY item_id) m ON m.seq = r.seq
+           ORDER BY r.seq""", (kind,)).fetchall()
+    return [{"item_id": r["item_id"], "payload": json.loads(r["payload"]), "deleted": bool(r["deleted"])} for r in rows]

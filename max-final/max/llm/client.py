@@ -53,7 +53,8 @@ class LLMError(Exception):
 
 
 class LLM:
-    def __init__(self, backend: Backend, meter: Meter, models: list[str], *, timeout_s: float = 20.0,
+    def __init__(self, backend: Backend, meter: Meter, models: list[str], *, embed_model: str | None = None,
+                 timeout_s: float = 20.0,
                  deadline_s: float = 60.0, max_wait_s: float = 5.0, limits: LimitsStore | None = None,
                  source: str = "max",
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -65,6 +66,7 @@ class LLM:
         self.timeout_s, self.deadline_s, self.max_wait_s = timeout_s, deadline_s, max_wait_s
         self.limits = limits            # when set, time limits are read from it before every answer
         self.source, self.sleep, self.clock = source, sleep, clock
+        self.embed_model = embed_model  # for meaning search; None = keyword search only
 
     def current_limits(self) -> tuple[float, float, float]:
         """(model time limit, whole-answer deadline, longest rate-limit wait), from the limits file if used."""
@@ -81,10 +83,14 @@ class LLM:
             backend = make_backend(settings)
         # Meter() = the one project-wide usage folder, the same one the dashboard controls
         meter = meter or Meter()
-        return cls(backend, meter, settings.models, limits=limits or meter.limits_store, source=source)
+        return cls(backend, meter, settings.models, embed_model=getattr(settings, "llm_embed_model", None) or None,
+                   limits=limits or meter.limits_store, source=source)
 
     async def ask(self, prompt: str, *, system: str | None = None, kind: str = "brain",
-                  max_output_tokens: int | None = None, models: list[str] | None = None) -> Reply:
+                  max_output_tokens: int | None = None, models: list[str] | None = None,
+                  images: list[tuple[bytes, str]] | None = None) -> Reply:
+        """`images`: pictures to read with the question, e.g. a chart: [(png_bytes, "image/png")]."""
+        extra = {"images": images} if images else {}  # older backends (and test fakes) take no `images`
         timeout_s, deadline_s, max_wait_s = self.current_limits()
         start = self.clock()
         attempts = 0
@@ -104,7 +110,7 @@ class LLM:
                 t0 = self.clock()
                 try:
                     result = await asyncio.wait_for(
-                        self.backend.generate(model, prompt, system, max_output_tokens, timeout), timeout)
+                        self.backend.generate(model, prompt, system, max_output_tokens, timeout, **extra), timeout)
                     error = None if result.text.strip() else BackendError("empty", 200, note="empty answer")
                 except (asyncio.TimeoutError, TimeoutError):
                     result, error = None, BackendError("timeout", note=f"over {timeout:.0f}s")
@@ -137,6 +143,37 @@ class LLM:
                 else:
                     break
         raise LLMError("unavailable", f"no model answered (last: {last})")
+
+    async def embed(self, texts: list[str], *, kind: str = "embed", query: bool = False) -> list[list[float]]:
+        """One vector per text, for meaning search. Same rules as ask(): metered, time limit, one retry."""
+        model = self.embed_model
+        if not model:
+            raise LLMError("unavailable", "no embedding model set (LLM_EMBED_MODEL): meaning search is off")
+        timeout_s, _, _ = self.current_limits()
+        last = ""
+        for try_no in (1, 2):
+            try:
+                self.meter.check(model, self.source)
+            except Blocked as e:
+                raise LLMError("budget", str(e)) from None
+            t0 = self.clock()
+            try:
+                vectors, usage = await asyncio.wait_for(
+                    self.backend.embed(model, texts, timeout_s, kind="query" if query else "document"), timeout_s)
+                self._record(model, kind, 200, int((self.clock() - t0) * 1000), usage)
+                return vectors
+            except (asyncio.TimeoutError, TimeoutError):
+                error = BackendError("timeout", note=f"over {timeout_s:.0f}s")
+            except BackendError as e:
+                error = e
+            self._record(model, kind, error.status, int((self.clock() - t0) * 1000), None, f"{error.kind}: {error.note}")
+            last = f"{model}: {error.kind} {error.status or ''}".strip()
+            if error.kind == "auth":
+                raise LLMError("auth", f"The AI provider refused the API key ({error.status}). Check LLM_API_KEY in .env.")
+            if error.kind not in RETRY_SAME_MODEL or try_no == 2:
+                break
+            await self.sleep(BACKOFF_S)
+        raise LLMError("unavailable", f"embedding failed ({last})")
 
     def _record(self, model: str, kind: str, status: int, ms: int, usage: dict | None, note: str = "") -> None:
         """Log to the usage meter. A logging problem (e.g. disk full) must never lose an answer."""

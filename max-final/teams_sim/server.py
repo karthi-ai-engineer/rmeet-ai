@@ -9,6 +9,7 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   POST /api/reset                            back to the start set
   WS   /api/live?as=prince                   every new/changed message this person can see
   /v3/...                                    the fake Bot Framework service (bot_connector.py)
+  /graph/v1.0/...                            the fake Microsoft Graph Max reads with (graph.py)
   /                                          the screens (teams_sim/web/dist)
 """
 
@@ -19,12 +20,14 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from teams_sim.cloud import bot_connector, store
+from teams_sim.cloud import bot_connector, graph, store
+from teams_sim.cloud.notify import Notifier
 
 # All handlers are async on purpose: they all run on the one event loop, so the single SQLite connection is
 # never used by two threads at once (sync handlers would run in a thread pool).
@@ -95,6 +98,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     conn = store.connect(db_path)
     store.drop_unfinished(conn)
     live = Live(conn)
+    notifier = Notifier(conn)  # Graph change notes to Max
     deliveries: set = set()
 
     @asynccontextmanager
@@ -104,7 +108,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         conn.close()
 
     app = FastAPI(title="Simulated Teams", lifespan=lifespan)
-    app.state.conn, app.state.live = conn, live
+    app.state.conn, app.state.live, app.state.notifier = conn, live, notifier
 
     @app.middleware("http")
     async def json_only(request, call_next):
@@ -172,6 +176,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         except (store.NotAllowed, store.NotFound) as e:
             raise HTTPException(400, str(e))
         await live.send({"type": "message", "message": msg}, msg["where_kind"], msg["where_id"])
+        await notifier.changed(msg["where_kind"], msg["where_id"], msg, "created")
         bot_connector.start_delivery(deliveries, conn, msg, bot_url, service_url)
         return msg
 
@@ -179,7 +184,37 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     async def reset():
         store.reset(conn)
         await live.send_all({"type": "reset"})
+        await notifier.missed()  # everything changed at once: subscribers catch up
         return {"ok": True}
+
+    max_base = bot_url.rsplit("/api/", 1)[0] if bot_url else None
+
+    async def ask_max(path_: str, params: dict) -> dict:
+        """The search page asks Max (like a Teams tab would): the person as their AAD user id, never a name."""
+        if max_base is None:
+            raise HTTPException(503, "Max is not connected")
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                r = await client.get(f"{max_base}{path_}", params=params)
+        except httpx.HTTPError:
+            raise HTTPException(503, "Max is not reachable (is it running? python run.py start)")
+        if r.status_code >= 400:
+            raise HTTPException(r.status_code, r.text[:200])
+        return r.json()
+
+    @app.get("/api/max/status")
+    async def max_status(as_: str | None = Query(None, alias="as")):
+        """Max's state and counts; place and file names only those the person may see."""
+        params = {}
+        if as_:
+            need_person(as_)
+            params["user"] = bot_connector.guid("user", as_)
+        return await ask_max("/knowledge/status", params)
+
+    @app.get("/api/max/search")
+    async def max_search(q: str, as_: str = Query(alias="as"), top: int = 8):
+        need_person(as_)
+        return await ask_max("/knowledge/search", {"q": q, "user": bot_connector.guid("user", as_), "top": top})
 
     @app.websocket("/api/live")
     async def live_updates(ws: WebSocket, as_: str = Query(alias="as")):
@@ -199,7 +234,9 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         finally:
             live.sockets.discard(entry)
 
-    app.include_router(bot_connector.make_router(conn, live))
+    app.include_router(bot_connector.make_router(conn, live, notifier))
+    app.include_router(notifier.router())
+    app.include_router(graph.make_router(conn))
 
     if WEB_DIST.is_dir():
         app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")

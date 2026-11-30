@@ -1,6 +1,6 @@
 # Max final: handover
 
-Last updated: 27 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
+Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
 
 ## 1. Where we are in one minute
 
@@ -12,6 +12,10 @@ Last updated: 27 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
   **Step 3 Thirdwave's world** (branch `step-3`): 45 days of history (~1,280 messages), 40 real files (Excel,
   PowerPoint, Word, PDF incl. scans, images), 116 planted facts proven by code, dates that slide to today.
   `docs/plans/step-3.md`, `world/README.md`.
+  **Step 4 Max reads everything and keeps up to date** (branch `step-4`): through a fake **Microsoft Graph** (messages,
+  chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
+  vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
+  Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
 - **The design phase is DONE (26 Nov 2026).** All topics in `docs/plans/01-open-topics.md` are agreed, except
   **Max Meeting** (topic 7), which became its own module and is **paused until the chat Max (R1) is built**
   (`docs/plans/meeting/01-overview.md`). UI: `docs/plans/13-ui-design.md`; Max's character and chat animations:
@@ -72,7 +76,8 @@ Last updated: 27 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
    cd max-final
    ```
 3. Copy `.env.example` to `.env` and paste your **AI key** (`LLM_API_KEY`; the old `GEMINI_API_KEY` also works). Never commit `.env`.
-4. `python run.py setup` (creates `.venv`, installs exact library versions).
+4. `python run.py setup` (creates `.venv`, installs exact library versions), then `python run.py models` once
+   (file-reading models, ~730 MB, into `data/models/`).
 5. `python run.py test` → all pass (offline, free). `python run.py e2e` → end-to-end + browser tests (needs Node.js
    20+ and Microsoft Edge; builds the screens itself).
 6. `python run.py check` → live check with the key (main, backup, fallback drill).
@@ -87,16 +92,19 @@ Notes:
 - Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
   so a new session on another machine has the same rules.
 
-## 5. Next session: start here (27 Nov 2026)
+## 5. Next session: start here (30 Nov 2026)
 
 **Where we stopped:**
-- **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`, pushed): Karthi merges them into `max-final` when happy.
+- **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed): Karthi merges them
+  into `max-final` when happy.
 - **Git identity:** commit only as `karthi-ai-engineer` (repo-local `git config user.email` =
   `296384397+karthi-ai-engineer@users.noreply.github.com`; check it on a new clone). Old commits under the company
   account stay as they are (Karthi, 27 Nov).
 - **Karthi wants to play with examples** in the simulated Teams to check everything (`python run.py start`).
-- **Next: Step 4** of `docs/plans/12-build-plan.md`: Max reads everything and keeps up to date (knowledge import,
-  extraction, pieces, keyword + meaning search, live updates, search page). Write `docs/plans/step-4.md` first.
+- **Next: Step 5** of `docs/plans/12-build-plan.md`: the agent loop (Max answers questions from his knowledge, with
+  sources; AI re-rank of search results; live member check before a private answer). Write `docs/plans/step-5.md` first.
+- Try Step 4: `python run.py start`, then http://localhost:5100/?view=max&mtab=knowledge&as=prince (search as each
+  person; Rachitaa never sees the Budget channel). Post something in a channel and search for it a second later.
 
 **Keep the rules in `CLAUDE.md`:** one part at a time, limits are settings, model stays swappable, Claude decides UI
 details and shows images, test end to end before saying something works.
