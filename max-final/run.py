@@ -196,6 +196,7 @@ COMMANDS = {
     "world-write": lambda: run_py("-m", "world.make.write_messages", *sys.argv[2:]),
     "search-quality": lambda: run_py("-m", "tests.search_quality", *sys.argv[2:]),
     "answer-quality": lambda: run_py("-m", "tests.answer_quality", *sys.argv[2:]),
+    "followup-quality": lambda: run_py("-m", "tests.followup_quality"),
     "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 

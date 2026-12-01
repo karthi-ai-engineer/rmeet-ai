@@ -802,6 +802,108 @@ async def ask_for_more_steps(run: Run, args: MoreStepsArgs) -> ToolResult:
     return ToolResult("Asked.")   # never runs: the run pauses for the Continue card before (service.act)
 
 
+class PostArgs(BaseModel):
+    text: str = Field(min_length=1, max_length=4000, description="The message to post (cite sources as [S1])")
+    place: str | None = Field(None, max_length=100, description="Another channel or chat (part of its name); "
+                                                                 "leave empty to post in this conversation")
+
+
+@dataclass
+class PostPlan:
+    """A checked post: where it goes, what it says, and whether it needs approval (L3) first."""
+    place_key: str | None            # None: this conversation
+    place_name: str
+    conversation: str                # the Teams conversation id to post into
+    text: str
+    level: str                       # L2 (here) | L3 (another place: approval first)
+
+
+@tool("L2")
+async def post_message(run: Run, args: PostArgs) -> ToolResult:
+    """Post a message: in this conversation it is posted at once; in ANOTHER channel or chat the person must approve
+    it first (they see the exact text). Use it only when someone asks you to post or share something somewhere."""
+    return ToolResult("Posted.")   # never runs: Max's code posts (service.act) after checking plan_post()
+
+
+def details(text: str) -> set[str]:
+    """The distinctive details of a text: numbers of 3+ digits (written one way) and codes (BLUEHERON, NW-26-0418).
+    Ordinary words are left out: they appear everywhere."""
+    plain = kn.plain_numbers(text)
+    nums = {n.lstrip("0") or "0" for n in re.findall(r"\d{3,}", plain)}
+    codes = {c for c in re.findall(r"\b[A-Z][A-Z0-9]{3,}(?:-[A-Z0-9]+)*\b|\b[A-Z]{2,}-\d[\w-]*", text)}
+    return nums | codes
+
+
+def source_blocks(run: Run) -> dict[str, str]:
+    """Everything the tools showed, per source: the text after each [S3] marker up to the next marker."""
+    blocks: dict[str, str] = {}
+    for entry in run.evidence:
+        marks = list(re.finditer(r"\[(S\d+)\]", entry))
+        for i, m in enumerate(marks):
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(entry)
+            blocks[m.group(1)] = blocks.get(m.group(1), "") + "\n" + entry[m.start():end]
+    return blocks
+
+
+async def plan_post(run: Run, args: PostArgs, *, here: str | None, here_conversation: str, asker: str,
+                    shared: bool = False) -> PostPlan:
+    """Where a post goes and whether it may (05-tools.md Part 3: L2 here, L3 elsewhere). Privacy (R-8, review
+    1 Dec 2026): a post into another place may only carry what EVERYONE there may see:
+    - the asker must be in that place, and from a shared conversation it must be a place everyone here may see too
+      (so Max never even names a place someone here can't see);
+    - every cited source must be open to everyone there;
+    - no distinctive detail (numbers, codes) may come from anything they can't see: a source's full text as the tools
+      showed it, and the conversation itself when it is smaller than that place (e.g. a 1:1 chat)."""
+    conn = run.knowledge.conn
+    if not args.place:
+        return PostPlan(None, "this conversation", here_conversation, args.text, "L2")
+    want = args.place.lower().strip().lstrip("#")
+    mine = [p for p in kn.places(conn) if run.audience <= set(p["members"]) and asker in p["members"]] if shared else \
+        [p for p in kn.places(conn) if asker in p["members"]]
+    hits = [p for p in mine if want in p["name"].lower()]
+    if not hits:
+        hint = " I can only post into places everyone here can see; ask me in your 1:1 chat." if shared else ""
+        raise ToolError(f"There is no channel or chat called like {args.place!r} that I can post into for you.{hint}")
+    if len(hits) > 1:
+        raise ToolError(f"{args.place!r} matches several places: {', '.join(sorted(p['name'] for p in hits))}. "
+                        "Say which one.")
+    target = hits[0]
+    if target["key"] == here:
+        return PostPlan(None, "this conversation", here_conversation, args.text, "L2")
+    try:
+        members = set(await run.knowledge.live_members(target["key"]))
+    except Exception:
+        raise ToolError(f"I can't check who is in {target['name']} right now, so I can't post there.")
+    if asker not in members:
+        raise ToolError(f"You are not in {target['name']}, so I can't post there for you.")
+    check_post_text(run, args.text, members, target["name"])
+    return PostPlan(target["key"], target["name"], target["graph_id"], args.text, "L3")
+
+
+def check_post_text(run: Run, text: str, members: set[str], target_name: str) -> None:
+    """Raises if the text would show anyone in the target something they may not see (also used again at Approve)."""
+    conn = run.knowledge.conn
+
+    def open_to_all(src: Source) -> bool:
+        p = kn.place(conn, src.place_key) if src.place_key else None
+        return p is not None and members <= set(p["members"])
+
+    from max.agent.checks import markers   # (checks imports nothing from here)
+    refuse = (f"I can't post this in {target_name}: it uses things that not everyone in {target_name} may see.")
+    for m in markers(text):
+        if m in run.sources and not open_to_all(run.sources[m]):     # 1. every cited source: open to all there
+            raise ToolError(refuse)
+    blocks = source_blocks(run)
+    hidden_ids = {sid for sid, src in run.sources.items() if not open_to_all(src)}
+    hidden = set().union(*(details(blocks.get(sid, "") + f"\n{run.sources[sid].title}\n{run.sources[sid].quote}")
+                           for sid in hidden_ids)) if hidden_ids else set()
+    open_ = set().union(*(details(b) for sid, b in blocks.items() if sid not in hidden_ids)) if blocks else set()
+    if not members <= set(run.audience):                             # the conversation itself is smaller
+        hidden |= details(run.context)
+    if details(text) & (hidden - open_):                             # 2. no detail from what they can't see
+        raise ToolError(refuse)
+
+
 def specs(task_type: str) -> list[tuple[str, str, dict]]:
     """(name, description, input schema) of the tools for this task type: what the model is offered."""
     return [(t.name, t.description, schema(t)) for t in for_task(task_type)]

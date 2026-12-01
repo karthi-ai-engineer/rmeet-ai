@@ -41,7 +41,8 @@ NOT_RUN = "Not run: the budget was used up before this call. Call it again if yo
 
 
 class Halt(Exception):
-    """Raised by `act` to end the loop. reason: budget | continue (the model asked for more steps) | loop | stopped."""
+    """Raised by `act` to end the loop. reason: budget | continue (the model asked for more steps) | approval (an L3
+    action waits for the right person) | loop | stopped. budget, continue and approval pause the run."""
 
     def __init__(self, reason: str, message: str = ""):
         super().__init__(message or reason)
@@ -53,7 +54,7 @@ class Loop:
     system: str
     prompt: str
     tools: list[tuple[str, str, dict]]
-    act: Callable[[str, dict], Awaitable[str]]
+    act: Callable[[str, dict, str], Awaitable[str]]    # (tool name, arguments, the call's id) -> result
     effort: str | None = None
     max_requests: int = 20            # a backstop; the real budget is enforced by `act`
     on_model: Callable[[int, dict], None] | None = None   # called after each model reply (ms, usage) for the audit
@@ -149,11 +150,12 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
     done: dict[str, str] = {}             # results of tools that ran, by name + arguments
 
     def make_tool(name: str, description: str, schema: dict) -> Tool:
-        async def run_tool(**kwargs) -> str:
-            result = await loop.act(name, kwargs)
+        async def run_tool(ctx, **kwargs) -> str:
+            # the call's own id goes along: a decision made later (approval, Continue) lands in exactly this slot
+            result = await loop.act(name, kwargs, ctx.tool_call_id or "")
             done[name + json.dumps(kwargs, sort_keys=True, default=str)] = result
             return result
-        return Tool.from_schema(run_tool, name=name, description=description, json_schema=schema)
+        return Tool.from_schema(run_tool, name=name, description=description, json_schema=schema, takes_ctx=True)
 
     agent = Agent(FunctionModel(think, model_name="max"), instructions=loop.system,
                   tools=[make_tool(*t) for t in loop.tools], retries=2)
@@ -166,7 +168,7 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
         return outcome
     except Halt as h:
         outcome.halted, outcome.halt_message = h.reason, str(h)
-        if h.reason not in ("budget", "continue"):
+        if h.reason not in ("budget", "continue", "approval"):
             return outcome
     except UsageLimitExceeded:
         outcome.halted = "budget"

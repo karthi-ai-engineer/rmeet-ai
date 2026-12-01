@@ -96,7 +96,7 @@ class Brain:
 
     def __init__(self, steps, helper=None):
         self.steps, self.helper = list(steps), helper or (lambda prompt: '{"ok": true}')
-        self.turns, self.asks, self.no_calls = [], [], []
+        self.turns, self.asks, self.no_calls, self.offered = [], [], [], []
 
     async def generate(self, model, prompt, system, max_output_tokens, timeout_s, images=None):
         self.asks.append(prompt)
@@ -108,6 +108,7 @@ class Brain:
     async def chat(self, model, turns, system, tools, max_output_tokens, timeout_s, effort=None, no_calls=False):
         self.turns.append(list(turns))
         self.no_calls.append(no_calls)
+        self.offered.append([t.name for t in tools])
         step = self.steps.pop(0) if self.steps else say("Done.\nSTATUS: answered")
         if callable(step):
             step = step(turns)
@@ -405,14 +406,14 @@ def test_the_model_can_ask_for_more_steps(world, tmp_path, meter):
     assert "95 supplier threads to read" in card_text(card)
 
 
-def slow_run(world, tmp_path, meter, steps, who="prince"):
+def slow_run(world, tmp_path, meter, steps, who="prince", **agent):
     """A run with a Working card from the start (working_card_after_s = 0)."""
     class Slow(Brain):
         async def chat(self, *a, **kw):
             await asyncio.sleep(0.15)
             return await super().chat(*a, **kw)
     answers = Answers(world["k"], LLM(Slow(steps), meter, ["main"]),
-                      limits_with(tmp_path, working_card_after_s=0, rerank=False, fact_check=False))
+                      limits_with(tmp_path, **{"working_card_after_s": 0, "rerank": False, "fact_check": False, **agent}))
     inc = personal(world["k"], who, "Long question")
     inc.asker_mri = f"29:{who}"
     return answers, inc, Out()
@@ -627,8 +628,10 @@ def test_number_check():
 
 def test_only_reading_tools_and_no_L4_in_step_5():
     assert {t.name for t in tools.for_task("answer")} == {"search_knowledge", "read_thread", "list_recent", "read_file",
-                                                          "query_sheet", "calc", "list_people", "ask_for_more_steps"}
-    assert all(t.level == "L1" for t in tools.for_task("answer"))
+                                                          "query_sheet", "calc", "list_people", "ask_for_more_steps",
+                                                          "post_message"}
+    # reading tools are L1; the one action is post_message: L2 here, L3 (approval, enforced by code) elsewhere
+    assert {t.name for t in tools.for_task("answer") if t.level != "L1"} == {"post_message"}
 
 
 def test_chat_history_is_only_the_current_conversation(world):
@@ -670,3 +673,261 @@ def test_list_people_reads_the_company_directory(world, tmp_path, meter):
                personal(world["k"], "prince", "Who is in Finance?"))
     out = last_tool(r["brain"].turns[-1])
     assert "Lena Fischer · controller · Finance" in out and "Prince" not in out
+
+
+# ---------------------------------------------------------------- Step 6b: approvals (post_message L3)
+
+class Elsewhere(Out):
+    """Posts Max makes in another channel or chat (after approval)."""
+
+    def __init__(self):
+        super().__init__()
+        self.where = []
+
+
+def approval_run(world, tmp_path, meter, who, steps, after=()):
+    brain = Brain([*steps, *after])
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), limits_with(tmp_path, rerank=False, fact_check=False))
+    elsewhere = Elsewhere()
+
+    def out_to(run, conversation):
+        elsewhere.where.append(conversation)
+        return elsewhere
+    answers.out_to = out_to
+    out, inc = Out(), personal(world["k"], who, "Share the Northwind order number in Sales General")
+    inc.asker_mri = f"29:{who}"
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    cards = cs.for_run(world["k"].conn, rid, "approval")
+    return {"rid": rid, "answers": answers, "out": out, "elsewhere": elsewhere, "brain": brain,
+            "card": cards[0] if cards else None}
+
+
+def share_steps(place="Sales > General"):
+    return [tool_call("search_knowledge", query="Northwind order number", other_phrasings=["Northwind PO"]),
+            lambda turns: tool_call("post_message", text=f"Northwind's order is NW-26-0418 [{first_source(turns)}].",
+                                    place=place)]
+
+
+def press(world, p, verb, who, name, inputs=None):
+    async def go():
+        got = await p["answers"].card_action(p["card"]["id"], verb, ID(who), name, p["out"], inputs)
+        await p["answers"].wait()
+        return got
+    return world["loop"].run_until_complete(go())
+
+
+def test_posting_elsewhere_waits_for_the_askers_approval(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps(),
+                     after=[lambda turns: say(f"✅ Done: {last_tool(turns)}\nSTATUS: answered")])
+    assert rs.get(world["k"].conn, p["rid"])["state"] == "waiting_approval" and p["elsewhere"].posted == []
+    base = card_of(p["out"].posted[-1])
+    assert "Post this in Sales > General?" in card_text(base) and buttons(base) == []
+    assert "NW-26-0418 [1]" in json_text(base)          # the exact text (the "posted by" line is added by code)
+    assert buttons(press(world, p, "refresh", "rachitaa", "Rachitaa")[1]) == ["Approve and post", "Edit", "Deny"]
+    assert press(world, p, "approve", "prince", "Prince") == ("message", "Only Rachitaa can approve this.")
+    kind, card = press(world, p, "approve", "rachitaa", "Rachitaa")
+    assert kind == "card" and "Posted in Sales > General" in card_text(card) and buttons(card) == []
+    assert p["elsewhere"].where == ["19:sa-general@thread.tacv2"]
+    posted = p["elsewhere"].posted[0]
+    assert text_of(posted).startswith("Northwind's order is NW-26-0418 [1].") and entities(posted)[0]["citation"]
+    assert text_of(posted).endswith("_Posted by Max for Rachitaa._")
+    run = rs.get(world["k"].conn, p["rid"])
+    assert run["state"] == "done" and "Posted in Sales > General (approved by Rachitaa)" in run["answer"]
+    assert press(world, p, "approve", "rachitaa", "Rachitaa")[0] == "card" and len(p["elsewhere"].posted) == 1
+
+
+def json_text(card):
+    import json
+    return json.dumps(card, ensure_ascii=False)
+
+
+def test_edit_then_approve_posts_the_edited_text(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps(), after=[say("Done.\nSTATUS: answered")])
+    kind, editing = press(world, p, "edit", "rachitaa", "Rachitaa")
+    assert any(b.get("type") == "Input.Text" for b in editing["body"]) and "Cancel" in buttons(editing)
+    press(world, p, "approve", "rachitaa", "Rachitaa", {"text": "FYI: Northwind ordered 300 units."})
+    assert text_of(p["elsewhere"].posted[0]) == "FYI: Northwind ordered 300 units.\n\n_Posted by Max for Rachitaa._"
+
+
+def test_deny_posts_nothing(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps(),
+                     after=[lambda turns: say(f"OK, not posted. ({last_tool(turns)[:20]})\nSTATUS: answered")])
+    kind, card = press(world, p, "deny", "rachitaa", "Rachitaa")
+    assert "Denied by Rachitaa" in card_text(card) and p["elsewhere"].posted == []
+    assert rs.get(world["k"].conn, p["rid"])["state"] == "done"
+
+
+def test_never_posts_private_content_into_a_wider_place(world, tmp_path, meter):
+    steps = [tool_call("search_knowledge", query="project codename for the GPU deal"),
+             lambda turns: tool_call("post_message", text=f"FYI [{first_source(turns)}]", place="Product Planning > General"),
+             lambda turns: say(f"Can't. {last_tool(turns)}\nSTATUS: not_found")]
+    p = approval_run(world, tmp_path, meter, "prince", steps)
+    assert p["card"] is None and p["elsewhere"].posted == []
+    assert "not everyone in Product Planning > General may see" in rs.get(world["k"].conn, p["rid"])["answer"]
+
+
+def test_never_posts_where_the_asker_is_not(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "prince", share_steps("Sales > General"),
+                     after=[lambda turns: say(f"{last_tool(turns)}\nSTATUS: not_found")])
+    assert p["card"] is None and "There is no channel or chat called like" in rs.get(world["k"].conn, p["rid"])["answer"]
+
+
+def test_posting_here_needs_no_approval(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa",
+                     [tool_call("post_message", text="A note for this chat.")], after=[say("Posted.\nSTATUS: answered")])
+    assert p["card"] is None and text_of(p["out"].posted[0]).startswith("A note for this chat.")
+
+
+def test_an_unanswered_approval_expires_and_nothing_is_posted(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps())
+    world["k"].conn.execute("UPDATE cards SET expires_at = '2000-01-01T00:00:00+00:00' WHERE id = ?", (p["card"]["id"],))
+    world["loop"].run_until_complete(p["answers"].expire_cards(lambda run: p["out"]))
+    assert rs.get(world["k"].conn, p["rid"])["state"] == "expired" and p["elsewhere"].posted == []
+    assert press(world, p, "approve", "rachitaa", "Rachitaa")[0] == "card" and p["elsewhere"].posted == []
+
+
+# ---------------------------------------------------------------- review fixes (1 Dec 2026)
+
+def test_two_posts_in_one_reply_each_get_their_own_result(world, tmp_path, meter):
+    both = Result("", {"in": 500, "out": 20}, [
+        ToolCall("here1", "post_message", {"text": "A note for this chat."}),
+        ToolCall("there1", "post_message", {"text": "For Sales: hello.", "place": "Sales > General"})])
+    p = approval_run(world, tmp_path, meter, "rachitaa",
+                     [tool_call("search_knowledge", query="Northwind order", other_phrasings=["Northwind PO"]), both],
+                     after=[say("Done.\nSTATUS: answered")])
+    press(world, p, "approve", "rachitaa", "Rachitaa")
+    results = {t.tool_call_id: t.text for t in p["brain"].turns[-1] if t.role == "tool"}
+    assert results["here1"] == "Posted in this conversation."
+    assert results["there1"].startswith("Posted in Sales > General (approved by Rachitaa)")
+    assert len(p["elsewhere"].posted) == 1
+
+
+def test_a_failed_post_never_shows_posted(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps(), after=[say("Hmm.\nSTATUS: partial")])
+
+    class Broken(Out):
+        async def post(self, activity):
+            raise RuntimeError("Teams said no")
+    p["answers"].out_to = lambda run, conversation: Broken()
+    kind, card = press(world, p, "approve", "rachitaa", "Rachitaa")
+    assert "Not posted in Sales > General" in card_text(card) and "Posted in" not in card_text(card).replace("Not posted", "")
+
+
+def test_an_uncited_private_number_is_never_posted(world, tmp_path, meter):
+    steps = [tool_call("search_knowledge", query="GPU budget for the first batch"),
+             tool_call("post_message", text="FYI the GPU budget for the first batch is 152,600,000.",
+                       place="Product Planning > General"),
+             lambda turns: say(f"{last_tool(turns)}\nSTATUS: partial")]
+    p = approval_run(world, tmp_path, meter, "prince", steps)
+    assert p["card"] is None and "not everyone in Product Planning > General may see" in rs.get(world["k"].conn, p["rid"])["answer"]
+
+
+def test_a_private_detail_from_the_1to1_chat_is_never_posted(world, tmp_path, meter):
+    brain = Brain([tool_call("post_message", text="Budget update: 152,600,000.", place="Product Planning > General"),
+                   lambda turns: say(f"{last_tool(turns)}\nSTATUS: partial")])
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), limits_with(tmp_path, rerank=False, fact_check=False))
+    inc = personal(world["k"], "prince", "post that in General")
+    inc.history = ["Prince: what's the GPU budget?", "Max: The GPU budget for the first batch is 152,600,000 [1]."]
+
+    async def go():
+        rid = await answers.take(inc, Out())
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    assert cs.for_run(world["k"].conn, rid, "approval") == []
+    assert "not everyone in Product Planning > General may see" in rs.get(world["k"].conn, rid)["answer"]
+
+
+def test_from_a_shared_place_only_into_places_everyone_there_can_see(world, tmp_path, meter):
+    brain = Brain([tool_call("post_message", text="hello", place="Budget"),
+                   lambda turns: say(f"{last_tool(turns)}\nSTATUS: not_found")])
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), limits_with(tmp_path, rerank=False, fact_check=False))
+
+    async def go():
+        rid = await answers.take(in_channel(world["k"], "prince", "Product Planning > General", "post hello in Budget"), Out())
+        await answers.wait()
+        return rid
+    answer = rs.get(world["k"].conn, world["loop"].run_until_complete(go()))["answer"]
+    assert "ask me in your 1:1 chat" in answer and "Places:" not in answer
+
+
+def test_an_edit_is_checked_again_and_the_footer_stays(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps(), after=[say("Done.\nSTATUS: answered")])
+    press(world, p, "approve", "rachitaa", "Rachitaa", {"text": "Plain words, no footer of mine."})
+    assert text_of(p["elsewhere"].posted[0]) == "Plain words, no footer of mine.\n\n_Posted by Max for Rachitaa._"
+    p = approval_run(world, tmp_path, meter, "prince", [
+        tool_call("search_knowledge", query="GPU budget for the first batch"),
+        tool_call("post_message", text="Launch news for everyone.", place="Product Planning > General")],
+        after=[say("Ok.\nSTATUS: partial")])
+    kind, card = press(world, p, "approve", "prince", "Prince", {"text": "Launch news. Budget: 152,600,000."})
+    assert p["elsewhere"].posted == [] and "Not posted" in card_text(card)
+
+
+def test_continue_after_someone_joined_stops(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter, steps_after=[say("never\nSTATUS: answered")])
+    world["k"].conn.execute("UPDATE runs SET audience = '[]' WHERE id = ?", (p["rid"],))   # (fewer people before)
+    click(world, p, "continue")
+    run = rs.get(world["k"].conn, p["rid"])
+    assert run["state"] == "failed" and run["answer"] == service.AUDIENCE_CHANGED_TEXT
+
+
+def test_continue_tells_the_model_what_the_person_said(world, tmp_path, meter):
+    r = answer(world, tmp_path, meter, [tool_call("ask_for_more_steps", reason="many threads", done_so_far="10 of 95")],
+               personal(world["k"], "praga", "Summarise every supplier thread"))
+    p = {"answers": r["answers"], "out": r["out"], "card": cs.for_run(world["k"].conn, r["run"]["id"], "continue")[0]}
+    r["brain"].steps = [say("All done.\nSTATUS: answered")]
+    click(world, p, "continue", "praga", "Praga")
+    slot = [t.text for t in r["brain"].turns[-1] if t.role == "tool" and t.name == "ask_for_more_steps"]
+    assert slot and slot[0].startswith("Praga said Continue")
+
+
+def test_a_click_from_another_conversation_does_nothing(world, tmp_path, meter):
+    p = paused_run(world, tmp_path, meter)
+    got = world["loop"].run_until_complete(p["answers"].card_action(p["card"]["id"], "continue", ID("prince"), "Prince",
+                                                                  p["out"], conversation="19:elsewhere@thread.v2"))
+    assert got == ("message", "This card is no longer active.") and rs.get(world["k"].conn, p["rid"])["state"] == "waiting_continue"
+
+
+def test_restart_right_after_approve_tells_the_truth(world, tmp_path, meter):
+    p = approval_run(world, tmp_path, meter, "rachitaa", share_steps())
+    conn = world["k"].conn
+    assert cs.claim(conn, p["card"]["id"], by=ID("rachitaa"), by_name="Rachitaa", verb="approve")   # clicked, then crash
+    cs.set_data(conn, p["card"]["id"], {**p["card"]["data"], "posting": True})
+    out = Out()
+    world["loop"].run_until_complete(p["answers"].recover(lambda run: out))
+    run = rs.get(conn, p["rid"])
+    assert run["state"] == "failed" and "nothing was posted" in text_of(out.posted[-1])
+    assert "Not posted" in card_text(card_of(out.updates[-1][1]))
+
+
+def test_answer_tests_get_no_actions(world, tmp_path, meter):
+    brain = Brain([say("ok\nSTATUS: answered")])
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), limits_with(tmp_path, rerank=False, fact_check=False))
+
+    async def go():
+        await answers.take(personal(world["k"], "prince", "q"), Out(), test=True)
+        await answers.wait()
+    world["loop"].run_until_complete(go())
+    assert "post_message" not in brain.offered[0] and "ask_for_more_steps" not in brain.offered[0]
+
+
+def test_a_click_on_an_old_working_card_shows_what_that_message_has_now(world, tmp_path, meter):
+    answers, inc, out = slow_run(world, tmp_path, meter, [tool_call("search_knowledge", query="launch date"),
+                                                          tool_call("search_knowledge", query="launch moved")],
+                                 answer_steps=1)
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    working = cs.for_run(world["k"].conn, rid, "working")[0]
+    assert working["state"] == "done" and rs.get(world["k"].conn, rid)["state"] == "waiting_continue"
+    kind, card = world["loop"].run_until_complete(answers.card_action(working["id"], "stop", ID("prince"), "Prince", out))
+    assert kind == "card" and "bigger than expected" in card_text(card) and "Continue" in buttons(card)
+    assert rs.get(world["k"].conn, rid)["state"] == "waiting_continue"                     # nothing was stopped

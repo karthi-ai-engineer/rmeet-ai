@@ -78,11 +78,12 @@ def parse_conversation(conv: str) -> tuple[str, str, str | None]:
 # ---------------------------------------------------------------- to Max
 
 def should_deliver(conn, msg: dict) -> bool:
+    """Max gets every message of the channels and chats he is in: the one-time install grants Teams' resource-specific
+    consent (ChannelMessage.Read.Group, ChatMessage.Read.Chat; 08-personality.md Part 2). He decides himself whether to
+    answer (an @mention, his 1:1 chat, a follow-up), so most of these get no answer."""
     if msg["author"] == "max" or not store.can_see(conn, "max", msg["where_kind"], msg["where_id"]):
         return False
-    if msg["where_kind"] == "chat" and store.chat(conn, msg["where_id"])["kind"] == "max":
-        return True
-    return "max" in msg["mentions"]
+    return True
 
 
 def build_activity(conn, msg: dict, service_url: str) -> dict:
@@ -131,6 +132,12 @@ def build_activity(conn, msg: dict, service_url: str) -> dict:
     }
     if msg["thread_id"]:
         activity["replyToId"] = msg["thread_id"]
+    if msg.get("quote"):   # a quote-reply: Teams adds a quotedReply entity naming the quoted message and its sender
+        q = msg["quote"]
+        entities.append({"type": "quotedReply", "quotedReply": {
+            "messageId": q["id"], "senderId": user_id(q["author"]) if q.get("author") else None,
+            "senderName": store.person(conn, q["author"])["name"] if q.get("author") else None,
+            "preview": (q.get("text") or "")[:200]}})
     return activity
 
 

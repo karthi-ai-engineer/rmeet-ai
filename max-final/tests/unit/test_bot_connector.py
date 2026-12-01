@@ -29,13 +29,21 @@ def test_max_gets_every_message_in_its_own_chat(db):
     assert bc.should_deliver(db, msg)
 
 
-def test_max_gets_channel_and_group_messages_only_when_mentioned(db):
+def test_max_gets_every_message_of_places_he_is_in(db):
+    """Step 6b: the install grants resource-specific consent, so Max gets all messages there and decides himself."""
     plain = store.post(db, "prince", "channel", "pp-models", "no mention")
     tagged = store.post(db, "prince", "channel", "pp-models", "@Max hi", mentions=["max"])
-    group = store.post(db, "prince", "chat", "sync", "@Max hi", mentions=["max"])
     group_plain = store.post(db, "prince", "chat", "sync", "hi all")
-    assert not bc.should_deliver(db, plain) and bc.should_deliver(db, tagged)
-    assert bc.should_deliver(db, group) and not bc.should_deliver(db, group_plain)
+    assert bc.should_deliver(db, plain) and bc.should_deliver(db, tagged) and bc.should_deliver(db, group_plain)
+    act = bc.build_activity(db, plain, "http://x/")
+    assert not any(e["type"] == "mention" for e in act["entities"])          # but it doesn't mention Max
+
+
+def test_a_quote_reply_carries_teams_quoted_reply_entity(db):
+    answer = store.post(db, "max", "chat", "sync", "The launch is on Mon 18 Jan")
+    reply = store.post(db, "praga", "chat", "sync", "and the old date?", quote_id=answer["id"])
+    q = next(e for e in bc.build_activity(db, reply, "http://x/")["entities"] if e["type"] == "quotedReply")
+    assert q["quotedReply"]["messageId"] == answer["id"] and q["quotedReply"]["senderId"] == bc.BOT_ID
 
 
 def test_max_never_gets_its_own_messages(db):

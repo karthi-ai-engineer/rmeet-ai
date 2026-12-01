@@ -61,7 +61,7 @@ def continue_card(card_id: str, *, done_so_far: str, left: str, chooser_name: st
     body = [_text("⚠️ This is bigger than expected", weight="Bolder", size="Medium"),
             _text(f"Done so far: {done_so_far}"),
             _text(f"To finish: {left}", spacing="Small"),
-            _text(f"Only {chooser_name} can choose · expires {expires}", isSubtle=True, size="Small")]
+            _text(f"Only {chooser_name} can choose · open {expires}", isSubtle=True, size="Small")]
     actions = [_button("Continue", "continue", card_id, primary=True),
                _button("Stop here, post what you have", "wrap_up", card_id)] if personal else None
     return _card(body, actions, card_id=card_id, mris=mris)
@@ -82,3 +82,43 @@ def expired(what: str = "Expired, nothing was done.") -> dict:
 
 def attachment(card: dict) -> dict:
     return {"contentType": CARD, "content": card}
+
+
+def approval(card_id: str, *, place: str, text: str, asker: str, expires: str, sources: str = "",
+             mris: list[str] | None = None, personal: bool = False, editing: bool = False) -> dict:
+    """Approval (L3), the agreed look (pictures/ui-13-cards-run.png): what will happen, the exact text, who may
+    approve. Only the approver sees the buttons; Edit shows the text as a field."""
+    body = [_text(f"⚠️ Post this in {place}?", weight="Bolder", size="Medium"),
+            _text(f"{asker} asked me to post this.", isSubtle=True, spacing="None", size="Small")]
+    if personal and editing:
+        body.append({"type": "Input.Text", "id": "text", "isMultiline": True, "value": text, "maxLength": 4000,
+                     "label": "The post"})
+    else:
+        body.append({"type": "Container", "style": "emphasis", "bleed": False, "items": [_text(text)]})
+    foot = f"Only {asker} can approve · open {expires}" + (f" · sources {sources}" if sources else "")
+    body.append(_text(foot, isSubtle=True, size="Small"))
+    if not personal:
+        actions = None
+    elif editing:
+        actions = [_button("Approve and post", "approve", card_id, primary=True), _button("Cancel", "view", card_id)]
+    else:
+        actions = [_button("Approve and post", "approve", card_id, primary=True), _button("Edit", "edit", card_id),
+                   _button("Deny", "deny", card_id)]
+    return _card(body, actions, card_id=card_id, mris=mris)
+
+
+def approved(place: str, text: str, by_name: str, at: str) -> dict:
+    return _card([_text(f"✅ Posted in {place}", weight="Bolder"),
+                  _text(text, isSubtle=True, maxLines=3),
+                  _text(f"Approved by {by_name}, {at}", isSubtle=True, size="Small")])
+
+
+def denied(place: str, by_name: str, at: str) -> dict:
+    return _card([_text(f"Not posted in {place}", weight="Bolder"),
+                  _text(f"Denied by {by_name}, {at}. Nothing was sent.", isSubtle=True, size="Small")])
+
+
+def post_failed(place: str, by_name: str, at: str, why: str) -> dict:
+    """Approved, but the post didn't go out: say so plainly (review 1 Dec 2026: it showed "Posted")."""
+    return _card([_text(f"Not posted in {place}", weight="Bolder"),
+                  _text(f"Approved by {by_name}, {at}, but nothing was posted: {why}", isSubtle=True, size="Small")])

@@ -16,6 +16,8 @@ Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 6 Cards, approvals, follow-ups** (branch `step-6`): Working + Stop, Continue, approval cards (Approve / Edit /
+  Deny), follow-ups without @Max. `docs/plans/step-6.md`.
   **Step 5 Max answers with sources** (branch `step-5`): the agent loop (`max/agent/`; Pydantic AI only in
   `runner.py`; tool calling through `max/llm` `chat()`, any provider), reading tools (search with AI re-rank, threads,
   files, sheets by code, calculator, people), the audience set by code + live member check, answer checks (sources,
@@ -107,9 +109,12 @@ Notes:
   `296384397+karthi-ai-engineer@users.noreply.github.com`; check it on a new clone). Old commits under the company
   account stay as they are (Karthi, 27 Nov).
 - **Karthi wants to play with examples** in the simulated Teams to check everything (`python run.py start`).
-- **Step 6 in progress** (branch `step-6`, on `step-5`): **6a DONE** (cards work: Working + Stop, Continue, per-person
-  buttons, first click wins, expiry; all tests pass). **Next: 6b** = approvals (`post_message` into another place) +
-  follow-ups without @Max. Plan + progress: `docs/plans/step-6.md`. Where the agent frame stands: `15-agent-frame.md`.
+- **Step 6 DONE** (branch `step-6`, on `step-5`): cards work (Working + Stop, Continue, per-person buttons, first click
+  wins, expiry), approvals (`post_message` into another place, checked again at Approve, privacy guard), follow-ups
+  without @Max (quiet on 100% of the real-AI test). `docs/plans/step-6.md`. Where the agent frame stands:
+  `docs/plans/15-agent-frame.md`.
+- **Next: Step 7** of `docs/plans/12-build-plan.md`: memory (all 6 parts agreed in `06-memory.md`). Write
+  `docs/plans/step-7.md` first and get Karthi's OK.
 - Today's AI request limit was raised to 2,000 in `data/limits.toml` (local, not in git) so Karthi could try the cards;
   the default (1,000) applies again when that file is removed.
 - Try Step 5: `python run.py start`, open http://localhost:5100, play Rachitaa, ask in Sales > Big accounts

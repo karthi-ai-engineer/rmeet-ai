@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 import warnings
 from pathlib import Path
@@ -32,6 +33,7 @@ from max.llm import LLM
 from max.log import setup_logging
 from max.store import runs as rs
 from max.teams.answer import typing_activity
+from max.teams.followups import FollowUps
 from max.teams.hello import hello_text, should_answer
 
 log = logging.getLogger("max.app")
@@ -42,6 +44,7 @@ SIM_UNSAFE_ENV = ("CLIENT_ID", "CLIENT_SECRET", "TENANT_ID", "MANAGED_IDENTITY_C
                   "DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS", "SKIP_AUTH")
 LOCAL_HOSTS = {"127.0.0.1", "::1"}
 LOCAL_NAMES = {"127.0.0.1", "localhost", "::1"}
+QUOTED_TAG = re.compile(r'<quoted messageId="[^"]*"\s*/>\s*')
 
 
 def _only_this_pc(web: FastAPI) -> None:
@@ -158,6 +161,13 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
               answers: Answers | None = None) -> tuple[App, FastAPI, uvicorn.Server]:
     web = FastAPI(title="Max")
     app_tasks: list[asyncio.Task] = []      # background loops started with the server (kept so they aren't lost)
+    follow = None
+    if answers is not None:                 # after Max answers someone in a shared place, a follow-up may come
+        follow = FollowUps(answers.llm, answers.limits)
+        answers.on_answer = lambda inc, text: follow.opened(inc.conversation_id, inc.asker_id, inc.asker_name, text) \
+            if inc.conversation_type != "personal" else None
+        # an approved post into another channel or chat: Max posts there himself (a proactive message)
+        answers.out_to = lambda run, conversation: ProactiveOut(app, {**run, "conversation": conversation})
 
     @web.get("/health")
     def health():
@@ -227,18 +237,43 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
         a = ctx.activity
         conv_type = a.conversation.conversation_type
         mentioned = a.is_recipient_mentioned()
-        if not should_answer(conv_type, mentioned):
-            return
-        a.strip_mentions_text(StripMentionsTextOptions(account_id=a.recipient.id))
-        log.info("message in %s from %s", conv_type, a.from_.name)
         if answers is None:  # no knowledge service (tests of the bare contract): Max just says hello
+            if not should_answer(conv_type, mentioned):
+                return
             sent = await ctx.send(hello_text(a.from_.name))
             if knowledge is not None and getattr(sent, "id", None):
                 knowledge.sync.expect_echo(sent.id)
             return
-        # Teams wants the request answered quickly: the run happens in the background, answers come via the context
-        await answers.take(incoming_from(a), ContextOut(ctx, app), service_url=a.service_url or "",
-                           bot_id=a.recipient.id if a.recipient else "")
+        # Max gets every message of the places he is in: is this one for him? (follow-ups without @Max)
+        entities = a.model_dump(by_alias=True, exclude_none=True).get("entities") or []
+        me = a.recipient.id if a.recipient else ""
+        others = any(e.get("type") == "mention" and (e.get("mentioned") or {}).get("id") not in (me, None)
+                     for e in entities)
+        quoted = [(e.get("quotedReply") or {}) for e in entities if e.get("type") == "quotedReply"]
+        quotes_max = any(q.get("senderId") == me or (q.get("messageId") and knowledge is not None
+                                                     and rs.by_answer(knowledge.conn, str(q["messageId"])))
+                         for q in quoted)
+        a.text = QUOTED_TAG.sub("", a.text or "")       # Teams puts <quoted messageId="…"/> into a quote-reply's text
+
+        async def decide_and_take():
+            """Teams wants its request answered quickly: the follow-up check (maybe an AI call) and the run happen
+            in the background; answers come through the context."""
+            ok, why = await follow.decide(conversation=a.conversation.id, kind=conv_type or "personal",
+                                          sender=a.from_.aad_object_id or a.from_.id, text=a.text or "",
+                                          mentioned=mentioned, mentions_others=others, quotes_max=quotes_max)
+            if not ok:
+                return
+            a.strip_mentions_text(StripMentionsTextOptions(account_id=a.recipient.id))
+            log.info("message in %s from %s (%s)", conv_type, a.from_.name, why)
+            await answers.take(incoming_from(a), ContextOut(ctx, app), service_url=a.service_url or "",
+                               bot_id=a.recipient.id if a.recipient else "")
+
+        if conv_type == "personal" or mentioned:          # no check needed: straight in (keeps tests and logs simple)
+            await decide_and_take()
+        else:
+            task = asyncio.create_task(decide_and_take())
+            app_tasks.append(task)
+            task.add_done_callback(lambda t: app_tasks.remove(t) if t in app_tasks else None)
 
     @app.on_message_submit_feedback
     async def on_feedback(ctx) -> None:
@@ -273,9 +308,10 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             a = ctx.activity
             action = a.value.action
             data = action.data or {}
+            inputs = {k: v for k, v in data.items() if k != "card"}      # the card's fields (an edited post)
             kind, payload = await answers.card_action(str(data.get("card") or ""), action.verb or "",
                                                       a.from_.aad_object_id or a.from_.id, a.from_.name or "",
-                                                      ContextOut(ctx, app))
+                                                      ContextOut(ctx, app), inputs, conversation=a.conversation.id)
             if kind == "card":
                 return AdaptiveCardActionCardResponse(value=AdaptiveCard.model_validate(payload))
             return AdaptiveCardActionMessageResponse(value=str(payload))

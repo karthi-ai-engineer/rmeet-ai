@@ -132,3 +132,9 @@ def set_state(conn, run_id: str, state: str, error: str | None = None) -> None:
     ended = ", ended_at = ?" if state in ("done", "failed", "stopped", "expired") else ""
     args = [state, error] + ([_now()] if ended else []) + [run_id]
     conn.execute(f"UPDATE runs SET state = ?, error = COALESCE(?, error){ended} WHERE id = ?", args)
+
+
+def waiting(conn) -> list[dict]:
+    """Runs paused for a person's decision (Continue, approval)."""
+    return [_row(r) for r in conn.execute(
+        "SELECT * FROM runs WHERE state IN ('waiting_continue', 'waiting_approval') ORDER BY created_at")]

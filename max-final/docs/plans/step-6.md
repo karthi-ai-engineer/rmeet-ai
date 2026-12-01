@@ -1,6 +1,6 @@
 # Step 6 plan: cards work (Stop, approvals, Continue) + follow-ups without @Max
 
-**Status: 6a DONE (30 Nov 2026), 6b NEXT.** Plan approved by Karthi 30 Nov (all 3 questions: yes). Branch: `step-6` (on `step-5`). Build plan: `12-build-plan.md`.
+**Status: DONE (1 Dec 2026).** Plan approved by Karthi 30 Nov (all 3 questions: yes). Branch: `step-6` (on `step-5`). Build plan: `12-build-plan.md`.
 Design (agreed): `09-cards.md` Parts 1-2 (card rules, run cards), `13-ui-design.md` Part 4 + Max chat element 5 (the
 card look, already agreed 26 Nov: `pictures/ui-13-cards-run.png`, `ui-15-maxchat-5*.png`), `04-agent-design.md`
 sections 3 + 11 (states, APPROVE / CONTINUE nodes, Stop), `05-tools.md` Part 3 (`post_message`, `ask_for_more_steps`),
@@ -42,7 +42,8 @@ in an open conversation; nothing else new.
 3. Who may press Stop besides the asker: the **team owners** from Teams (my proposal, no setup needed now; the Setup
    page in Step 10 can change it)?
 
-## Progress (30 Nov 2026, stopped here; continue with 6b)
+## Results
+### 6a (30 Nov 2026)
 **6a done:** card engine (Adaptive Cards 1.5, Universal Actions, per-person views via `refresh.userIds`, first click
 wins, expiry), Working card + progress + Stop (asker or team owner), Continue? / "Stop here, post what you have"
 (paused runs saved with their conversation and sources: also after a restart), the `ask_for_more_steps` tool, setting
@@ -52,7 +53,44 @@ Tests: all unit tests pass (38 agent tests incl. every card path), end to end 27
 team owner, Continue, Stop here). Watch them: `$env:E2E_HEADED="1"; .venv\Scripts\python -m pytest tests\e2e\test_cards_e2e.py`.
 Live check: a 21 s answer showed the Working card, then turned into the answer. Pictures: `pictures/ui-22-step6-*.png`.
 
-**6b next:** approvals with `post_message` (L3 into another place; privacy guard: never post into a place whose members
-may not see what the run used), follow-ups without @Max (the simulator delivers all messages, Max decides; ~60-message
-test, quiet on >= 98%), then the review, docs, commit. Also: Max wrote "I cannot access Parts prices.xlsx" to Rachitaa
-(the name came from a source she may see; nothing leaked, but the wording should not mention access).
+### 6b (1 Dec 2026)
+**Approvals:** `post_message` posts at once in this conversation (L2); into another channel or chat the run pauses and
+the asker gets the agreed approval card ("Post this in Sales > General?", the exact text, sources) → Approve and post /
+Edit / Deny; only the approver sees the buttons; afterwards the card is the record ("✅ Posted in …", "Not posted:
+denied / failed"). Everything is checked again at Approve (the asker still in the target; the privacy guard on the
+possibly edited text); the "Posted by Max for …" line is added by code. Email, meetings and tasks join this engine in
+Steps 8-9. **Privacy guard for posts:** only into places the asker is in; from a shared conversation only into places
+everyone there can see; no cited source and no distinctive detail (numbers, codes) from anything the target's members
+may not see (the full text the tools showed, and the conversation itself when it is smaller, e.g. a 1:1 chat).
+**Follow-ups without @Max:** the simulated Teams delivers every message of places Max is in (Teams' resource-specific
+consent, asked for at the one-time install); Max answers his 1:1 chat, @Max, a quote-reply to him, and the same
+person's next message within `follow_up_window_min` if a cheap AI check says it is for him (`max/teams/followups.py`);
+someone else writing, another @mention, "thanks" / "not you, Max" close it.
+
+| Measure | Result | Target |
+|---|---|---|
+| Follow-up test, real AI (`run.py followup-quality`, 60 messages) | quiet on **40/40** not for Max, **20/20** follow-ups answered (3 runs) | quiet >= 98% |
+| Unit tests (64 agent incl. every card + approval path, 7 follow-up rules) | all pass | |
+| End to end + browser (`test_cards_e2e.py`, `test_approvals_e2e.py`) | all pass (the post appears in Sales > General after Approve; a follow-up answered; quiet after someone else wrote) | |
+
+**Review (fresh reviewer, 1 Dec 2026):** no direct leak in normal use, but 3 serious problems, all fixed with tests: an
+approval's result could land on another call of the same tool (results now go by the call's id; one action waits at a
+time); a failed post showed "✅ Posted" (now "Not posted: …"); the privacy guard compared only a short quote, not what
+the tools showed nor the 1:1 conversation (now both). Also fixed: place names listed in shared chats; Continue,
+"Stop here" and the after-approval answer re-check who is in the conversation; Approve re-checks the target and the
+edited text (length, privacy), the footer can't be edited away, citations whose markers were edited out are dropped;
+a restart right after Approve tells the truth (posted / nothing posted), nothing stays waiting forever; a Working card
+being posted as the answer comes is awaited (no orphan Stop); Stop never changes a finished run; the follow-up check
+runs in the background (Teams isn't kept waiting), "Thanks" as a quote-reply closes instead of starting an answer,
+Teams' quote tag is stripped; Continue tells the model what the person said; the run's cost adds up over a pause;
+resumed runs wait their turn (one run per thread); a click must come from the card's own conversation; a click on an
+old Working card shows the card now in that message; answer tests get no actions; cards show a real end time; team
+owners keep Stop after Continue.
+
+**Known gaps (real tenant):**
+| Gap | Plan |
+|---|---|
+| Updating a card message into a text answer, citations and 👍/👎 on an *updated* message, proactive posts into a channel and the bot being installed there: proven only in the simulator | Check on the real tenant (Step 11) |
+| Posting into a person's 1:1 chat with Max (needs the bot's own conversation id) | `send_private_message` (Step 8) |
+| The approver is the asker; other approvers (organizer, owner) | Setup page (Step 10) |
+| Follow-up windows are kept in memory: after a restart the next message needs @Max | Fine for R1 |

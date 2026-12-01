@@ -9,8 +9,9 @@ Rules for Claude: `CLAUDE.md`. Approved stack: `docs/decisions.md`. Step plans: 
 **Status:** Step 0 (foundation), Step 1 (any AI provider + one limits file) and Step 2 (simulated Teams in the
 browser; Max connects through the real bot protocol and says hello), Step 3 (Thirdwave's simulated world) and
 Step 4 (Max reads everything through Microsoft Graph, keeps up to date through change notes, searches it) and
-Step 5 (ask Max anything: he answers from what he has read, with Teams citations, checked before posting, 👍/👎)
-built and tested.
+Step 5 (ask Max anything: he answers from what he has read, with Teams citations, checked before posting, 👍/👎) and
+Step 6 (cards that work: Working + Stop, Continue, approvals before posting elsewhere; follow-ups without @Max) built
+and tested.
 
 ## Setup
 
@@ -34,6 +35,7 @@ built and tested.
 | `python run.py stop` | Stops them |
 | `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (a few minutes) |
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
+| `python run.py followup-quality` | Max's "is this message for me?" check on ~60 messages with the real AI (target: quiet on >= 98% not for him) |
 | `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |

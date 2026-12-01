@@ -18,8 +18,8 @@ settings, measured by the answer test; privacy, approvals, Stop and memory are c
 | Answer checks: sources, numbers, fact-check | `max/agent/checks.py` | ✅ Step 5 |
 | Runs + audit trail; one run per thread; restart handling | `max/store/runs.py` | ✅ Step 5 |
 | Cards with buttons: per-person views, first click wins, expiry (Stop, Continue) | `max/teams/cards.py`, `store/cards.py` | ✅ Step 6a |
-| Approvals (L3 actions wait for the right person) | same card engine | Step 6b |
-| Follow-ups without @Max | `max/teams/` | Step 6b |
+| Approvals (L3 actions wait for the right person; checked again at Approve) | `service.py`, `tools.py` (`post_message`) | ✅ Step 6b |
+| Follow-ups without @Max | `max/teams/followups.py` | ✅ Step 6b |
 | Memory (thread summaries, people facts, lessons) | `max/memory/` | Step 7 |
 | Max starts runs himself (timers, reminders, chases, digest) | `max/agent/jobs.py` | Step 8 |
 | Workflow mode + plan-then-act mode (`04-agent-design.md` §12) | `service.py` | Steps 8-9 (with the tasks that need them) |

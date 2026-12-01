@@ -54,6 +54,8 @@ BUDGET_TEXT = ("I've reached today's AI budget, so I can't answer right now. The
 PAUSED_TEXT = "My AI is paused right now (on the usage dashboard), so I can't answer. Please ask again later."
 TEST_BUDGET_TEXT = "The weekly test budget is used up, so this test question wasn't answered."
 NO_MODEL_TEXT = "I'm not connected to an AI model yet, so I can't answer questions. The developer needs to set one up."
+AUDIENCE_CHANGED_TEXT = ("The people in this conversation changed since I paused, so I stopped (what I found may not "
+                         "be for everyone here now). Please ask again.")
 OUT_OF_STEPS_TEXT = ("I ran out of steps before I could finish an answer. Could you ask a narrower question (one "
                      "topic, a time or a place)?")
 RECOVER_WITHIN_S = 3600       # after a restart, only recent unfinished questions get "please ask again"
@@ -96,6 +98,10 @@ class Job:
     doing: str = "thinking…"
     shown_at: float = -1e9
     more: tuple[str, str] | None = None   # (reason, done so far) when the model asked for more steps
+    pending: dict | None = None           # an action waiting for approval (where, what)
+    waiting_call: str = ""                # the tool call id a pause waits on (its result is set when it's decided)
+    test: bool = False                    # an answer test's run (paid from the test budget)
+    card_posting: bool = False            # the Working card is being posted right now
 
     @property
     def total_steps(self) -> int:
@@ -127,17 +133,39 @@ def done_text(conn, run_id: str) -> str:
 def save_run(run: tools.Run) -> dict:
     """What tools showed in a run, kept with a paused run: its sources keep their S-ids after Continue."""
     return {"sources": {sid: asdict(src) for sid, src in run.sources.items()}, "by_key": dict(run.by_key),
-            "evidence": list(run.evidence)}
+            "evidence": list(run.evidence), "context": run.context}
 
 
 def restore_run(run: tools.Run, saved: dict) -> None:
     run.sources = {sid: tools.Source(**src) for sid, src in (saved.get("sources") or {}).items()}
     run.by_key = dict(saved.get("by_key") or {})
     run.evidence = list(saved.get("evidence") or [])
+    run.context = saved.get("context", run.context)
 
 
-async def _no_tools(name: str, args: dict) -> str:
+def with_result(saved: dict, call_id: str, result: str) -> dict:
+    """A paused run's conversation, with the decision as the result of exactly the tool call it waited on (by its
+    id: review 1 Dec 2026, by name the result could land on another call of the same tool)."""
+    turns = [dict(t) for t in saved["turns"]]
+    for t in turns:
+        if t["role"] == "tool" and call_id and t.get("tool_call_id") == call_id:
+            t["text"] = result
+    return {**saved, "turns": turns}
+
+
+async def _no_tools(name: str, args: dict, call_id: str = "") -> str:
     return "Not available now."
+
+
+def _base(conversation: str) -> str:
+    """A conversation without its thread part (a channel's threads are one place)."""
+    return conversation.split(";messageid=", 1)[0]
+
+
+def until_text(hours: float, tz) -> str:
+    """When a card expires, as a real time: "until Wed 2 Dec, 10:42" (it doesn't count down)."""
+    from datetime import timedelta
+    return f"until {datetime.now(timezone.utc).astimezone(tz) + timedelta(hours=hours):%a %d %b, %H:%M}"
 
 
 def _hhmm(iso: str | None, tz) -> str:
@@ -176,6 +204,11 @@ class Metered:
 
     def __init__(self, llm):
         self.llm, self.cost = llm, 0.0
+        self.base = 0.0        # what the run cost before a pause (Continue, approval); cost = this part only
+
+    @property
+    def total(self) -> float:
+        return self.base + self.cost
 
     def _add(self, reply) -> None:
         c = prices.cost_usd({"model": reply.model, **(reply.usage or {})}, worst_case=True) or 0.0
@@ -206,6 +239,8 @@ class Answers:
         self.tasks: set[asyncio.Task] = set()
         self.by_run: dict[str, asyncio.Task] = {}
         self.stops: dict[str, str] = {}        # run id -> who pressed Stop (while its task is being cancelled)
+        self.on_answer: Callable[[Incoming, str], None] | None = None   # told after every answer (follow-ups)
+        self.out_to: Callable[[dict, str], Out] | None = None  # (run, conversation) -> how to post into another place
 
     # ---------------------------------------------------------------- taking a question
 
@@ -262,6 +297,13 @@ class Answers:
                 return await self._end(run_id, "failed", error="no AI model", text=NO_MODEL_TEXT, out=out)
             situation = await intake(inc, self.knowledge, self.limits)
             allowed = allowed_places(self.knowledge, situation)
+            if resume:
+                before = rs.get(conn, run_id) or {}
+                meter.base = before.get("cost_usd") or 0.0               # the run's cost so far (before the pause)
+                if not set(situation.audience) <= set(before.get("audience") or []):
+                    # someone joined since the pause: what was found may not be for them (review 1 Dec 2026)
+                    return await self._end(run_id, "failed", error="audience changed", text=AUDIENCE_CHANGED_TEXT,
+                                           out=out, steps=before.get("steps", 0), cost=meter.total, job=job)
             rs.set_situation(conn, run_id, place_key=situation.place_key, audience=sorted(situation.audience))
             rs.audit(conn, run_id, "intake", input={"place": situation.place_key, "audience": len(situation.audience),
                                                      "allowed_places": len(allowed), "history": len(situation.history),
@@ -281,12 +323,16 @@ class Answers:
             started = self.clock()
             calls: dict[str, int] = {}
             offered = {t.name for t in tools.for_task(situation.task_type)}
+            if test:   # answer tests: questions only (no actions, no cards nobody can click)
+                offered -= {"post_message", "ask_for_more_steps"}
+            job.test = test
 
-            async def act(name: str, args: dict) -> str:
+            async def act(name: str, args: dict, call_id: str = "") -> str:
                 """GATES then ACT, before every tool call: budget (steps, time, cost), loop guard, allowed?"""
                 b = situation.budget
-                if name == "ask_for_more_steps":                    # the model asks: the person decides (R-6)
+                if name == "ask_for_more_steps" and name in offered:   # the model asks: the person decides (R-6)
                     job.more = (str(args.get("reason", "")), str(args.get("done_so_far", "")))
+                    job.waiting_call = call_id
                     raise Halt("continue")
                 if job.steps >= b.steps or self.clock() - started > b.seconds or meter.cost >= b.cost_usd:
                     raise Halt("budget")
@@ -297,6 +343,11 @@ class Answers:
                 if name not in offered:
                     rs.audit(conn, run_id, "gate", tool=name, input=args, note="not allowed")
                     return f"Not allowed: {name} can't be used for this question. Answer without it."
+                if name == "post_message":                         # an action: L2 here, L3 (approval) elsewhere
+                    if job.pending is not None:                     # one action waiting for approval at a time
+                        return "Problem: another action is already waiting for approval. Do one action at a time."
+                    job.steps += 1
+                    return await self._post_message(job, args, call_id)
                 job.steps += 1
                 job.doing = doing_text(name, args)
                 await self._show_progress(job)
@@ -310,9 +361,10 @@ class Answers:
                 rs.audit(conn, run_id, "think", ms=ms, input=usage)
 
             loop = Loop(system=instructions(), prompt=situation_text(situation),
-                        tools=tools.specs(situation.task_type), act=act, on_model=on_model,
+                        tools=[t for t in tools.specs(situation.task_type) if t[0] in offered], act=act,
+                        on_model=on_model,
                         effort=agent_limits.thinking, max_requests=situation.budget.steps * 2 + 4,
-                        pause_on_budget=True, resume=turns_from_json(resume["turns"]) if resume else None)
+                        pause_on_budget=not test, resume=turns_from_json(resume["turns"]) if resume else None)
 
             async def think_and_check():
                 outcome = await run_loop(meter, loop)
@@ -324,25 +376,24 @@ class Answers:
                 outcome, final = await asyncio.wait_for(think_and_check(), situation.budget.seconds + GRACE_S)
             except asyncio.TimeoutError:
                 return await self._end(run_id, "failed", error="time limit", text=SLOW_TEXT, out=out,
-                                       steps=job.total_steps, cost=meter.cost, job=job)
+                                       steps=job.total_steps, cost=meter.total, job=job)
+            await self._settle(watch, job)
             if outcome.paused is not None:
-                if watch:
-                    watch.cancel()
+                if outcome.halted == "approval":
+                    return await self._ask_approval(job, outcome, meter)
                 return await self._pause(job, outcome, meter)
             if final is None:
                 return await self._end(run_id, "failed", error="loop guard", text=LOOP_TEXT, out=out,
-                                       steps=job.total_steps, cost=meter.cost, job=job)
+                                       steps=job.total_steps, cost=meter.total, job=job)
             typing.cancel()
-            if watch:
-                watch.cancel()
             await self._reply(job, final, meter, outcome)
         except LLMError as e:
             await self._end(run_id, "failed", error=f"{e.reason}: {e}", text=blocked_text(e), out=out,
-                            steps=job.total_steps, cost=meter.cost if meter else 0.0, job=job)
+                            steps=job.total_steps, cost=meter.total if meter else 0.0, job=job)
         except asyncio.CancelledError:
             if run_id in self.stops:                               # Stop pressed: end quietly, nothing more is sent
                 rs.finish(conn, run_id, state="stopped", error=f"stopped by {self.stops[run_id]}",
-                          steps=job.total_steps, cost_usd=meter.cost if meter else 0.0)
+                          steps=job.total_steps, cost_usd=meter.total if meter else 0.0)
                 rs.audit(conn, run_id, "end", note=f"stopped by {self.stops.pop(run_id)}")
                 return
             # Max is stopping: the run stays "running", so after the restart the asker hears "please ask again"
@@ -352,7 +403,7 @@ class Answers:
         except Exception as e:
             log.exception("run %s failed", run_id)
             await self._end(run_id, "failed", error=f"{type(e).__name__}: {str(e)[:300]}", text=ERROR_TEXT, out=out,
-                            steps=job.total_steps, cost=meter.cost if meter else 0.0, job=job)
+                            steps=job.total_steps, cost=meter.total if meter else 0.0, job=job)
         finally:
             typing.cancel()
             if watch:
@@ -379,9 +430,11 @@ class Answers:
         rs.finish(self.conn, job.run_id, state="done", status=final.status, answer=final.text, answer_id=answer_id,
                   sources=[{"n": n, "sid": s.sid, "title": s.title, "place": s.place, "when": s.when,
                             "link": s.link, "location": s.location} for n, s in enumerate(final.sources, start=1)],
-                  steps=job.total_steps, cost_usd=meter.cost)
+                  steps=job.total_steps, cost_usd=meter.total)
         rs.audit(self.conn, job.run_id, "reply", note=f"{final.status}, {len(cites)} sources",
                  input={"halted": getattr(outcome, "halted", None), "model_calls": getattr(outcome, "model_calls", 0)})
+        if self.on_answer is not None:      # a follow-up without @Max may come now (max/teams/followups.py)
+            self.on_answer(job.inc, final.text)
 
     # ---------------------------------------------------------------- the Working card + Stop
 
@@ -394,11 +447,22 @@ class Answers:
                       allowed=allowed, allowed_mri=mris,
                       data={"doing": job.doing, "step": job.total_steps, "about": job.situation.budget.steps,
                             "asker": job.inc.asker_name})
+        job.card_posting = True
         msg = await self._post(job.out, card_activity(self.view(card)))
         if msg:
             cs.set_message(self.conn, card["id"], msg)
             job.card = cs.get(self.conn, card["id"])
             rs.audit(self.conn, job.run_id, "card", note="working card shown")
+
+    async def _settle(self, watch, job: "Job") -> None:
+        """The run is ending: a Working card that is being posted right now is waited for (so it turns into the
+        answer instead of staying in the chat with its Stop button); one not started yet is cancelled."""
+        if watch is None or watch.done():
+            return
+        if job.card_posting:
+            await asyncio.gather(watch, return_exceptions=True)
+        else:
+            watch.cancel()
 
     async def _show_progress(self, job: "Job") -> None:
         if not job.card or not job.card.get("message_id") or self.clock() - job.shown_at < PROGRESS_EVERY_S:
@@ -430,13 +494,15 @@ class Answers:
 
     async def _pause(self, job: "Job", outcome, meter) -> None:
         """The budget is used up (or the model asked): keep everything and ask the person (R-6)."""
-        saved = {"turns": turns_to_json(outcome.paused), **save_run(job.run)}
-        rs.pause(self.conn, job.run_id, saved, steps=job.total_steps, cost_usd=meter.cost)
+        saved = {"turns": turns_to_json(outcome.paused), **save_run(job.run), "waiting_call": job.waiting_call,
+                 "test": job.test}
+        rs.pause(self.conn, job.run_id, saved, steps=job.total_steps, cost_usd=meter.total)
         b = job.situation.budget
         reason, done = job.more or ("", "")
         data = {"done": done or done_text(self.conn, job.run_id),
                 "left": f"about {b.steps} more steps, ~{b.seconds:.0f} s, ~${b.cost_usd:.2f}" + (f" ({reason})" if reason else ""),
-                "chooser": job.inc.asker_name, "expires": f"in {self.limits.get().approvals.expire_after_h:g} h"}
+                "chooser": job.inc.asker_name,
+                "expires": until_text(self.limits.get().approvals.expire_after_h, self.knowledge.tz)}
         allowed, mris = await self._deciders(job, owners=False)
         card = cs.new(self.conn, run_id=job.run_id, kind="continue", conversation=job.inc.conversation_id,
                       allowed=allowed, allowed_mri=mris, data=data,
@@ -451,9 +517,121 @@ class Answers:
             cs.set_message(self.conn, card["id"], msg)
         rs.audit(self.conn, job.run_id, "card", note=f"continue card ({outcome.halted})")
 
+    # ---------------------------------------------------------------- actions + approvals (L3)
+
+    async def _post_message(self, job: "Job", args: dict, call_id: str = "") -> str:
+        """post_message: checked by code (place, members, privacy). Here: posted at once (L2). Elsewhere: the run
+        pauses for the approval card (L3); the post happens only after the right person approves."""
+        try:
+            parsed = tools.PostArgs.model_validate(args)
+            plan = await tools.plan_post(job.run, parsed, here=job.situation.place_key,
+                                         here_conversation=job.inc.conversation_id, asker=job.inc.asker_id,
+                                         shared=job.situation.shared)
+        except tools.ToolError as e:
+            rs.audit(self.conn, job.run_id, "tool", tool="post_message", input=args, note=f"problem: {e}")
+            return f"Problem: {e}"
+        except Exception as e:   # wrong inputs
+            return f"Problem: wrong input for post_message ({type(e).__name__}). Give text, and place for another place."
+        text, cites = self._post_text(job, plan.text)
+        if plan.level == "L2":
+            sent = await self._post(job.out, answer_activity(text + self._footer(job.inc.asker_name), cites,
+                                                             feedback=False))
+            rs.audit(self.conn, job.run_id, "tool", tool="post_message", input=args, note=f"posted here ({sent})")
+            return "Posted in this conversation." if sent else "Problem: the post could not be sent."
+        job.pending = {"place": plan.place_name, "place_key": plan.place_key, "conversation": plan.conversation,
+                       "text": text, "citations": [asdict(c) for c in cites], "call_id": call_id}
+        job.waiting_call = call_id
+        rs.audit(self.conn, job.run_id, "gate", tool="post_message", input=args, note=f"needs approval: {plan.place_name}")
+        raise Halt("approval")
+
+    def _post_text(self, job: "Job", text: str) -> tuple[str, list[Citation]]:
+        """A post's text with Teams citations for its [S1] markers (the footer is added by code when it is sent)."""
+        body, used = checks.renumber(text, job.run.sources)
+        return body, [Citation(n, s.title, s.quote, s.link, [s.place, s.when]) for n, s in enumerate(used, start=1)]
+
+    @staticmethod
+    def _footer(asker_name: str) -> str:
+        """Why the post is there (08-personality.md Part 4). Added by code: an edit can't remove or change it."""
+        return f"\n\n_Posted by Max for {asker_name}._"
+
+    async def _ask_approval(self, job: "Job", outcome, meter) -> None:
+        saved = {"turns": turns_to_json(outcome.paused), **save_run(job.run), "pending": job.pending,
+                 "waiting_call": job.waiting_call, "test": job.test}
+        rs.pause(self.conn, job.run_id, saved, steps=job.total_steps, cost_usd=meter.total)
+        rs.set_state(self.conn, job.run_id, "waiting_approval")
+        hours = self.limits.get().approvals.expire_after_h
+        allowed, mris = await self._deciders(job, owners=False)       # the approver: the person who asked (default)
+        card = cs.new(self.conn, run_id=job.run_id, kind="approval", conversation=job.inc.conversation_id,
+                      allowed=allowed, allowed_mri=mris, expires_h=hours,
+                      data={**job.pending, "asker": job.inc.asker_name, "expires": until_text(hours, self.knowledge.tz)})
+        shown = self._shown_card(job)
+        if shown:                                                     # the Working card becomes the approval card
+            cs.close(self.conn, shown["id"], verb="approval")
+            msg = shown["message_id"]
+            await self._update(job.out, msg, card_activity(self.view(card)))
+        else:
+            msg = await self._post(job.out, card_activity(self.view(card)))
+        if msg:
+            cs.set_message(self.conn, card["id"], msg)
+        rs.audit(self.conn, job.run_id, "card", note=f"approval card: post in {job.pending['place']}")
+
+    async def _decide(self, card: dict, verb: str, inputs: dict, out: Out) -> None:
+        """Approve: everything is checked again NOW (who is in the target, the privacy guard on the possibly edited
+        text), then the post goes out once. Deny: nothing is sent. Either way the run goes on, told what happened."""
+        run_id = card["run_id"]
+        run_row = rs.get(self.conn, run_id)
+        saved = rs.paused(self.conn, run_id)
+        d = dict(card["data"])
+        if verb == "approve":
+            text = (inputs.get("text") or d["text"]).strip()
+            problem = await self._recheck_post(run_row, saved, d, text)
+            if problem:
+                d.update(failed=problem)
+                cs.set_data(self.conn, card["id"], d)
+                result = f"Approved by {card['done_name']}, but not posted: {problem} Say so in one line."
+            else:
+                cites = [Citation(**c) for c in d.get("citations") or [] if f"[{c['position']}]" in text]
+                d.update(text=text, posting=True)                    # the intent, before posting (restart-safe)
+                cs.set_data(self.conn, card["id"], d)
+                target = self.out_to(run_row, d["conversation"]) if self.out_to else None
+                sent = await self._post(target, answer_activity(text + self._footer(d["asker"]), cites,
+                                                                feedback=False)) if target else None
+                d.update(posted_id=sent, posting=False, **({} if sent else {"failed": "Teams didn't accept the post."}))
+                cs.set_data(self.conn, card["id"], d)
+                result = (f"Posted in {d['place']} (approved by {card['done_name']}). Tell the person it's done, in one "
+                          "line." if sent else f"Approved by {card['done_name']}, but the post to {d['place']} failed: "
+                          "nothing was posted. Say so in one line.")
+        else:
+            result = f"Denied by {card['done_name']}: nothing was posted. Acknowledge it in one line."
+        rs.audit(self.conn, run_id, "act", tool="post_message", note=result)
+        resume = with_result(saved, saved.get("waiting_call") or d.get("call_id", ""), result)
+        inc = Incoming(**rs.incoming(self.conn, run_id))
+        self._start(self._locked(inc.conversation_id, self._run(run_id, inc, out, saved.get("test", False),
+                                                                resume=resume, card=None)), run_id)
+
+    async def _recheck_post(self, run_row: dict, saved: dict, d: dict, text: str) -> str | None:
+        """At Approve (maybe hours later, maybe edited): the asker still in the target, and the text still only
+        carries what everyone there may see. Returns the problem, or None."""
+        if not text or len(text) > 4000:
+            return "the post is empty or too long (4,000 characters at most)."
+        try:
+            members = set(await self.knowledge.live_members(d["place_key"]))
+        except Exception:
+            return f"I couldn't check who is in {d['place']} right now."
+        if run_row["asker"] not in members:
+            return f"{run_row['asker_name']} is no longer in {d['place']}."
+        run = tools.Run(knowledge=self.knowledge, audience=frozenset(run_row["audience"]), allowed=set(),
+                        tz=self.knowledge.tz)
+        restore_run(run, saved)
+        try:
+            tools.check_post_text(run, text, members, d["place"])
+        except tools.ToolError as e:
+            return str(e)
+        return None
+
     # ---------------------------------------------------------------- card clicks (Universal Actions)
 
-    def view(self, card: dict, personal: bool = False) -> dict:
+    def view(self, card: dict, personal: bool = False, editing: bool = False) -> dict:
         """The card as one person sees it: with buttons only for the people who may press them, while it is open."""
         d, kind, state, cid = card["data"], card["kind"], card["state"], card["id"]
         mris = card["allowed_mri"]
@@ -473,14 +651,33 @@ class Answers:
             return cardjson.continue_card(cid, done_so_far=d["done"], left=d["left"], chooser_name=d["chooser"],
                                           expires=d["expires"], mris=mris if state == "open" else None,
                                           personal=personal and state == "open")
+        if kind == "approval":
+            at = _hhmm(card["done_at"], self.knowledge.tz)
+            if state == "done" and card["done_verb"] == "approve":
+                if d.get("posted_id"):
+                    return cardjson.approved(d["place"], d["text"], card["done_name"], at)
+                why = d.get("failed") or ("posting now…" if d.get("posting") else "it was interrupted.")
+                return cardjson.post_failed(d["place"], card["done_name"], at, why)
+            if state == "done" and card["done_verb"] == "deny":
+                return cardjson.denied(d["place"], card["done_name"], at)
+            sources = " ".join(f"[{c['position']}]" for c in d.get("citations") or [])
+            return cardjson.approval(cid, place=d["place"], text=d["text"], asker=d["asker"], expires=d["expires"],
+                                     sources=sources, mris=mris if state == "open" else None,
+                                     personal=personal and state == "open", editing=editing)
         return cardjson.expired("This card is no longer active.")
 
-    async def card_action(self, card_id: str, verb: str, user: str, user_name: str, out: Out) -> tuple[str, object]:
+    async def card_action(self, card_id: str, verb: str, user: str, user_name: str, out: Out,
+                          inputs: dict | None = None, conversation: str | None = None) -> tuple[str, object]:
         """A click on a card button, or Teams asking for a person's view ("refresh"). Returns ("card", card JSON) for
-        that person, or ("message", text) for a short notice ("Only Prince can choose")."""
+        that person, or ("message", text) for a short notice ("Only Prince can choose"). inputs: the card's fields
+        (an edited post). conversation: where the click came from: it must be the card's own (review 1 Dec 2026)."""
+        inputs = inputs or {}
         card = cs.get(self.conn, card_id) if card_id else None
-        if card is None:
+        if card is None or (conversation is not None and _base(conversation) != _base(card["conversation"])):
             return "message", "This card is no longer active."
+        current = self._current_card(card)              # a closed Working card: show what that message has now
+        if current["id"] != card["id"]:
+            return "card", self.view(current, personal=user in current["allowed"])
         if verb == "refresh":
             return "card", self.view(card, personal=user in card["allowed"])
         if card["state"] != "open":
@@ -488,8 +685,14 @@ class Answers:
         if user not in card["allowed"]:
             who = card["data"].get("asker") or card["data"].get("chooser") or "the person who asked"
             extra = " or a team owner" if card["kind"] == "working" else ""
-            return "message", f"Only {who}{extra} can do this."
-        expected = {"working": ("stop",), "continue": ("continue", "wrap_up")}.get(card["kind"], ())
+            verb_text = "approve this" if card["kind"] == "approval" else "do this"
+            return "message", f"Only {who}{extra} can {verb_text}."
+        if card["kind"] == "approval" and verb in ("edit", "view"):        # only this person's view changes
+            return "card", self.view(card, personal=True, editing=verb == "edit")
+        if card["kind"] == "approval" and verb == "approve" and not (inputs.get("text") or card["data"]["text"]).strip():
+            return "message", "The post is empty: write something or press Deny."
+        expected = {"working": ("stop",), "continue": ("continue", "wrap_up"),
+                    "approval": ("approve", "deny")}.get(card["kind"], ())
         if verb not in expected:
             return "message", "That button doesn't do anything here."
         if not cs.claim(self.conn, card_id, by=user, by_name=user_name, verb=verb):
@@ -498,13 +701,24 @@ class Answers:
         rs.audit(self.conn, card["run_id"], "card", note=f"{verb} by {user_name}")
         if card["kind"] == "working":
             await self._stop(card, user_name)
+        elif card["kind"] == "approval":
+            await self._decide(card, verb, inputs, out)
+            card = cs.get(self.conn, card_id)                               # with the text that was posted
         elif verb == "continue":
             return "card", await self._continue(card, user, out)
         else:
-            self._start(self._finish_paused(card, out), card["run_id"])
+            self._start(self._locked(card["conversation"], self._finish_paused(card, out)), card["run_id"])
         if card.get("message_id"):
             await self._update(out, card["message_id"], card_activity(self.view(card)))
         return "card", self.view(card)
+
+    def _current_card(self, card: dict) -> dict:
+        """The newest card in the same message (a Working card becomes the Continue or approval card there)."""
+        if card["state"] == "open" or not card.get("message_id"):
+            return card
+        rows = self.conn.execute("SELECT id FROM cards WHERE message_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                                 (card["message_id"],)).fetchone()
+        return cs.get(self.conn, rows["id"]) if rows else card
 
     async def _stop(self, card: dict, by_name: str) -> None:
         """R-5: nothing more is sent and pending actions are cancelled. The run's task is cancelled at once."""
@@ -516,24 +730,37 @@ class Answers:
             await asyncio.gather(task, return_exceptions=True)
         else:
             self.stops.pop(run_id, None)
-            rs.set_state(self.conn, run_id, "stopped", f"stopped by {by_name}")
+            if (rs.get(self.conn, run_id) or {}).get("state") in ("queued", "running"):
+                rs.set_state(self.conn, run_id, "stopped", f"stopped by {by_name}")
 
     async def _continue(self, card: dict, user: str, out: Out) -> dict:
         """Continue: a new Working card (same message) and the run goes on with a refilled budget."""
         run_id = card["run_id"]
         inc = Incoming(**rs.incoming(self.conn, run_id))
-        saved = rs.paused(self.conn, run_id)
+        run_row = rs.get(self.conn, run_id) or {}
+        saved = with_result(rs.paused(self.conn, run_id), (rs.paused(self.conn, run_id) or {}).get("waiting_call", ""),
+                            f"{card['done_name']} said Continue: you have {self.limits.get().agent.answer_steps} more "
+                            "steps. Go on with the task.")       # not "call it again": that asked again (review 1 Dec)
+        allowed, mris = list(card["allowed"]), list(card["allowed_mri"])
+        try:                                                     # Stop: the asker and the team owners again
+            owners = await self.knowledge.team_owners(run_row.get("place_key"))
+            if owners:
+                allowed = sorted(set(allowed) | set(owners))
+                mris = sorted(set(mris) | {m["mri"] for m in await out.members() if m.get("aad") in owners})
+        except Exception as e:
+            log.warning("team owners for Stop unavailable: %s", e)
         working = cs.new(self.conn, run_id=run_id, kind="working", conversation=card["conversation"],
-                         allowed=card["allowed"], allowed_mri=card["allowed_mri"],
-                         data={"doing": "going on…", "step": (rs.get(self.conn, run_id) or {}).get("steps", 0) + 1,
-                               "about": (rs.get(self.conn, run_id) or {}).get("steps", 0) + self.limits.get().agent.answer_steps,
+                         allowed=allowed, allowed_mri=mris,
+                         data={"doing": "going on…", "step": run_row.get("steps", 0) + 1,
+                               "about": run_row.get("steps", 0) + self.limits.get().agent.answer_steps,
                                "asker": inc.asker_name,
                                "by_line": f"Continued by {card['done_name']}, {_hhmm(card['done_at'], self.knowledge.tz)}"})
         cs.set_message(self.conn, working["id"], card["message_id"])
         working = cs.get(self.conn, working["id"])
         if card.get("message_id"):
             await self._update(out, card["message_id"], card_activity(self.view(working)))
-        self._start(self._run(run_id, inc, out, resume=saved, card=working), run_id)
+        self._start(self._locked(inc.conversation_id, self._run(run_id, inc, out, saved.get("test", False),
+                                                                resume=saved, card=working)), run_id)
         return self.view(working, personal=user in working["allowed"])
 
     async def _finish_paused(self, card: dict, out: Out) -> None:
@@ -541,14 +768,19 @@ class Answers:
         run_id = card["run_id"]
         inc = Incoming(**rs.incoming(self.conn, run_id))
         saved = rs.paused(self.conn, run_id)
-        meter = Metered(self.llm)
+        before = rs.get(self.conn, run_id) or {}
+        meter = Metered(self.llm.for_source(TEST_SOURCE) if saved.get("test") else self.llm)
+        meter.base = before.get("cost_usd") or 0.0
         job = Job(run_id=run_id, inc=inc, out=out, card={**card, "message_id": card["message_id"]})
         try:
             job.situation = await intake(inc, self.knowledge, self.limits)
+            if not set(job.situation.audience) <= set(before.get("audience") or []):   # someone joined meanwhile
+                return await self._end(run_id, "failed", error="audience changed", text=AUDIENCE_CHANGED_TEXT,
+                                       out=out, steps=before.get("steps", 0), cost=meter.total, job=job)
             job.run = tools.Run(knowledge=self.knowledge, audience=job.situation.audience,
                                 allowed=allowed_places(self.knowledge, job.situation), tz=self.knowledge.tz, llm=meter)
             restore_run(job.run, saved)
-            job.steps_before = (rs.get(self.conn, run_id) or {}).get("steps", 0)
+            job.steps_before = before.get("steps", 0)
             rs.set_state(self.conn, run_id, "running")
             loop = Loop(system=instructions(), prompt="", tools=tools.specs("answer"), act=_no_tools,
                         effort=self.limits.get().agent.thinking)
@@ -561,6 +793,12 @@ class Answers:
             log.exception("wrap-up of run %s failed", run_id)
             await self._end(run_id, "failed", error=f"{type(e).__name__}: {str(e)[:300]}", text=ERROR_TEXT, out=out,
                             job=job)
+
+    async def _locked(self, key: str, coro) -> None:
+        """A run that goes on later (Continue, approval) waits its turn like a new question: one run per thread."""
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            await coro
 
     def _start(self, coro, run_id: str) -> None:
         task = asyncio.create_task(coro)
@@ -577,8 +815,8 @@ class Answers:
                 continue
             n += 1
             run = rs.get(self.conn, card["run_id"]) if card["run_id"] else None
-            if run and run["state"] == "waiting_continue":
-                rs.set_state(self.conn, run["id"], "expired", "no answer to the Continue card")
+            if run and run["state"] in ("waiting_continue", "waiting_approval"):
+                rs.set_state(self.conn, run["id"], "expired", f"no answer to the {card['kind']} card")
             out = out_for(run) if run else None
             if out is not None and card.get("message_id"):
                 await self._update(out, card["message_id"], card_activity(self.view(cs.get(self.conn, card["id"]))))
@@ -618,6 +856,8 @@ class Answers:
         """Change a message Max posted (a card, or a card turning into the answer)."""
         try:
             activity.id = message_id
+            if getattr(activity, "attachments", None) is None:   # a card turning into text: say "no card" explicitly
+                activity.attachments = []
             await out.update(message_id, activity)
         except Exception as e:
             log.error("could not update message %s in Teams: %s", message_id, e)
@@ -646,21 +886,58 @@ class Answers:
     # ---------------------------------------------------------------- after a restart
 
     async def recover(self, out_for: Callable[[dict], Out | None]) -> int:
-        """Runs that were queued or running when Max stopped: marked failed, and the asker is told (04-agent-design
-        §3: "I was restarted, please ask again"). Answer tests (test:) and questions older than RECOVER_WITHIN_S are
-        only marked: nobody waits for those any more."""
+        """After a restart (04-agent-design §3). Runs that were queued or running: marked failed and the asker is told
+        "please ask again" (in their Working card if it is in the chat). Runs whose Continue / approval was pressed just
+        before the restart: told honestly what happened (posted, or nothing posted). Answer tests (test:) and
+        questions older than RECOVER_WITHIN_S are only marked: nobody waits for those any more."""
         n = 0
         now = datetime.now(timezone.utc)
         for run in rs.unfinished(self.conn):
             rs.finish(self.conn, run["id"], state="failed", error="Max was restarted", answer=RESTARTED_TEXT)
-            asked = datetime.fromisoformat(run["created_at"])
-            if run["conversation"].startswith("test:") or (now - asked).total_seconds() > RECOVER_WITHIN_S:
+            n += await self._tell(run, RESTARTED_TEXT, out_for, now)
+        for run in rs.waiting(self.conn):
+            card = next((c for c in reversed(cs.for_run(self.conn, run["id"])) if c["kind"] in ("approval", "continue")),
+                        None)
+            if card is None or card["state"] != "done":
+                continue                                   # still waiting for the person: fine after a restart
+            d = card["data"]
+            if card["kind"] == "approval" and card["done_verb"] == "approve" and d.get("posted_id"):
+                text = f"✅ Posted in {d['place']} (I was restarted just after, so this is my short answer)."
+                rs.finish(self.conn, run["id"], state="done", status="answered", answer=text)
+            elif card["kind"] == "approval" and card["done_verb"] == "approve":
+                cs.set_data(self.conn, card["id"], {**d, "posting": False, "failed": "I was restarted before posting."})
+                text = f"I was restarted before posting in {d['place']}, so nothing was posted. Please ask again."
+                rs.finish(self.conn, run["id"], state="failed", error="restarted before posting", answer=text)
+                out = out_for(run)
+                if out is not None and card.get("message_id"):
+                    await self._update(out, card["message_id"], card_activity(self.view(cs.get(self.conn, card["id"]))))
+            elif card["kind"] == "approval":
+                text = "Not posted (denied)."
+                rs.finish(self.conn, run["id"], state="done", status="answered", answer=text)
                 continue
-            out = out_for(run)
-            if out is not None:
-                await self._post(out, plain_activity(RESTARTED_TEXT))
-            n += 1
+            else:
+                text = RESTARTED_TEXT
+                rs.finish(self.conn, run["id"], state="failed", error="Max was restarted", answer=text)
+            n += await self._tell(run, text, out_for, now)
         return n
+
+    async def _tell(self, run: dict, text: str, out_for, now: datetime) -> int:
+        """Tell the asker after a restart: in the run's open Working card if there is one, else as a message."""
+        open_cards = [c for c in cs.for_run(self.conn, run["id"], "working") if c["state"] == "open"]
+        for c in open_cards:
+            cs.close(self.conn, c["id"], verb="restarted")
+        age = (now - datetime.fromisoformat(run["created_at"])).total_seconds()
+        if run["conversation"].startswith("test:") or age > RECOVER_WITHIN_S:
+            return 0
+        out = out_for(run)
+        if out is None:
+            return 0
+        shown = next((c for c in open_cards if c.get("message_id")), None)
+        if shown:
+            await self._update(out, shown["message_id"], plain_activity(text))
+        else:
+            await self._post(out, plain_activity(text))
+        return 1
 
     async def wait(self) -> None:
         """Tests: wait until every started run has finished."""

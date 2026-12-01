@@ -42,6 +42,9 @@ def reply(body: dict) -> dict:
             return {"content": json.dumps(list(range(1, min(n, 8) + 1)))}
         if "Check an answer against its sources" in prompt:
             return {"content": '{"ok": true}'}
+        if "Answer with one word: yes, no or unsure" in prompt:   # the follow-up check: a question = for Max
+            new = prompt.split("The new message from", 1)[-1]
+            return {"content": "yes" if "?" in new else "no"}
         if "A check found problems" in prompt:                # the fixer: keeps the answer as it was
             m = re.search(r"Your answer:\n(.*?)\n\nTool results", prompt, re.S)
             return {"content": (m.group(1) if m else "ok") + "\nSTATUS: answered"}
@@ -60,6 +63,18 @@ def reply(body: dict) -> dict:
                                                  "function": {"name": "ask_for_more_steps", "arguments": json.dumps(
                                                      {"reason": "there are many threads to read",
                                                       "done_so_far": "read the first 10 threads"})}}]}
+    post_to = re.search(r"\bpost (?:it|this|that|the .+?) in ([\w ]+?)(?:\s*$|[.?!])", text, re.I)
+    if post_to and results and body.get("tool_choice") != "none":   # Step 6b: search first, then post (approval)
+        last = results[-1]["content"]
+        if last.startswith(("Posted", "Denied", "Approved", "Problem")):
+            return {"content": f"✅ {last.split('.')[0]}.\nSTATUS: answered"}
+        team = post_to.group(1).split()[0]                       # cite a source from the same team, as a model would
+        found = re.search(rf"\[(S\d+)\] ([^\n·]+) · {team}", last) or re.search(r"\[(S\d+)\] ([^\n·]+)", last)
+        place = post_to.group(1).strip().replace(" General", " > General")
+        note = f"For the team: {found.group(2).strip()} [{found.group(1)}]." if found else "For the team."
+        return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
+                                                 "function": {"name": "post_message", "arguments": json.dumps(
+                                                     {"text": note, "place": place})}}]}
     if not results and body.get("tool_choice") != "none":
         query = re.sub(r"^@max\s*", "", text, flags=re.I)[:200]
         return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
