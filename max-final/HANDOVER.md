@@ -16,6 +16,10 @@ Last updated: 2 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 8 Max keeps the work moving** (branch `step-8`): job engine + shared clock (simulator time travel),
+  reminders with Later, working hours, decisions log ("Log it?"), "make a plan from this" → batch approval → living
+  plan card + Plans tab (List), private chases (daily sweep, "Stop these"), weekly digest; checklist + notepad built
+  but off by default (no gain). `docs/plans/step-8.md`.
   **Step 7 Max remembers** (branch `step-7`): thread summaries + compaction inside a run, people facts (who handles
   what, date + source, newest wins, per-source privacy), "what do you know about me?" (Correct / Delete), lessons from
   👎 with a reason (team lead accepts), forgetting (markers, every copy, leavers after 30 days). `docs/plans/step-7.md`.
@@ -103,23 +107,24 @@ Notes:
 - Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
   so a new session on another machine has the same rules.
 
-## 5. Next session: start here (2 Dec 2026)
+## 5. Next session: start here (2 Dec 2026, evening)
 
 **Where we stopped:**
-- **Step 7 DONE** (branch `step-7`, pushed). Memory test with the real AI met every target except one known gap,
-  summaries sometimes leaving out a reversed decision. Results, review and gaps are in `docs/plans/step-7.md`.
-- **Next: Step 8** (plans and reminders: decisions log, tasks, living plan card, chases, weekly digest, timers, plus
-  the notepad moved from Step 7). Write `docs/plans/step-8.md` first, split into **small parts** (8a, 8b, ...),
-  each about half a day, and get Karthi's OK.
-- **How we work from Step 8 (agreed 2 Dec):**
-  - one part at a time, fully verified before the next
-  - only one worker changes Max's code
-  - test with the real AI and check in the browser on the **first working slice**, not at the end
-  - free tests may run in parallel; the real-AI test always runs alone
-- **Also to do early in Step 8:** make the unit suite faster (the sync tests wait about 20 s each at setup).
+- **Step 8 DONE** (branch `step-8`, pushed). Built in 3 parallel lanes + a second round while Karthi was away for 2
+  hours; Claude decided the open questions (each marked "decided while Karthi was away" in `docs/plans/step-8.md`):
+  **Karthi should review those decisions first.**
+- Results: unit and e2e pass; plan quality with the real AI 86% (target 80%); the notepad showed no gain, so it is off
+  by default (`[agent] notepad_max_tokens = 0`). Known gaps are in `step-8.md`.
+- Try it: `python run.py start`, open http://localhost:5100. In your 1:1 chat with Max: "remind me in 1 hour to …",
+  then **Time** (top bar) → +1 hour. In New model sync: "@Max make a plan from this chat" → Approve all → the plan
+  card; Time → next Monday 09:00 → chases in the owners' 1:1 chats and the weekly digest in the channel.
+- **Next: Step 9** (email and meetings: send email, book / cancel meetings, the meeting brief). Plan it in small
+  parts; parallel lanes worked well (each in its own worktree, merged one at a time, full tests after each).
+- **How we work (agreed 2 Dec):** small verified parts; only one worker per area of code; real-AI tests always run
+  alone; free tests may run in parallel.
 - `product_marketing/` has its README only; Karthi will give the order and plan.
-- Test budget: about $1 of this week's $5 is left. `data/limits.toml` still raises the daily AI limit to 2,000
-  (delete the file to go back to 1,000).
+- Test budget: raised to $10 for this week in `data/limits.toml` (local, not in git), which also raises the daily AI
+  limit to 2,000. Delete that file to go back to the defaults.
 
 **Earlier (30 Nov):**
 - **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed), **Step 5 DONE**

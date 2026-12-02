@@ -22,9 +22,10 @@ settings, measured by the answer test; privacy, approvals, Stop and memory are c
 | Follow-ups without @Max | `max/teams/followups.py` | ✅ Step 6b |
 | Working memory inside a run (old tool results become stubs, older steps summarised, Continue at the limit) | `max/agent/compact.py` (hooked into `runner.py`) | ✅ Step 7a |
 | Memory: thread summaries, people facts, "what do you know about me?", lessons from 👎, forgetting | `max/memory/`, `store/memory.py` | ✅ Step 7 (notepad: Step 8) |
-| Max starts runs himself (timers, reminders, chases, digest) | `max/agent/jobs.py` | Step 8 |
-| Long tasks: the checklist + notes (the notepad) in the same loop: `update_checklist` (checked by code), `Loop.notes()` adds it to every model call outside the history, free reminders, early Continue + the `long` budget, the checklist on the Working / Continue cards, `run.py long-quality` | `tools.py`, `runner.py`, `service.py`, `store/runs.py` (`checklist` column) | Step 8 (research: `docs/research/step-8-long-tasks-notepad-plan.md`) |
-| Workflow mode (`04-agent-design.md` §12) | `service.py` | Steps 8-9 (with the tasks that need them) |
+| Max starts work himself: the job engine (timers, reminders, the daily chase sweep, the weekly digest), the shared clock | `max/agent/jobs.py`, `sweeps.py`, `max/clock.py`, `max/plans/` | ✅ Step 8 |
+| Long tasks: the checklist + notes (the notepad) in the same loop: `update_checklist` (checked by code), `Loop.notes()` adds it to every model call outside the history, free reminders, early Continue + the `long` budget, the checklist on the Working / Continue cards, `run.py long-quality` | `tools.py`, `runner.py`, `service.py`, `store/runs.py` (`checklist` column) | ✅ Step 8, **off by default** (no gain in the on/off test) |
+| Workflow mode (`04-agent-design.md` §12): fixed steps in code, texts from templates (reminders, chases, digest) | `max/plans/chases.py`, `digest.py` | ✅ Step 8 (meeting brief: Step 9) |
+| Decisions log, tasks, living plan card, Plans tab | `max/plans/`, `plan_tools.py`, `plan_cards.py`, `store/plans.py` | ✅ Step 8 |
 
 ## The floors (features on the frame)
 Step 4 knowledge · Step 5 answers with sources · Step 6 cards, Stop, Continue, approvals, follow-ups · Step 7 memory ·

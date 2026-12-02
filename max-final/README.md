@@ -12,7 +12,8 @@ Step 4 (Max reads everything through Microsoft Graph, keeps up to date through c
 Step 5 (ask Max anything: he answers from what he has read, with Teams citations, checked before posting, 👍/👎) and
 Step 6 (cards that work: Working + Stop, Continue, approvals before posting elsewhere; follow-ups without @Max) and
 Step 7 (Max remembers: thread summaries, who handles what, "what do you know about me?", lessons from 👎, forgetting)
-built and tested.
+and Step 8 (Max keeps the work moving: reminders, decisions log, "make a plan from this" with a living plan card and a
+Plans tab, private chases, the weekly digest; the simulator's time travel) built and tested.
 
 ## Setup
 
@@ -38,6 +39,8 @@ built and tested.
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
 | `python run.py followup-quality` | Max's "is this message for me?" check on ~60 messages with the real AI (target: quiet on >= 98% not for him) |
 | `python run.py memory-quality` | With `start` running: Max learns the planted memory scenarios (facts, changes, summaries, forgetting, lessons) with the real AI, 3 runs, the worst counts (~$0.20 from the weekly test budget, ~15 min) |
+| `python run.py plan-quality` | With `start` running: decisions and plans with the real AI (right tasks, owners, dates, reversals, privacy), scored by code |
+| `python run.py long-quality both` | With `start` running: long tasks with the notepad on vs off, scored by code |
 | `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |
