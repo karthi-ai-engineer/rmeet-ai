@@ -14,8 +14,14 @@ from max.llm import LLM, BackendError, Result, ToolCall, Turn
 from max.store import cards as cs
 from max.store import runs as rs
 from max.teams import cards as cardjson
-from tests.unit.test_agent import (ID, Brain, Out, buttons, card_of, card_text, first_source, last_tool, limits_with,
+from tests.unit.test_agent import (ID, Brain, Out, buttons, card_of, card_text, first_source, last_tool,
                                    personal, say, text_of, tool_call, world)   # noqa: F401 (world: the fixture)
+from tests.unit.test_agent import limits_with as _limits_with
+
+
+def limits_with(tmp_path, **agent):
+    """These tests are about the notepad: it is on here (it is off by default since the 2 Dec on/off test)."""
+    return _limits_with(tmp_path, **{"notepad_max_tokens": 2000, **agent})
 
 
 def steps(*pairs):
@@ -425,7 +431,7 @@ def test_an_action_on_the_checklist_still_waits_for_its_approval(world, tmp_path
     p = approval_run(world, tmp_path, meter, "rachitaa",
                      [checklist_call(steps=steps(("Find the order", "doing"), ("Post it in Sales General", "todo"))),
                       *share_steps()],
-                     after=[say("Posted.\nSTATUS: answered")])
+                     after=[say("Posted.\nSTATUS: answered")], notepad_max_tokens=2000)
     assert rs.get(world["k"].conn, p["rid"])["state"] == "waiting_approval" and p["elsewhere"].posted == []
     press_card(world, p, "approve", "rachitaa", "Rachitaa")
     assert p["brain"].turns[-1][-1].text.startswith("Your checklist and notes")      # survives the approval pause

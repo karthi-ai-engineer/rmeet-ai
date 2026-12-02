@@ -53,7 +53,8 @@ continue_at_tokens = 200000            # ... still too long: the Continue card
 keep_tool_results = 3                  # the newest tool results always kept in full when a run is shortened
 thinking = "low"                 # how hard the model thinks: off (as little as the model allows) | minimal | low | medium | high
 # Long tasks (Step 8): the checklist + notes Max writes for himself, and the bigger budget a long task gets
-notepad_max_tokens = 2000        # size of the checklist + notes the model reads on every call (0 = notepad off)
+notepad_max_tokens = 0           # size of the checklist + notes the model reads on every call (0 = notepad off).
+                                 # Off by default: the on/off test (2 Dec 2026) showed no gain on our tasks; 2000 turns it on
 checklist_max_steps = 12         # steps on one checklist
 checklist_step_chars = 120       # one step (and the "Changed: why" line people see)
 checklist_note_chars = 200       # one note (a finding with its source ids)

@@ -697,9 +697,10 @@ class Elsewhere(Out):
         self.where = []
 
 
-def approval_run(world, tmp_path, meter, who, steps, after=()):
+def approval_run(world, tmp_path, meter, who, steps, after=(), **agent):
     brain = Brain([*steps, *after])
-    answers = Answers(world["k"], LLM(brain, meter, ["main"]), limits_with(tmp_path, rerank=False, fact_check=False))
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]),
+                      limits_with(tmp_path, **{"rerank": False, "fact_check": False, **agent}))
     elsewhere = Elsewhere()
 
     def out_to(run, conversation):
