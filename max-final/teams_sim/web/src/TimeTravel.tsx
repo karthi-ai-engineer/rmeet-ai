@@ -7,7 +7,7 @@ import { api, useLive, type SimClock } from "./api";
 
 function label(c: SimClock | null): string {
   if (!c || Math.abs(c.offset_s) < 1) return "Time: now";
-  const t = new Date(c.now).toLocaleString("en-GB", { timeZone: "Asia/Tokyo", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const t = new Date(c.now).toLocaleString("en-GB", { timeZone: c.tz || "UTC", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const h = c.offset_s / 3600;
   return `Time: ${t} (+${h >= 10 ? Math.round(h) : h.toFixed(1)} h)`;
 }
@@ -30,8 +30,8 @@ export function TimeTravel({ real, className }: { real: boolean; className?: str
       <MenuPopover>
         <MenuList>
           <MenuItem onClick={() => go("hour")} data-testid="time-plus-hour">+1 hour</MenuItem>
-          <MenuItem onClick={() => go("tomorrow_9")}>Tomorrow 09:00</MenuItem>
-          <MenuItem onClick={() => go("monday_9")}>Next Monday 09:00</MenuItem>
+          <MenuItem onClick={() => go("tomorrow_9")}>Tomorrow {clock?.start ?? "09:00"}</MenuItem>
+          <MenuItem onClick={() => go("monday_9")} data-testid="time-monday">Next Monday {clock?.start ?? "09:00"}</MenuItem>
           <MenuItem onClick={() => go("back")} disabled={!clock || Math.abs(clock.offset_s) < 1}>Back to now</MenuItem>
         </MenuList>
       </MenuPopover>

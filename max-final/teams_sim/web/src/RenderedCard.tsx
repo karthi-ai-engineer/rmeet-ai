@@ -7,11 +7,12 @@ import { makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { teamsHostConfig } from "./cards";
 import { MOMENTS, MaxMomentTile, type MaxMoment } from "./avatar/MaxMoment";
 
-// Simple markdown for card text (Teams supports a small subset: bold, lists, line breaks).
+// Simple markdown for card text (Teams supports a small subset: bold, links, lists, line breaks).
 AC.AdaptiveCard.onProcessMarkdown = (text, result) => {
   const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   result.outputHtml = esc
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s"]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>') // source links (the digest)
     .split("\n")
     .map((l) => (l.startsWith("- ") ? `• ${l.slice(2)}` : l))
     .join("<br/>");

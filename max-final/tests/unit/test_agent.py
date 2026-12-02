@@ -634,7 +634,7 @@ def test_only_reading_tools_and_no_L4_in_step_5():
     assert {t.name for t in tools.for_task("answer")} == {"search_knowledge", "read_thread", "list_recent", "read_file",
                                                           "query_sheet", "calc", "list_people", "ask_for_more_steps",
                                                           "post_message", "show_memory", "correct_fact", "forget",
-                                                          "schedule_job", "list_jobs", "cancel_job",
+                                                          "schedule_job", "list_jobs", "cancel_job", "task_reminders",
                                                           "update_checklist",    # Step 8: L1, the run's own notepad
                                                           "record_decision", "offer_decision", "list_decisions",
                                                           "propose_tasks", "update_task", "list_tasks", "show_plan"}
@@ -643,7 +643,7 @@ def test_only_reading_tools_and_no_L4_in_step_5():
     # plans (tests/unit/test_plans.py)
     assert {t.name for t in tools.for_task("answer") if t.level != "L1"} == {
         "post_message", "correct_fact", "forget", "schedule_job", "cancel_job",
-        "record_decision", "propose_tasks", "update_task", "show_plan"}
+        "record_decision", "propose_tasks", "update_task", "show_plan", "task_reminders"}
 
 
 def test_chat_history_is_only_the_current_conversation(world):

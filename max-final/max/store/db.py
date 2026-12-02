@@ -410,6 +410,26 @@ MIGRATIONS: list[list[str]] = [
             PRIMARY KEY (card_id, click)
         )""",
     ],
+    # Step 8 round 2: chases (each task + stage + due date once; waiting over a limit) and "Stop these"
+    [
+        """CREATE TABLE chases (
+            task_id    INTEGER NOT NULL,
+            stage      TEXT NOT NULL,                -- before | after | owner_note
+            due        TEXT NOT NULL,                -- the due date it was for (a new date starts a new round)
+            person     TEXT NOT NULL,                -- who it goes to (the owner; the plan owner for owner_note)
+            state      TEXT NOT NULL,                -- waiting (over a limit: the next working day) | sent | skipped
+            day        TEXT NOT NULL,                -- team-time day of the last change, YYYY-MM-DD
+            at         TEXT NOT NULL,
+            message_id TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (task_id, stage, due)
+        )""",
+        """CREATE TABLE stopped_messages (
+            person TEXT NOT NULL,                       -- "Stop these": this kind of Max's own private messages is off
+            kind   TEXT NOT NULL,                       -- chases | plan_notes
+            at     TEXT NOT NULL,
+            PRIMARY KEY (person, kind)
+        )""",
+    ],
 ]
 
 

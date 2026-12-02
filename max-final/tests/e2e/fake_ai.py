@@ -16,6 +16,8 @@ import json
 import re
 import threading
 import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -44,6 +46,17 @@ def _plans(text: str, results: list[dict], body: dict) -> dict | None:
     last = results[-1]["content"] if results else ""
     if body.get("tool_choice") == "none":
         return None
+    if re.search(r"\bmake a dated plan\b", text, re.I):      # Step 8 round 2: one task, due the Tuesday after
+        if not results:                                       # next Monday (team time), for the chase + digest test
+            return _call("search_knowledge", {"query": "launch post"})
+        if last.startswith(("Approved", "Denied", "Problem")):
+            return {"content": f"{last.split(' Tell')[0].split(' Say')[0]}\nSTATUS: answered"}
+        sid = re.search(r"\[(S\d+)\]", last)
+        today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+        monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+        return _call("propose_tasks", {"plan_title": "Dated plan", "items": [
+            {"title": "Banner draft", "owner": "Rachitaa", "due": (monday + timedelta(days=1)).isoformat(),
+             "source": sid.group(1) if sid else "S1"}]})
     if re.search(r"\bmake a plan from this\b", text, re.I):
         if not results:
             return _call("search_knowledge", {"query": "launch post"})

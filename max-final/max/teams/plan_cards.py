@@ -163,6 +163,58 @@ def my_tasks(card_id: str, *, title: str, place: str, tasks: list[dict], today: 
     return _card(body, actions, card_id=card_id, mris=mris)
 
 
+# ---------------------------------------------------------------- a chase (private, Step 8d)
+
+STOP_TITLE = {"chases": "Stop task reminders", "plan_notes": "Stop late-task notes"}
+STOPPED_LINE = {"chases": "No more task reminders from me.", "plan_notes": "No more notes about late tasks from me."}
+
+
+def chase(card_id: str, *, why: str, items: list[dict], help_lines: list[str], kinds: list[str],
+          stopped: list[str], note: str = "") -> dict:
+    """A kind private reminder: the "why" line first, the tasks, Done / New date / Blocked on the person's own open
+    tasks, and "Stop these" per kind (or "Turn back on" once stopped). items: {"line", "task" (or None for a
+    heading), "buttons", "plan_owner_name"}."""
+    body = [_text(why, weight="Bolder")]
+    for it in items:
+        body.append(_text(it["line"], spacing="Small" if it.get("task") else "Medium"))
+        if it.get("buttons") and it.get("task"):
+            body.append(_item_buttons(card_id, it["task"], it.get("plan_owner_name") or "the plan owner"))
+    for line in help_lines:
+        body.append(_text(line, isSubtle=True, size="Small"))
+    if note:
+        body.append(_text(note, isSubtle=True, size="Small"))
+    actions = []
+    for k in kinds:
+        if k in stopped:
+            body.append(_text(f"{STOPPED_LINE[k]} Changed your mind? Turn them back on here, or ask me any time.",
+                              isSubtle=True, size="Small"))
+            actions.append(_button("Turn back on", f"start_{k}", card_id))
+        else:
+            actions.append(_button("Stop these" if len(kinds) == 1 else STOP_TITLE[k], f"stop_{k}", card_id))
+    return _card(body, actions)
+
+
+# ---------------------------------------------------------------- the weekly digest (Step 8e)
+
+def digest(*, team: str, week: str, count: str, sections: list[tuple[str, str, list[str], int]],
+           quiet_line: str = "") -> dict:
+    """sections: (icon, title, lines, more). A quiet week: one line."""
+    if quiet_line:
+        return _card([_text(f"🗓️ **Weekly digest · {team}** · {week}", spacing="None"),
+                      _text(quiet_line, isSubtle=True, size="Small", spacing="Small")])
+    body = [_text(f"🗓️ Weekly digest · {team}", weight="Bolder", size="Medium"),
+            _text(f"{week} · {count}", isSubtle=True, size="Small", spacing="None")]
+    for icon, title, lines, more in sections:
+        if not lines:
+            continue
+        items = [_text(f"{icon} **{title}**", spacing="Medium")]
+        items += [_text(f"- {line}", spacing="None") for line in lines]
+        if more:
+            items.append(_text(f"+{more} more · Plans tab", isSubtle=True, size="Small", spacing="None"))
+        body.append({"type": "Container", "items": items})
+    return _card(body)
+
+
 # ---------------------------------------------------------------- "Log it?"
 
 def decision_offer(card_id: str, *, what: str, old_what: str = "", old_at: str = "", logged_by: str = "",

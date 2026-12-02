@@ -67,15 +67,16 @@ class Kind:
     name: str
     run: Callable[["Jobs", dict, Due], Awaitable[str]]
     system: bool          # Max's own job: working hours only; missed -> only the same working day
+    keep_missed: bool = False   # a system message that still matters later (a notice): sent late, never skipped
 
 
 KINDS: dict[str, Kind] = {}
 
 
-def kind(name: str, *, system: bool):
+def kind(name: str, *, system: bool, keep_missed: bool = False):
     """Register what a job kind does when it is due (the hook for the chase sweep and the digest)."""
     def register(fn):
-        KINDS[name] = Kind(name, fn, system)
+        KINDS[name] = Kind(name, fn, system, keep_missed)
         return fn
     return register
 
@@ -200,6 +201,8 @@ class Jobs:
         self.wake = asyncio.Event()
         self._ticking = asyncio.Lock()
         self.cards = None                       # async (job, due, late) -> activity: the reminder card (set by app)
+        self.answers = None                     # Max's Answers (the chase sweep and digest use it; max/agent/sweeps)
+        self.every_tick: list[Callable[[datetime], Awaitable]] = []   # cheap checks on every tick (silence = OK)
         self.health = {"last_tick": None, "sent": 0, "failed": 0, "problem": None}
 
     # ------------------------------------------------ settings
@@ -269,7 +272,8 @@ class Jobs:
         if not person:
             return []                            # never Max's own system jobs
         return [_row(r) for r in self.conn.execute(
-            f"SELECT * FROM jobs WHERE (owner = ? OR person = ?) AND status IN {ACTIVE} ORDER BY due_at, id",
+            f"SELECT * FROM jobs WHERE (owner = ? OR person = ?) AND status IN {ACTIVE} AND kind != 'notice' "
+            "ORDER BY due_at, id",
             (person, person))]
 
     def cancel(self, job_id: int, *, by: str, lead: bool = False) -> tuple[bool, str]:
@@ -321,6 +325,12 @@ class Jobs:
                 log.exception("job %s failed", job_id)
                 report["failed"] += 1
                 await self._failed(job, f"{type(e).__name__}: {str(e)[:150]}", now)
+        for check in self.every_tick:
+            try:
+                await check(now)
+            except Exception as e:
+                log.exception("a tick check failed")
+                self.health["problem"] = f"{type(e).__name__}: {str(e)[:150]}"
         return report
 
     def _claim(self, job_id: int, now: datetime) -> dict | None:
@@ -352,7 +362,7 @@ class Jobs:
             return "failed"
         hours = self.hours()
         if k.system:
-            if not hours.same_work_day(due.at, now) and due.late:
+            if not hours.same_work_day(due.at, now) and due.late and not k.keep_missed:
                 self._record(due, job, "", "skipped: missed, not the same working day")
                 self._advance(job, due, now)                    # the next sweep / week covers it
                 return "skipped"
@@ -368,14 +378,21 @@ class Jobs:
             return "waiting"
         try:
             note = await k.run(self, job, due)
-        except Blocked:
-            self.block(job["person"], now)
-            self._record(due, job, "", "not sent: they blocked Max")
-            self._advance(job, due, now)
-            await self._tell_owner(job, f"I couldn't send your reminder to {job['person_name'] or 'them'}: they "
-                                        "turned off messages from me in Teams.")
-            return "skipped"
-        except NotInstalled:
+        except (Blocked, NotInstalled) as e:
+            if not job["person"]:                       # a channel or chat: Teams refused the post (403 / 404)
+                self._record(due, job, "", "not sent: Teams refused the post there")
+                self._advance(job, due, now)
+                await self._tell_owner(job, f"I couldn't post your reminder in {job['place_name'] or 'that chat'}: "
+                                            "I'm not in that channel or chat any more, or Teams didn't let me post "
+                                            "there. Ask me to set it again somewhere else.")
+                return "skipped"
+            if isinstance(e, Blocked):
+                self.block(job["person"], now)
+                self._record(due, job, "", "not sent: they blocked Max")
+                self._advance(job, due, now)
+                await self._tell_owner(job, f"I couldn't send your reminder to {job['person_name'] or 'them'}: they "
+                                            "turned off messages from me in Teams.")
+                return "skipped"
             self._record(due, job, "", "not sent: Max isn't installed for them")
             self._advance(job, due, now)
             await self._tell_owner(job, f"I couldn't send your reminder to {job['person_name'] or 'them'}: I'm not "
@@ -425,15 +442,25 @@ class Jobs:
                                         f": it failed {fails} times. Ask me to set it again when you want.")
 
     async def _tell_owner(self, job: dict, text: str) -> None:
-        """A short private note to whoever set the job (never to the recipient; system jobs: the log only)."""
+        """A short private note to whoever set the job (never to the recipient; system jobs: the log only). One of
+        Max's own messages: inside working hours and within the owner's daily private limit, else it waits (a
+        "notice" job) for the next possible time."""
         if not job["owner"] or self.sender is None or self.blocked(job["owner"]):
             log.warning("job %s: %s", job["id"], text)
+            return
+        now = utc(self.clock.now())
+        hours = self.hours()
+        if not hours.inside(now) or not self._may_send_private(job["owner"], now):
+            when = hours.next_start(now, after_today=hours.inside(now))
+            self.add("notice", due_at=when, person=job["owner"], person_name=job["owner_name"], text=text,
+                     service_url=job["service_url"], bot_id=job["bot_id"])
             return
         from max.teams.answer import plain_activity
         try:
             await send_with_retry(lambda: self.sender.to_person(job["owner"], plain_activity(text)), sleep=self.sleep)
+            self.count_private(job["owner"], "notice", now)
         except Blocked:
-            self.block(job["owner"], self.clock.now())
+            self.block(job["owner"], now)
         except Exception as e:
             log.warning("could not tell %s about job %s: %s", job["owner_name"], job["id"], e)
 
@@ -474,6 +501,24 @@ class Jobs:
             return await send_with_retry(lambda: self.sender.to_person(
                 job["person"], activity, service_url=job["service_url"], bot_id=job["bot_id"]), sleep=self.sleep)
         return await send_with_retry(lambda: self.sender.to_conversation(job, activity), sleep=self.sleep)
+
+    # ------------------------------------------------ nightly housekeeping
+    def purge(self, now: datetime | None = None) -> dict:
+        """What jobs leave behind, after [memory] run_cards_days (like run cards): finished jobs, their "done once"
+        keys, chase records of finished tasks, reminder and chase cards. Active jobs and open tasks' chase records
+        stay (they stop things being sent twice)."""
+        from max.store import cards as cs
+        from max.store import plans as ps
+        now = utc(now or self.clock.now())
+        cut = iso(now - timedelta(days=self.limits.get().memory.run_cards_days))
+        cut_cards = (now - timedelta(days=self.limits.get().memory.run_cards_days)).isoformat(timespec="seconds")
+        jobs = self.conn.execute("DELETE FROM jobs WHERE status IN ('done', 'cancelled') AND updated_at < ?",
+                                 (cut,)).rowcount
+        runs = self.conn.execute("DELETE FROM job_runs WHERE sent_at < ? AND job_id NOT IN (SELECT id FROM jobs "
+                                 f"WHERE status IN {ACTIVE})", (cut,)).rowcount
+        sent = self.conn.execute("DELETE FROM private_sent WHERE at < ?", (cut,)).rowcount
+        return {"jobs": jobs, "job_runs": runs, "private_sent": sent, "chases": ps.purge_chases(self.conn, cut),
+                "job_cards": cs.purge_job_cards(self.conn, cut_cards)}
 
     # ------------------------------------------------ the "Later" button
     def later(self, job_id: int, choice: str, now: datetime | None = None) -> dict:
@@ -531,6 +576,13 @@ async def send_reminder(engine: Jobs, job: dict, due: Due) -> str:
         activity = plain_activity(text)
     message_id = await engine.send(job, activity)
     return message_id or ""
+
+
+@kind("notice", system=True, keep_missed=True)
+async def send_notice(engine: Jobs, job: dict, due: Due) -> str:
+    """A note about someone's job (paused, couldn't be sent) that had to wait for working hours or their limit."""
+    from max.teams.answer import plain_activity
+    return await engine.send(job, plain_activity(job["text"])) or ""
 
 
 # ---------------------------------------------------------------- Teams, for the app

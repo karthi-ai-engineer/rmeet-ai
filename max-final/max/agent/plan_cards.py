@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from max.agent import plan_tools as pt
 from max.agent import tools
 from max.agent.runner import Halt
+from max.plans import chases as chases_mod
 from max.plans import decisions as dec
 from max.plans import tasks as tk
 from max.store import cards as cs
@@ -35,7 +36,7 @@ from max.teams.answer import Attachment, Citation, answer_activity, card_activit
 
 log = logging.getLogger("max.agent")
 
-KINDS = ("task_approval", "plan", "my_tasks", "decision_offer")
+KINDS = ("task_approval", "plan", "my_tasks", "decision_offer", "chase")
 BLOCKED_TEXT = "⛔ {who} marked \"{task}\" in {plan} as blocked: {reason}"
 NOT_MINE_TEXT = "{who} says \"{task}\" in {plan} isn't theirs. It shows \"owner needed\" on the plan card."
 
@@ -67,6 +68,14 @@ class PlanCards:
 
     def _plans_limits(self):
         return self.limits.get().plans
+
+    def _now(self) -> datetime:
+        """Max's clock (the job engine's: in the simulator it follows time travel), in UTC."""
+        clock = getattr(getattr(self, "jobs", None), "clock", None)
+        return clock.now() if clock is not None else datetime.now(timezone.utc)
+
+    def _today(self):
+        return self._now().astimezone(self.knowledge.tz).date()
 
     # ---------------------------------------------------------------- decisions
 
@@ -253,7 +262,7 @@ class PlanCards:
                                               conversation=d["conversation"], owner=approver, owner_name=approver_name,
                                               service_url=run_row.get("service_url") or "",
                                               bot_id=run_row.get("bot_id") or "")
-        now = datetime.now(self.knowledge.tz)
+        now = self._now().astimezone(self.knowledge.tz)
         confirm_by = tk.working_days_later(now, lim.confirm_after_working_days).astimezone(timezone.utc) \
             .isoformat(timespec="seconds")
         ids = []
@@ -281,7 +290,7 @@ class PlanCards:
         if card["state"] != "open" or p["card_id"] != card["id"]:
             return pj.plan_pointer(p["title"])
         lim = self._plans_limits()
-        today = datetime.now(self.knowledge.tz).date()
+        today = self._today()
         footer = f"Updated {cardjson.hhmm(p['updated_at'], self.knowledge.tz)}" + \
             (f" ({p['last_change']})" if p["last_change"] else "")
         return pj.plan_fitting(card["id"], p, ps.tasks_of(self.conn, p["id"]), today, max_kb=lim.card_max_kb,
@@ -375,7 +384,7 @@ class PlanCards:
         if t is None or p is None or not t["owner"]:
             return
         if not t["confirmed"]:
-            now = datetime.now(self.knowledge.tz)
+            now = self._now().astimezone(self.knowledge.tz)
             ps.update_task(self.conn, task_id, confirm_by=tk.working_days_later(
                 now, self._plans_limits().confirm_after_working_days).astimezone(timezone.utc).isoformat(
                 timespec="seconds"))
@@ -475,9 +484,48 @@ class PlanCards:
             return cardjson.expired("This plan no longer exists.")
         mine = [t for t in (ps.task(self.conn, i) for i in d["tasks"]) if t and t["owner"] == d["owner"]]
         return pj.my_tasks(card["id"], title=p["title"], place=d["place"], tasks=mine,
-                           today=datetime.now(self.knowledge.tz).date(), personal=personal and card["state"] == "open",
+                           today=self._today(), personal=personal and card["state"] == "open",
                            plan_owner_name=p["owner_name"], note=d.get("note", ""), outside=d.get("outside", False),
                            mris=card["allowed_mri"] or None)
+
+    def _chase_view(self, card: dict) -> dict:
+        """A chase (Step 8d): built from the tasks as they are NOW (Done shows as done, a new date as the new date)."""
+        d, today = card["data"], self._today()
+        work_days = self.limits.get().time.days
+        mine, notes = [], []
+        for it in d["items"]:
+            t = ps.task(self.conn, it["task"])
+            p = ps.plan(self.conn, t["plan_id"]) if t else None
+            if t is None or p is None:
+                continue
+            row = {**t, "plan_title": p["title"]}
+            if it["kind"] == "chases":
+                if t["owner"] != d["person"]:          # first: a new owner's words never reach the old one
+                    line = f"• **{t['title']}** ({p['title']}) · not yours any more"
+                elif t["status"] == "done":
+                    line = f"✅ **{t['title']}** ({p['title']}) · done, thanks!"
+                elif t["status"] == "blocked":
+                    line = f"⛔ **{t['title']}** ({p['title']}) · blocked: {t['note']} ({p['owner_name']} knows)"
+                else:
+                    line = chases_mod.owner_line(row, today) if t["due"] else f"• **{t['title']}** ({p['title']})"
+                mine.append({"line": line, "task": t, "plan_owner_name": p["owner_name"],
+                             "buttons": t["status"] == "open" and t["owner"] == d["person"]})
+            else:
+                line = (f"✅ **{t['title']}** ({p['title']}) · done" if t["status"] == "done" else
+                        chases_mod.plan_owner_line(row, today, work_days) if t["due"] and t["status"] == "open" else
+                        f"• **{t['title']}** ({p['title']}) · {t['status']}")
+                notes.append({"line": line, "task": None, "buttons": False})
+        kinds = [k for k in ("chases", "plan_notes") if any(i["kind"] == k for i in d["items"])]
+        stopped = [k for k in kinds if ps.stopped(self.conn, d["person"], k)]
+        if mine:
+            why, items = chases_mod.owner_why(len(mine)), mine
+            if notes:
+                items = mine + [{"line": "**Also, in plans you own:**", "task": None}] + notes
+            help_lines = [chases_mod.OWNER_HELP] + ([chases_mod.PLAN_OWNER_HELP] if notes else [])
+        else:
+            why, items, help_lines = chases_mod.plan_owner_why(len(notes)), notes, [chases_mod.PLAN_OWNER_HELP]
+        return pj.chase(card["id"], why=why, items=items, help_lines=help_lines, kinds=kinds, stopped=stopped,
+                        note=d.get("note", ""))
 
     async def _refresh_my_tasks(self, card: dict) -> None:
         from max.store import memory as mem
@@ -489,7 +537,7 @@ class PlanCards:
     async def confirm_due(self, now: datetime | None = None) -> int:
         """Silence = OK: tasks whose owner didn't answer by their confirm time are confirmed now; their cards follow.
         For the job engine (Step 8 lane A) to call, e.g. every few minutes. Returns how many tasks."""
-        at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+        at = (now or self._now()).astimezone(timezone.utc).isoformat(timespec="seconds")
         due = ps.unconfirmed_due(self.conn, at)
         plans = set()
         for t in due:
@@ -574,6 +622,8 @@ class PlanCards:
             return self._plan_card_view(card, user if personal else None)
         if kind == "my_tasks":
             return self._my_tasks_view(card, personal)
+        if kind == "chase":
+            return self._chase_view(card)
         if kind == "decision_offer":
             if d.get("logged"):
                 return pj.decision_offer(card["id"], what=d["what"], old_what=d.get("old_what", ""),
@@ -617,6 +667,18 @@ class PlanCards:
             return "card", self.plan_view(card)
         if kind == "my_tasks" and user != card["data"]["owner"]:
             return "message", "Only the owner can answer this card."
+        if kind == "chase":
+            if user != card["data"]["person"]:
+                return "message", "This reminder is for someone else."
+            what, _, which = verb.partition("_")
+            if what in ("stop", "start") and which in chases_mod.KIND_OF.values():
+                ps.set_stopped(self.conn, user, which, what == "stop")
+                note = chases_mod.STOPPED_TEXT[which] if what == "stop" else chases_mod.BACK_ON_TEXT[which]
+                cs.set_data(self.conn, card["id"], {**card["data"], "note": note})
+                card = cs.get(self.conn, card["id"])
+                if card.get("message_id"):
+                    await self._update(out, card["message_id"], card_activity(self.view(card)))
+                return "card", self.plan_view(card, personal=True, user=user)
         if kind == "my_tasks" and verb == "ok":
             ids = [i for i in card["data"]["tasks"] if (ps.task(self.conn, i) or {}).get("owner") == user]
             pids = set()
@@ -637,19 +699,23 @@ class PlanCards:
             t = ps.task(self.conn, int(inputs.get("task") or 0))
         except (TypeError, ValueError):
             t = None
-        if t is None or t["plan_id"] != card["data"]["plan_id"] or \
+        if t is None or (kind == "chase" and t["id"] not in [i["task"] for i in card["data"]["items"]
+                                                              if i["kind"] == "chases"]) or \
+                (kind != "chase" and t["plan_id"] != card["data"]["plan_id"]) or \
                 (kind == "my_tasks" and t["id"] not in card["data"]["tasks"]):
             return "message", "That task isn't on this card any more."
         if t["owner"] != user:
             return "message", f"Only {t['owner_name'] or 'the owner'} can update this task."
         if str(inputs.get("rev", t["rev"])) != str(t["rev"]):
-            return "card", self.plan_view(card, personal=True, user=user) if kind == "my_tasks" else \
+            return "card", self.plan_view(card, personal=True, user=user) if kind in ("my_tasks", "chase") else \
                 self._plan_card_view(card, user, note="This task changed meanwhile: here's the latest.")
+        if kind == "chase" and verb not in ("done", "new_date", "blocked"):
+            return "message", "That button doesn't do anything here."
         shown = await self._item_click(card, t, verb, user, user_name, inputs, out)
         if shown is not None:
             return shown
         card = cs.get(self.conn, card["id"])
-        if kind == "my_tasks" and card.get("message_id"):
+        if kind in ("my_tasks", "chase") and card.get("message_id"):
             await self._update(out, card["message_id"], card_activity(self.view(card)))
         return "card", self.plan_view(card, personal=True, user=user)
 

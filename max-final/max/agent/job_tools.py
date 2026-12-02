@@ -214,3 +214,23 @@ async def cancel_job(run: Run, args: CancelArgs) -> ToolResult:
     if not mine or private and run.shared:
         return ToolResult(f"Cancelled reminder #{args.job}. Say so in one line (don't repeat its words).")
     return ToolResult(text + " Say so in one line.")
+
+
+class TaskRemindersArgs(BaseModel):
+    on: bool = Field(description="true: turn them back on; false: stop them")
+    kind: Literal["chases", "plan_notes"] = Field("chases", description="'chases': my kind reminders about the "
+                                                  "person's own tasks; 'plan_notes': my notes about late tasks in "
+                                                  "plans they own")
+
+
+@tool("L2")
+async def task_reminders(run: Run, args: TaskRemindersArgs) -> ToolResult:
+    """Turn the private task reminders (chases) or late-task notes for the person asking off ("Stop these") or back
+    on. Only for themselves."""
+    from max.store import plans as ps
+    if not run.asker:
+        raise ToolError("I don't know who is asking.")
+    ps.set_stopped(run.knowledge.conn, run.asker, args.kind, not args.on)
+    what = "task reminders" if args.kind == "chases" else "notes about late tasks in your plans"
+    return ToolResult(f"{what.capitalize()} are {'back on' if args.on else 'off'} for {run.asker_name or 'them'}. "
+                      "Say so in one line.")

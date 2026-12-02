@@ -96,7 +96,11 @@ class MemoryCards:
     async def _personal_out(self, person: str, service_url: str = "", bot_id: str = ""):
         """How to post into this person's 1:1 chat with Max: known once they wrote there, else Max opens it himself
         (where he is installed for them) at the Teams service the run came from (Teams gives it with every
-        activity; a default service may be the wrong region). (None, None) if neither works."""
+        activity; a default service may be the wrong region). (None, None) if neither works, or if the person turned
+        off messages from Max in Teams (the blocked list, max/agent/jobs.py): then no proactive message at all."""
+        jobs = getattr(self, "jobs", None)
+        if jobs is not None and jobs.blocked(person):
+            return None, None
         row = mem.personal_chat(self.conn, person)
         if row is None and self.open_personal is not None:
             try:

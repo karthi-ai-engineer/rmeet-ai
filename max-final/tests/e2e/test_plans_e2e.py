@@ -37,8 +37,9 @@ def test_make_a_plan_approve_done_and_the_card_updates_in_place(browser, ready):
     expect(max_card(prince, "📅 Launch plan")).to_contain_text("1 of 2 done", timeout=LONG)   # everyone, in place
     expect(messages(prince, "max").filter(has_text="📅 Launch plan")).to_have_count(1)
     rachitaa.get_by_role("tab", name="Plans").click()
-    expect(rachitaa.get_by_test_id("plan")).to_contain_text("Launch plan", timeout=LONG)
-    expect(rachitaa.get_by_test_id("plan-task")).to_have_count(2)
+    launch = rachitaa.get_by_test_id("plan").filter(has_text="Launch plan")    # other e2e runs may add plans here
+    expect(launch).to_be_visible(timeout=LONG)
+    expect(launch.get_by_test_id("plan-task")).to_have_count(2)
     prince.close(), rachitaa.close()
 
 
