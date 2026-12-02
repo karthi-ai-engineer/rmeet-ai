@@ -40,7 +40,6 @@ class Knowledge:
         self.conn = connect(Path(data_dir) / "max.db")
         self.files_dir = Path(data_dir) / "files"
         self.graph = Graph(settings.graph, token=graph_token(settings), transport=transport)
-        self.tz = ZoneInfo(limits_store.get().time.team_timezone)     # [time] team_timezone (a restart applies it)
         self.limits, self.llm = limits_store, llm
         self.lock = asyncio.Lock()
         self.state = {"state": "starting", "last_update": None, "seconds": None, "error": None, "read": {}, "built": {}}
@@ -49,6 +48,11 @@ class Knowledge:
         self._directory: tuple[float, list[dict]] | None = None
         if getattr(settings, "client_id", ""):  # real Teams: Max's app id is his registration's client id
             kn.add_own_app(self.conn, settings.client_id)
+
+    @property
+    def tz(self) -> ZoneInfo:
+        """The team's time zone, read live from [time] team_timezone (a change applies without a restart)."""
+        return ZoneInfo(self.limits.get().time.team_timezone)
 
     def own_app_seen(self, bot_id: str) -> bool:
         """Teams addresses Max as 28:<app id>: remember it, so his own posts are never a source for himself. True the

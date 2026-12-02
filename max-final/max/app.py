@@ -194,6 +194,8 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
         await members_changed(knowledge, mem.people_with_memory(knowledge.conn))
         report = housekeeping(knowledge.conn, answers.limits)
         report["lesson_cards"] = await answers.send_waiting_lesson_cards()
+        if answers.jobs is not None:                 # finished jobs, chase records, reminder and chase cards
+            report["jobs"] = answers.jobs.purge()
         return report
 
     if knowledge is not None and settings.teams_mode == "sim":
@@ -400,6 +402,8 @@ async def serve(settings: TeamsSettings) -> None:
     answers.memory = ThreadMemory(knowledge, knowledge.llm, answers.limits)   # what long threads / chats were about
     answers.facts = FactsMemory(knowledge, knowledge.llm, answers.limits)     # work facts about people
     answers.jobs = jobs_for(settings, answers)
+    from max.agent import sweeps
+    sweeps.setup(answers.jobs, answers)         # the chase sweep, the weekly digest, silence = OK (Step 8 round 2)
     app, _, _ = build_app(settings, knowledge, answers)
     reading = asyncio.create_task(knowledge.run())  # Max reads the team and keeps up, in the background
     try:

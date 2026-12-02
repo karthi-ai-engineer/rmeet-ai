@@ -68,7 +68,7 @@ export type LiveEvent =
   | { type: "reset" }
   | { type: "clock" } // time travel: the simulated time moved
   | { type: "connected" };
-export interface SimClock { now: string; offset_s: number } // made here: the connection is (again) open, so reload: anything sent before it opened was missed
+export interface SimClock { now: string; offset_s: number; tz: string; start: string } // made here: the connection is (again) open, so reload: anything sent before it opened was missed
 
 // ---------------- Max's knowledge (the simulator passes these through to Max: /api/max/*)
 

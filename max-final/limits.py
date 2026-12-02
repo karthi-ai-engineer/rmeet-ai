@@ -174,6 +174,21 @@ class Plans(_Section):
     decisions_listed: int = Field(ge=1)
 
 
+class Chases(_Section):
+    on: bool
+    at: str = Field(pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+    owner_note_after_working_days: int = Field(ge=1)
+    stale_after_working_days: int = Field(ge=1)
+
+
+class Digest(_Section):
+    on: bool
+    day: str = Field(pattern=r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$")
+    time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    items_per_section: int = Field(ge=1)
+    coming_up_days: int = Field(ge=1)
+
+
 class Quality(_Section):
     memory_facts_correct: float = Field(ge=0, le=1)
     memory_facts_found: float = Field(ge=0, le=1)
@@ -200,6 +215,8 @@ class Limits(_Section):
     agent: Agent
     memory: Memory
     plans: Plans
+    chases: Chases
+    digest: Digest
     quality: Quality
 
 

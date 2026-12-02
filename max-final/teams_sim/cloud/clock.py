@@ -16,8 +16,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
-TEAM_TZ = ZoneInfo("Asia/Tokyo")      # the simulated team's time zone (world/dates.py TOKYO)
-_cache: dict = {"stamp": None, "offset": 0.0}
+_cache: dict = {"stamp": None, "offset": 0.0, "limits": None}
+
+
+def team_time() -> tuple[ZoneInfo, time]:
+    """The team's time zone and the start of working hours, from Max's [time] settings (the same limits files)."""
+    if _cache["limits"] is None:
+        from limits import LimitsStore
+        _cache["limits"] = LimitsStore()
+    t = _cache["limits"].get().time
+    return ZoneInfo(t.team_timezone), time(*(int(x) for x in t.work_start.split(":")))
 
 
 def path() -> Path:
@@ -55,7 +63,8 @@ def set_offset(seconds: float) -> float:
 
 
 def jump(to: str) -> float:
-    """Move the simulated time: +1 hour, to tomorrow 9:00 or the next Monday 9:00 (team time), or back to now."""
+    """Move the simulated time: +1 hour, to tomorrow or the next Monday at the start of working hours (team time,
+    both from the [time] settings), or back to now."""
     real = datetime.now(timezone.utc)
     current = real + timedelta(seconds=offset_s())
     if to == "back":
@@ -63,10 +72,11 @@ def jump(to: str) -> float:
     if to == "hour":
         target = current + timedelta(hours=1)
     elif to in ("tomorrow_9", "monday_9"):
-        day = current.astimezone(TEAM_TZ).date() + timedelta(days=1)
+        tz, start = team_time()
+        day = current.astimezone(tz).date() + timedelta(days=1)
         while to == "monday_9" and day.weekday() != 0:
             day += timedelta(days=1)
-        target = datetime.combine(day, time(9, 0), tzinfo=TEAM_TZ)
+        target = datetime.combine(day, start, tzinfo=tz)
     else:
         raise ValueError(f"unknown jump {to!r}")
     return set_offset((target - real).total_seconds())

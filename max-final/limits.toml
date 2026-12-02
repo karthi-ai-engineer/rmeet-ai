@@ -93,6 +93,21 @@ card_update_every_s = 10         # a plan card is updated at most this often (cl
 confirm_after_working_days = 1   # an owner who doesn't answer the "your tasks" card by then counts as OK
 decisions_listed = 20            # decisions one list_decisions shows
 
+[chases]
+# Kind private reminders about people's own tasks (Step 8): one sweep each work day; each stage once per due date
+on = true
+at = ""                          # team time of the daily sweep ("09:30"); empty = the start of working hours
+owner_note_after_working_days = 2   # this many working days late: one private note to the plan owner, then Max stops
+stale_after_working_days = 5     # a task later than this is never chased (it stays on the plan card and in the digest)
+
+[digest]
+# The weekly digest in the plan's team channel (Step 8): decided · done · late · coming up, built by code
+on = true
+day = "Mon"
+time = "09:00"                   # team time
+items_per_section = 5            # then "+N more"
+coming_up_days = 7               # "coming up": tasks due in the next this many days
+
 [quality]
 # the memory test's pass marks (python run.py memory-quality); any model must reach them
 memory_facts_correct = 0.90      # facts Max learned that are right (precision)

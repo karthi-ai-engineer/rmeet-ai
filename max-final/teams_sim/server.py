@@ -365,10 +365,15 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
             raise HTTPException(r.status_code, r.text[:200])
         return r.json()
 
+    def clock_state() -> dict:
+        tz, start = clock.team_time()                  # the [time] settings: the label and "Tomorrow 09:00"
+        return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s(), "tz": tz.key,
+                "start": f"{start:%H:%M}"}
+
     @app.get("/api/clock")
     async def get_clock():
         """The simulated time (Dev tools: time travel)."""
-        return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s()}
+        return clock_state()
 
     @app.post("/api/clock")
     async def time_travel(body: TimeTravel):
@@ -386,7 +391,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
             deliveries.add(task := asyncio.create_task(tell_max()))
             task.add_done_callback(deliveries.discard)
         await live.send_all({"type": "clock"})
-        return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s()}
+        return clock_state()
 
     @app.get("/api/max/status")
     async def max_status(as_: str | None = Query(None, alias="as")):

@@ -111,3 +111,21 @@ def expire(conn, card_id: str) -> bool:
     cur = conn.execute("UPDATE cards SET state = 'expired', done_at = ? WHERE id = ? AND state = 'open'",
                        (_now().isoformat(timespec="seconds"), card_id))
     return cur.rowcount == 1
+
+
+def delete(conn, card_id: str) -> None:
+    """A card whose message never went out (a failed send): no row left behind."""
+    conn.execute("DELETE FROM cards WHERE id = ?", (card_id,))
+
+
+def unsent_for_job(conn, job_id: int, key: str) -> dict | None:
+    """A reminder card made for this run of a job whose send failed: reused when the send is tried again."""
+    return _row(conn.execute(
+        "SELECT * FROM cards WHERE kind = 'reminder' AND message_id IS NULL AND json_extract(data, '$.job') = ? "
+        "AND json_extract(data, '$.key') = ? ORDER BY created_at DESC LIMIT 1", (job_id, key)).fetchone())
+
+
+def purge_job_cards(conn, before: str) -> int:
+    """Cards Max made for jobs (reminders, chases; no run of their own) older than `before`."""
+    return conn.execute("DELETE FROM cards WHERE run_id IS NULL AND kind IN ('reminder', 'chase') AND created_at < ?",
+                        (before,)).rowcount

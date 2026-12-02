@@ -153,6 +153,66 @@ def is_late(t: dict, today: date) -> bool:
     return t["status"] != "done" and bool(t["due"]) and t["due"] < today.isoformat()
 
 
+# ---------------------------------------------------------------- chases and "Stop these" (Step 8 round 2)
+
+def open_tasks_with_dates(conn) -> list[dict]:
+    """Every open task with a due date, with its plan's title, owner and Teams address (for the chase sweep)."""
+    return [dict(r) for r in conn.execute(
+        """SELECT t.*, p.title AS plan_title, p.owner AS plan_owner, p.owner_name AS plan_owner_name,
+                  p.service_url AS plan_service_url, p.bot_id AS plan_bot_id
+           FROM tasks t JOIN plans p ON p.id = t.plan_id
+           WHERE t.status = 'open' AND t.due IS NOT NULL AND t.due != '' ORDER BY t.due, t.id""")]
+
+
+def chase_rows(conn, task_id: int, due: str) -> dict[str, dict]:
+    """This task's chase rows for this due date, by stage."""
+    return {r["stage"]: dict(r) for r in conn.execute("SELECT * FROM chases WHERE task_id = ? AND due = ?",
+                                                      (task_id, due))}
+
+
+def set_chase(conn, *, task_id: int, stage: str, due: str, person: str, state: str, day: str, at: str,
+              message_id: str = "") -> None:
+    conn.execute("""INSERT INTO chases (task_id, stage, due, person, state, day, at, message_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (task_id, stage, due) DO UPDATE SET person = excluded.person, state = excluded.state,
+                    day = excluded.day, at = excluded.at, message_id = excluded.message_id""",
+                 (task_id, stage, due, person, state, day, at, message_id))
+
+
+def chased_today(conn, task_id: int, day: str) -> int:
+    return conn.execute("SELECT COUNT(*) FROM chases WHERE task_id = ? AND day = ? AND state = 'sent'",
+                        (task_id, day)).fetchone()[0]
+
+
+def stopped(conn, person: str, kind: str) -> bool:
+    return conn.execute("SELECT 1 FROM stopped_messages WHERE person = ? AND kind = ?",
+                        (person, kind)).fetchone() is not None
+
+
+def set_stopped(conn, person: str, kind: str, stop: bool) -> None:
+    if stop:
+        conn.execute("INSERT OR REPLACE INTO stopped_messages (person, kind, at) VALUES (?, ?, ?)",
+                     (person, kind, _now()))
+    else:
+        conn.execute("DELETE FROM stopped_messages WHERE person = ? AND kind = ?", (person, kind))
+
+
+def tasks_in(conn, places) -> list[dict]:
+    """Every task of the plans made in these places, with its plan's title, place and card (for the digest)."""
+    marks, args = _in(places)
+    return [dict(r) for r in conn.execute(
+        f"""SELECT t.*, p.title AS plan_title, p.place_key, p.card_id AS plan_card_id, p.conversation AS plan_conversation
+            FROM tasks t JOIN plans p ON p.id = t.plan_id WHERE p.place_key IN ({marks}) ORDER BY t.due, t.id""",
+        args)]
+
+
+def purge_chases(conn, before: str) -> int:
+    """Chase records older than `before` whose task is finished or gone (an open task's records stay: they stop it
+    being chased again)."""
+    return conn.execute("""DELETE FROM chases WHERE at < ? AND task_id NOT IN
+                           (SELECT id FROM tasks WHERE status IN ('open', 'blocked'))""", (before,)).rowcount
+
+
 # ---------------------------------------------------------------- clicks on cards that stay open
 
 def claim_click(conn, card_id: str, click: str, by: str) -> bool:

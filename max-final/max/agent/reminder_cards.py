@@ -50,9 +50,15 @@ async def build(answers, job: dict, due, text: str):
     later_min = jobs.limits.get().jobs.later_min
     hour = f"In {later_min / 60:g} hour{'s' if later_min != 60 else ''}" if later_min % 60 == 0 else \
         f"In {later_min:g} minutes"
-    card = cs.new(answers.conn, run_id=None, kind="reminder", conversation=conversation, allowed=[who] if who else [],
-                  allowed_mri=[], data={"job": job["id"], "text": text, "asker": name or "the person it is for",
-                                        "hour": hour, "tomorrow": later_label(jobs, jobs.clock.now())})
+    data = {"job": job["id"], "key": due.key, "text": text, "asker": name or "the person it is for", "hour": hour,
+            "tomorrow": later_label(jobs, jobs.clock.now())}
+    card = cs.unsent_for_job(answers.conn, job["id"], due.key)      # a send retry: the same card, no new row
+    if card is not None and card["conversation"] == conversation:
+        cs.set_data(answers.conn, card["id"], data)
+        card = cs.get(answers.conn, card["id"])
+    else:
+        card = cs.new(answers.conn, run_id=None, kind="reminder", conversation=conversation,
+                      allowed=[who] if who else [], allowed_mri=[], data=data)
     return card_activity(view(card, jobs))
 
 

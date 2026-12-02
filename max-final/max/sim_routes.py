@@ -127,7 +127,7 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
             return JSONResponse({"error": "Teams can't say who is in this channel right now"}, status_code=503)
         if user not in members:
             return JSONResponse({"error": "not a member of this channel"}, status_code=403)
-        today = datetime.now(knowledge.tz).date()
+        today = answers._today() if answers is not None else datetime.now(knowledge.tz).date()   # time travel
         out = []
         for p in ps.plans_in(conn, {place["key"]}):
             tasks = order(ps.tasks_of(conn, p["id"]), today)

@@ -395,7 +395,7 @@ class Answers(MemoryCards, PlanCards):
             offered = {t.name for t in tools.for_task(situation.task_type)}
             if test:   # answer tests: questions only (no actions, no cards nobody can click)
                 offered -= {"post_message", "ask_for_more_steps", "correct_fact", "forget", "schedule_job",
-                            "cancel_job", "offer_decision"}
+                            "cancel_job", "offer_decision", "task_reminders"}
                 offered -= set(plan_tools.ACTIONS) - ({"record_decision", "propose_tasks"}   # the plan test
                                                       if inc.id.startswith("plans-test-") else set())
             if not notepad:                                   # the notepad is off (a setting): Max as before Step 8
