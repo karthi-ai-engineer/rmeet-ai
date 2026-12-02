@@ -171,10 +171,18 @@ class PlanCards:
         except Exception:
             raise tools.ToolError("I can't check who is in this conversation right now.")
         items, problems = [], []
+        today = job.situation.now.date()                 # the "Today" the model was told
         for n, it in enumerate(args.items, 1):
             src = run.sources.get(it.source.strip().strip("[]").upper())
+            if src is None and it.quote:              # a message of this conversation, found by its exact words
+                src = self._cite_here(run, it.quote, job.inc)
             if src is None:
-                problems.append(f"task {n} ({it.title}): source {it.source} is not one you read")
+                problems.append(f"task {n} ({it.title}): source {it.source} is not one you read (for a message of "
+                                "this conversation give source 'here' and its exact words as quote)")
+                continue
+            if it.due and it.due < today:             # e.g. the wrong year
+                problems.append(f"task {n} ({it.title}): due {it.due.isoformat()} is in the past (today is "
+                                f"{today.isoformat()}): check the year, or leave due empty")
                 continue
             owner = tk.find_person(people, it.owner) if it.owner else None
             if it.owner and owner is None:
@@ -211,6 +219,20 @@ class PlanCards:
         job.waiting_call = call_id
         rs.audit(conn, job.run_id, "gate", tool="propose_tasks", note=f"needs approval: {len(items)} tasks")
         raise Halt("approval")
+
+    def _cite_here(self, run, quote: str, inc) -> "tools.Source | None":
+        """A task from THIS conversation: the human message holding the quote becomes a source (code checks the words
+        are really there; nothing is taken on the model's word)."""
+        msg = dec.said_in(self.conn, run.place_key, quote, incoming=inc)
+        place = kn.place(self.conn, run.place_key) if run.place_key else None
+        if msg is None or place is None:
+            return None
+        return run.cite(f"message:{run.place_key}#{msg['id']}", kind="messages", title=f"{place['name']}, what was said",
+                        place=place["name"], place_key=run.place_key, who=msg.get("by_name", ""),
+                        when=str(msg.get("at", ""))[:10], quote=(msg.get("text") or quote)[:300],
+                        link=tools.message_link(place, msg["id"], msg.get("root") if msg.get("root") != msg["id"]
+                                                else None),
+                        location={"kind": "messages", "place": run.place_key, "messages": [msg["id"]]})
 
     def _approval_rows(self, d: dict) -> list[str]:
         if d["action"] == "update":

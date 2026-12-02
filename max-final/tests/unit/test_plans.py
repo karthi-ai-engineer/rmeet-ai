@@ -4,7 +4,7 @@ with once-only item clicks."""
 
 import re
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -255,8 +255,11 @@ def test_list_decisions_only_from_places_everyone_here_may_see(world, tmp_path, 
     assert "GPU budget frozen" in last_tool(brain.turns[-1])               # Prince's own 1:1 chat: he may see it
 
 
+DUE = (date.today() + timedelta(days=30)).isoformat()      # a due day in the future (past ones are refused)
+
+
 def plan_steps(owner_extra=None):
-    items = [{"title": "Price list", "owner": "Praga", "due": "2026-12-01", "source": "S1"},
+    items = [{"title": "Price list", "owner": "Praga", "due": DUE, "source": "S1"},
              {"title": "Launch post", "owner": "Rachitaa", "source": "S1"},
              {"title": "Spec sheet check", "owner": "Prince", "source": "S1"}] + (owner_extra or [])
     return [tool_call("search_knowledge", query="price list launch"),
@@ -278,7 +281,7 @@ def test_make_a_plan_approve_then_the_owner_presses_done_and_the_card_updates_in
     assert kind == "card" and "3 tasks" in card_text(done)
     plan = ps.plans_in(k.conn, {place(k, "New model sync")["key"]})[0]
     tasks = {t["title"]: t for t in ps.tasks_of(k.conn, plan["id"])}
-    assert plan["owner"] == ID("prince") and tasks["Price list"]["due"] == "2026-12-01"
+    assert plan["owner"] == ID("prince") and tasks["Price list"]["due"] == DUE
     assert tasks["Launch post"]["due"] is None                                # no date given: none guessed
     assert tasks["Spec sheet check"]["confirmed"] == 1 and tasks["Price list"]["confirmed"] == 0
     assert tasks["Price list"]["confirm_by"]                                  # silence = OK after a working day
@@ -376,6 +379,72 @@ def test_tasks_need_a_source_and_a_real_owner(world, tmp_path, meter):
     assert "S9 is not one you read" in result and world["k"].conn.execute("SELECT COUNT(*) FROM plans").fetchone()[0] == 0
 
 
+def _a_human_message(k, name):
+    """Words of a real person's message in that place (at least 6 words), and its id."""
+    from max.knowledge.pieces import plain_text
+    from max.store import knowledge as kn
+    for m in reversed(kn.messages_in(k.conn, place(k, name)["key"])):
+        words = plain_text(m.get("body")).split()
+        if (m.get("from") or {}).get("user") and len(words) >= 6:
+            return " ".join(words[:6]), m["id"]
+    raise AssertionError("no human message")
+
+
+def test_a_task_from_this_conversation_is_found_by_its_exact_words(world, tmp_path, meter):
+    """Plan test 2 Dec 2026: asked "make a plan from this chat", the model had no source id for the chat itself
+    and made one up ("S-thread"); now source 'here' + the message's exact words, checked by code."""
+    fresh(world)
+    k = world["k"]
+    quote, mid = _a_human_message(k, "New model sync")
+    answers, brain, _ = make(world, tmp_path, meter, [
+        tool_call("propose_tasks", plan_title="X", items=[{"title": "Price list", "owner": "Praga", "source": "here",
+                                                            "quote": quote}]), say("ok")])
+    rid, _ = ask(world, answers, in_place(k, "prince", "New model sync", "@Max make a plan from this chat"))
+    assert rs.get(k.conn, rid)["state"] == "waiting_approval"
+    pending = rs.paused(k.conn, rid)["pending"]
+    assert pending["items"][0]["source_message"] == mid
+
+
+def test_a_made_up_quote_for_here_is_refused(world, tmp_path, meter):
+    fresh(world)
+    answers, brain, _ = make(world, tmp_path, meter, [
+        tool_call("propose_tasks", plan_title="X", items=[{"title": "Ghost", "owner": "Praga", "source": "here",
+                                                            "quote": "nobody ever wrote these exact words here"}]),
+        say("ok")])
+    ask(world, answers, in_place(world["k"], "prince", "New model sync", "@Max make a plan from this"))
+    assert "is not one you read" in last_tool(brain.turns[-1])
+
+
+def test_a_due_day_in_the_past_is_refused(world, tmp_path, meter):
+    """Plan test 2 Dec 2026: the model wrote the wrong year (2025-12-23 for a date next month)."""
+    fresh(world)
+    answers, brain, _ = make(world, tmp_path, meter, [
+        tool_call("search_knowledge", query="price list"),
+        tool_call("propose_tasks", plan_title="X", items=[{"title": "Price list", "owner": "Praga", "source": "S1",
+                                                            "due": "2020-01-10"}]), say("ok")])
+    ask(world, answers, in_place(world["k"], "prince", "New model sync", "@Max make a plan from this"))
+    assert "is in the past" in last_tool(brain.turns[-1])
+    assert world["k"].conn.execute("SELECT COUNT(*) FROM plans").fetchone()[0] == 0
+
+
+def test_an_approval_waits_also_in_a_test_run(world, tmp_path, meter):
+    """Plan test 2 Dec 2026: in a test run (budget pauses off) an approval stop was wrapped up as a plain answer, so
+    the proposed batch was lost; an approval always waits."""
+    fresh(world)
+    k = world["k"]
+    answers, brain, _ = make(world, tmp_path, meter, plan_steps())
+    inc = in_place(k, "prince", "New model sync", "@Max make a plan from this")
+    inc.id = "plans-test-" + inc.id
+
+    async def go():
+        rid = await answers.take(inc, Out(), test=True)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    assert rs.get(k.conn, rid)["state"] == "waiting_approval"
+    assert len(rs.paused(k.conn, rid)["pending"]["items"]) == 3
+
+
 def test_update_task_by_the_owner_at_once_by_someone_else_with_the_plan_owners_approval(world, tmp_path, meter):
     fresh(world)
     k = world["k"]
@@ -391,7 +460,7 @@ def test_update_task_by_the_owner_at_once_by_someone_else_with_the_plan_owners_a
     answers, brain, _ = make(world, tmp_path, meter, [
         tool_call("update_task", task=t["Price list"]["id"], due="2026-12-10", why="memory prices"), say("ok")])
     rid2, out2 = ask(world, answers, in_place(k, "rachitaa", "New model sync", "@Max move the price list"))
-    assert ps.task(k.conn, t["Price list"]["id"])["due"] == "2026-12-01"        # not hers: waits for Prince
+    assert ps.task(k.conn, t["Price list"]["id"])["due"] == DUE        # not hers: waits for Prince
     card = cs.for_run(k.conn, rid2, "task_approval")[0]
     assert card["allowed"] == [ID("prince")]
     click(world, answers, card["id"], "approve", "prince", out2)

@@ -195,7 +195,7 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
         outcome.halted = "budget"
 
     turns = _close_open_calls(list(seen), done)
-    if loop.pause_on_budget:
+    if loop.pause_on_budget or outcome.halted == "approval":    # an approval always waits (also in a test run)
         outcome.paused = turns
         return outcome
     return await wrap_up(llm, loop, turns, outcome)

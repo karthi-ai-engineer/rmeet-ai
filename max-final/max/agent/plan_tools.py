@@ -170,9 +170,13 @@ class TaskItem(BaseModel):
     owner: str | None = Field(None, max_length=80, description="Who does it (a person's name as people wrote it); "
                                                               "empty if nobody was named")
     due: date | None = Field(None, description="Due day (YYYY-MM-DD) ONLY if a message gives one; never guess")
-    source: str = Field(min_length=2, max_length=10, description="The source id (S3) the task comes from")
+    source: str = Field(min_length=2, max_length=10, description="The source id (S3) the task comes from, or 'here' "
+                                                                 "when it comes from a message of THIS conversation "
+                                                                 "(then quote that message's exact words)")
     offered: bool = Field(False, description="True only if the owner offered it in their own words ('I'll send it')")
-    quote: str | None = Field(None, max_length=300, description="For offered=true: the owner's exact words")
+    quote: str | None = Field(None, max_length=300, description="Exact words of the message the task comes from "
+                                                                "(needed for source 'here'); for offered=true: the "
+                                                                "owner's own words")
 
 
 class ProposeArgs(BaseModel):
