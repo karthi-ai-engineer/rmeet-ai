@@ -358,6 +358,8 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
                 app_tasks.append(asyncio.create_task(answers.memory.keep_up()))
             if answers.facts is not None:                    # nightly: learn facts, then forget what is due
                 app_tasks.append(asyncio.create_task(answers.facts.keep_up(nightly_housekeeping)))
+            if answers.jobs is not None:                     # reminders (and later: chase sweep, digest)
+                app_tasks.append(asyncio.create_task(answers.jobs.loop()))
 
     return app, web, server
 
@@ -378,6 +380,18 @@ def knowledge_for(settings: TeamsSettings) -> Knowledge:
     return Knowledge(settings, data_dir(), LimitsStore(), llm=llm, notify_url=settings.notes_url)
 
 
+def jobs_for(settings: TeamsSettings, answers: Answers):
+    """Max's jobs (reminders). Simulator mode: the clock follows the simulator's time travel (one shared offset)."""
+    from max.agent import reminder_cards
+    from max.agent.jobs import AppSender, Jobs
+    from max.clock import Clock, sim_clock_file
+
+    clock = Clock(offset_file=sim_clock_file() if settings.teams_mode == "sim" else None)
+    jobs = Jobs(answers.conn, answers.limits, clock=clock, sender=AppSender(answers))
+    jobs.cards = lambda job, due, text: reminder_cards.build(answers, job, due, text)
+    return jobs
+
+
 async def serve(settings: TeamsSettings) -> None:
     from limits import LimitsStore
 
@@ -385,6 +399,7 @@ async def serve(settings: TeamsSettings) -> None:
     answers = Answers(knowledge, knowledge.llm, LimitsStore())
     answers.memory = ThreadMemory(knowledge, knowledge.llm, answers.limits)   # what long threads / chats were about
     answers.facts = FactsMemory(knowledge, knowledge.llm, answers.limits)     # work facts about people
+    answers.jobs = jobs_for(settings, answers)
     app, _, _ = build_app(settings, knowledge, answers)
     reading = asyncio.create_task(knowledge.run())  # Max reads the team and keeps up, in the background
     try:

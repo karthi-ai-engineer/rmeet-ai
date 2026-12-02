@@ -94,8 +94,14 @@ Files (`make_document`), charts and web research are stubs or R2, so only timers
 | `cancel_job` | `job` | done | **L2** for your own jobs; someone else's = their OK or the team lead |
 
 **Rules (all limits are settings):**
-- Jobs are saved in the database, so they **survive restarts**. Missed while the computer was off → run at the next
-  start if less than ~2 hours late; otherwise skipped with a short "missed" note to the owner.
+- Jobs are saved in the database, so they **survive restarts**. Missed while the computer was off: **one rule per
+  kind, as in `04-agent-design.md` §7** (the old "~2 hours late" rule is dropped, Step 8, 2 Dec 2026):
+  - a person's one-off reminder is **always sent**, marked late ("(late: you asked for 03:00, I was offline)");
+  - a repeating reminder is sent **once, for the newest missed time**, then goes on at its normal times;
+  - Max's own system jobs (chase sweep, digest) run late **only on the same working day**; otherwise skipped (the next
+    sweep / week covers it).
+  "Late" is said only when more than `[jobs] late_note_after_min` late.
+- Messages over a daily limit wait for the next working day; they are never dropped.
 - A time the person chose explicitly is kept, even outside working hours ("at 3 AM"). Reminders Max starts on its own
   (chases, briefs) stay within working hours.
 - A job that runs a task (e.g. "every Friday summarise this channel") runs **as the person who made it**, with that

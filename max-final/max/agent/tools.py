@@ -98,6 +98,12 @@ class Run:
     quoted: str | None = None                            # a quote-reply's message id ("forget this")
     searches: int = 0
     checked_members: dict[str, float] = field(default_factory=dict)
+    jobs: Any = None                                     # reminders (max/agent/jobs.py), when there are
+    conversation: str = ""                               # this Teams conversation (a reminder "here" goes there)
+    service_url: str = ""
+    bot_id: str = ""
+    place_name: str = ""
+    shared: bool = True                                  # others see the answer (private things stay out); the safe default
 
     def cite(self, key: str, **info) -> Source:
         if key in self.by_key:
@@ -145,7 +151,7 @@ def tool(level: str, task_types: tuple[str, ...] = ("answer",)):
     def register(fn):
         args_model = fn.__annotations__["args"]
         if isinstance(args_model, str):
-            args_model = globals()[args_model]
+            args_model = fn.__globals__[args_model]       # (a tool may live in another module: job_tools.py)
         TOOLS[fn.__name__] = ToolDef(fn.__name__, level, task_types, args_model, fn,
                                      " ".join((fn.__doc__ or "").split()))
         return fn
@@ -1061,3 +1067,6 @@ async def forget(run: Run, args: ForgetArgs) -> ToolResult:
 def specs(task_type: str) -> list[tuple[str, str, dict]]:
     """(name, description, input schema) of the tools for this task type: what the model is offered."""
     return [(t.name, t.description, schema(t)) for t in for_task(task_type)]
+
+
+from max.agent import job_tools  # noqa: E402,F401  (registers schedule_job, list_jobs, cancel_job)

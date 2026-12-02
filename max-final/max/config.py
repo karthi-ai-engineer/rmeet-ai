@@ -170,8 +170,7 @@ class TeamsSettings(BaseSettings):
     bot_port: int = Field(3978, ge=1, le=65535)
     graph_url: str = ""             # Microsoft Graph; empty = the simulator's (sim) or Microsoft's (teams)
     notify_url: str = ""            # where Graph sends change notes; empty in sim = this PC; real Teams: public https
-    team_timezone: str = "Asia/Tokyo"
-    client_id: str = ""
+    client_id: str = ""             # (the team's time zone is a setting now: limits.toml [time] team_timezone)
     client_secret: SecretStr | None = None
     tenant_id: str = ""
 

@@ -40,7 +40,7 @@ class Knowledge:
         self.conn = connect(Path(data_dir) / "max.db")
         self.files_dir = Path(data_dir) / "files"
         self.graph = Graph(settings.graph, token=graph_token(settings), transport=transport)
-        self.tz = ZoneInfo(settings.team_timezone)
+        self.tz = ZoneInfo(limits_store.get().time.team_timezone)     # [time] team_timezone (a restart applies it)
         self.limits, self.llm = limits_store, llm
         self.lock = asyncio.Lock()
         self.state = {"state": "starting", "last_update": None, "seconds": None, "error": None, "read": {}, "built": {}}

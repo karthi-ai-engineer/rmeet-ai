@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from ai_usage import TEST_SOURCE, prices
-from max.agent import checks, compact, tools
+from max.agent import checks, compact, reminder_cards, tools
 from max.agent.intake import Incoming, Situation, allowed_places, intake
 from max.agent.memory_cards import MemoryCards
 from max.agent.runner import Halt, Loop, run_loop, turns_from_json, turns_to_json, wrap_up
@@ -253,6 +253,7 @@ class Answers(MemoryCards):
         self.facts = None                      # facts about people (max/memory/facts.py), set by the app
         self.out_to: Callable[[dict, str], Out] | None = None  # (run, conversation) -> how to post into another place
         self.open_personal = None              # async (AAD id) -> their 1:1 conversation id with Max (opened by Max)
+        self.jobs = None                       # reminders and other jobs (max/agent/jobs.py), set by the app
 
     # ---------------------------------------------------------------- taking a question
 
@@ -268,6 +269,8 @@ class Answers(MemoryCards):
             return None
         if inc.conversation_type == "personal" and inc.asker_id and not test:   # where private cards go (Part 5)
             mem.remember_personal_chat(self.conn, inc.asker_id, inc.conversation_id, service_url, bot_id)
+            if self.jobs is not None:
+                self.jobs.unblock(inc.asker_id)                 # they write to Max again: he may write to them
         task = asyncio.create_task(self._queued(run["id"], inc, out, test))
         self.tasks.add(task)
         self.by_run[run["id"]] = task
@@ -326,7 +329,10 @@ class Answers(MemoryCards):
                             context=inc.text + "\n" + "\n".join(situation.history),
                             memory=self.memory, memory_key=situation.memory_key, facts=self.facts,
                             asker=inc.asker_id, asker_name=inc.asker_name, place_key=situation.place_key,
-                            quoted=inc.quoted_id)
+                            quoted=inc.quoted_id, jobs=self.jobs, conversation=inc.conversation_id,
+                            service_url=(rs.get(conn, run_id) or {}).get("service_url") or "",
+                            bot_id=(rs.get(conn, run_id) or {}).get("bot_id") or "",
+                            place_name=situation.place_name, shared=situation.shared)
             if resume:
                 restore_run(run, resume)
                 job.steps_before = (rs.get(conn, run_id) or {}).get("steps", 0)
@@ -343,7 +349,8 @@ class Answers(MemoryCards):
             calls: dict[str, int] = {}
             offered = {t.name for t in tools.for_task(situation.task_type)}
             if test:   # answer tests: questions only (no actions, no cards nobody can click)
-                offered -= {"post_message", "ask_for_more_steps", "correct_fact", "forget"}
+                offered -= {"post_message", "ask_for_more_steps", "correct_fact", "forget", "schedule_job",
+                            "cancel_job"}
             job.test = test
 
             async def act(name: str, args: dict, call_id: str = "") -> str:
@@ -697,6 +704,8 @@ class Answers(MemoryCards):
                                           personal=personal and state == "open")
         if kind in ("thread_memory", "my_memory", "lesson"):            # max/agent/memory_cards.py
             return self.memory_view(card, personal, editing)
+        if kind == "reminder":                                          # max/agent/reminder_cards.py
+            return reminder_cards.view(card, self.jobs)
         if kind == "approval":
             at = _hhmm(card["done_at"], self.knowledge.tz)
             if state == "done" and card["done_verb"] == "approve":
@@ -739,6 +748,8 @@ class Answers(MemoryCards):
             extra = " or a team owner" if card["kind"] == "working" else ""
             verb_text = "approve this" if card["kind"] == "approval" else "do this"
             return "message", f"Only {who}{extra} can {verb_text}."
+        if card["kind"] == "reminder":                                   # "Later" on a reminder
+            return reminder_cards.action(self.conn, card, verb, user, user_name, self.jobs)
         stays_open = await self.memory_card_action(card, verb, user, user_name, inputs, out)   # the memory cards
         if stays_open is not None:
             return stays_open

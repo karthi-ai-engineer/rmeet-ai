@@ -82,6 +82,12 @@ def claim(conn, card_id: str, *, by: str, by_name: str, verb: str) -> bool:
     return cur.rowcount == 1
 
 
+def reopen(conn, card_id: str) -> None:
+    """Undo a click whose action could not be done (the card's buttons work again)."""
+    conn.execute("UPDATE cards SET state = 'open', done_by = NULL, done_name = NULL, done_verb = NULL, done_at = NULL "
+                 "WHERE id = ? AND state = 'done'", (card_id,))
+
+
 def close(conn, card_id: str, *, verb: str, by: str = "", by_name: str = "") -> None:
     """Close a card by Max himself (the answer came, the run ended)."""
     conn.execute("""UPDATE cards SET state = 'done', done_by = ?, done_name = ?, done_verb = ?, done_at = ?

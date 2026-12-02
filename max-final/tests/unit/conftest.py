@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+from pathlib import Path
+
 import pytest
 
 from ai_usage import Meter
@@ -56,6 +60,7 @@ class FakeBackend:
 def own_limits_file(tmp_path, monkeypatch):
     """Tests never read or change the real data/limits.toml."""
     monkeypatch.setenv("LIMITS_FILE", str(tmp_path / "limits.toml"))
+    monkeypatch.setenv("SIM_CLOCK_FILE", str(tmp_path / "sim_clock.json"))   # time travel never leaks between tests
     monkeypatch.delenv("AI_USAGE_DIR", raising=False)
 
 
@@ -90,3 +95,32 @@ def fixed_world_day(world_cache, monkeypatch):
     """The simulated Teams' world always for the same day in tests; its files made once per test run."""
     monkeypatch.setenv("TEAMS_SIM_TODAY", "2026-11-27")
     monkeypatch.setenv("WORLD_CACHE_DIR", str(world_cache))
+
+
+_SIM_TEMPLATES: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def prefilled_sim(fixed_world_day, monkeypatch, tmp_path_factory):
+    """Speed (Step 8): filling a new simulated Teams with the world (~1,300 messages, 40 files) took ~10 s per test.
+    It is filled ONCE per pinned day and copied into each test's new database: the same start state, just faster.
+    Only for a pinned day (TEAMS_SIM_TODAY); an existing database is never touched."""
+    from teams_sim.cloud import store
+
+    real = store.connect
+
+    def connect(path):
+        p, day = Path(path), os.environ.get("TEAMS_SIM_TODAY")
+        if day and str(path) != ":memory:" and not p.exists():
+            key = (day, os.environ.get("WORLD_CACHE_DIR"))
+            if key not in _SIM_TEMPLATES:
+                template = tmp_path_factory.mktemp("sim_world") / "sim.db"
+                conn = real(template)
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.close()
+                _SIM_TEMPLATES[key] = template
+            p.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(_SIM_TEMPLATES[key], p)
+        return real(p)
+
+    monkeypatch.setattr(store, "connect", connect)

@@ -21,6 +21,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from max import clock
 from max.graph.client import GraphError, path
 from max.store import put_raw
 
@@ -46,12 +47,9 @@ def _iso(t: datetime) -> str:
 
 
 def seconds_until(at: str, now: datetime) -> float:
-    """Seconds from `now` (team time) to the next `at` ("02:00")."""
-    h, m = (int(x) for x in at.split(":"))
-    nxt = now.replace(hour=h, minute=m, second=0, microsecond=0)
-    if nxt <= now:
-        nxt += timedelta(days=1)
-    return (nxt - now).total_seconds()
+    """Seconds from `now` (team time) to the next `at` ("02:00"), right across a daylight-saving change (the old
+    version subtracted local times and was 1 hour off then)."""
+    return clock.seconds_until(at, now)
 
 
 class Sync:

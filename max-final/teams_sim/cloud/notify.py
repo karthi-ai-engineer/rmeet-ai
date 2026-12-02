@@ -148,4 +148,5 @@ class Notifier:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    from teams_sim.cloud import clock      # the simulated time (time travel included)
+    return clock.now().astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")

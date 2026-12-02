@@ -20,6 +20,17 @@ follow_up_window_min = 10        # Max answers follow-ups without @Max for this 
 [jobs]
 active_per_person = 40           # reminders and repeating jobs
 min_repeat_min = 15              # repeating jobs run at most this often
+check_every_s = 30               # how often Max looks for jobs that are due (a new job wakes him at once)
+late_note_after_min = 5          # a reminder sent later than this says so ("late: I was offline at 03:00")
+fail_pause_after = 3             # a job that fails this many times in a row is paused and its owner told
+lease_s = 300                    # a job being sent is Max's for this long; after a crash another run may take it
+later_min = 60                   # the "Later" button on a reminder: this much later (or the next work day's start)
+
+[time]
+team_timezone = "Asia/Tokyo"     # the team's time zone (reminder times, working hours, the nightly jobs)
+work_start = "09:00"             # Max's own messages (chases, digest, notices) only inside working hours;
+work_end = "18:00"               # a time a person picked ("at 3 AM") is kept
+work_days = "Mon,Tue,Wed,Thu,Fri"
 
 [approvals]
 expire_after_h = 24              # then: "Expired, nothing was done"

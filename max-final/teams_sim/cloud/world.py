@@ -40,7 +40,8 @@ def already_happened(items: list[dict], now: datetime | None) -> list[dict]:
 
 def _now() -> datetime | None:
     """The real time; a pinned day (TEAMS_SIM_TODAY) shows its whole history."""
-    return None if os.environ.get("TEAMS_SIM_TODAY") else datetime.now(timezone.utc)
+    from teams_sim.cloud import clock      # the simulated time (time travel included)
+    return None if os.environ.get("TEAMS_SIM_TODAY") else clock.now()
 
 
 def version() -> str:

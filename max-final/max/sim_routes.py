@@ -115,6 +115,15 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
         return
     learning = asyncio.Lock()          # one memory run at a time
 
+    @web.post("/jobs/tick")
+    async def jobs_tick():
+        """The simulator's time travel moved the clock (it shares the offset file with Max): look for due jobs now."""
+        if answers.jobs is None:
+            return JSONResponse({"error": "no jobs"}, status_code=404)
+        now = answers.jobs.clock.now()
+        report = await answers.jobs.tick(now)
+        return {"now": now.isoformat(timespec="seconds"), **report}
+
     @web.post("/memory/learn")
     async def memory_learn(request: Request):
         """Run the nightly learning now. Body (all optional): {"places": [place keys] (default: all),

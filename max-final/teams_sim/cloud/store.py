@@ -491,12 +491,20 @@ def channel_threads(conn, cid: str) -> list[dict]:
     return roots
 
 
-def history(conn, kind: str, where: str) -> list[dict]:
+def history(conn, kind: str, where: str, *, thread_id: str | None = None, roots_only: bool = False,
+            mid: str | None = None) -> list[dict]:
     """Every message of a place as Microsoft keeps it (oldest first): deleted ones included and marked,
-    answers still streaming left out. This is what Graph shows an app."""
-    return [_to_dict(r) for r in conn.execute(
-        "SELECT * FROM messages WHERE where_kind = ? AND where_id = ? AND pending = 0 ORDER BY created_at, id",
-        (kind, where))]
+    answers still streaming left out. This is what Graph shows an app. thread_id: only that thread's replies;
+    roots_only: only thread starts; mid: only that message (filtered in SQL: reading a whole channel for each thread
+    made Max's catch-up take ~15 s, Step 8)."""
+    sql, args = "SELECT * FROM messages WHERE where_kind = ? AND where_id = ? AND pending = 0", [kind, where]
+    if thread_id is not None:
+        sql, args = sql + " AND thread_id = ?", args + [thread_id]
+    if roots_only:
+        sql += " AND (thread_id IS NULL OR thread_id = '')"
+    if mid is not None:
+        sql, args = sql + " AND id = ?", args + [mid]
+    return [_to_dict(r) for r in conn.execute(sql + " ORDER BY created_at, id", args)]
 
 
 def chat_messages(conn, cid: str) -> list[dict]:
@@ -526,7 +534,9 @@ def _last_id(conn) -> int:
 
 
 def _now() -> str:
-    return _iso(int(time.time() * 1000))
+    """The simulated time (time travel included: teams_sim/cloud/clock.py)."""
+    from teams_sim.cloud import clock
+    return _iso(int(clock.now().timestamp() * 1000))
 
 
 def _iso(ms: int) -> str:

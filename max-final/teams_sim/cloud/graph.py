@@ -184,11 +184,11 @@ def make_router(conn) -> APIRouter:
     async def channel_messages(team: str, channel: str, request: Request):
         _, c = need_channel(team, channel)
         where = {"channelIdentity": {"teamId": team, "channelId": channel}, "chatId": None}
-        roots = [m for m in store.history(conn, "channel", c["id"]) if not m["thread_id"]]
+        roots = store.history(conn, "channel", c["id"], roots_only=True)
         return page(request, [message(m, where) for m in roots])
 
     def one(kind: str, where: str, mid: str, root: str | None = None) -> dict:
-        m = next((m for m in store.history(conn, kind, where) if m["id"] == mid), None)
+        m = next(iter(store.history(conn, kind, where, mid=mid)), None)
         if m is None or (root is not None and m["thread_id"] != root):
             raise HTTPException(404, f"message {mid} not found")
         return m
@@ -213,7 +213,7 @@ def make_router(conn) -> APIRouter:
     async def replies(team: str, channel: str, mid: str, request: Request):
         _, c = need_channel(team, channel)
         where = {"channelIdentity": {"teamId": team, "channelId": channel}, "chatId": None}
-        return page(request, [message(m, where) for m in store.history(conn, "channel", c["id"]) if m["thread_id"] == mid])
+        return page(request, [message(m, where) for m in store.history(conn, "channel", c["id"], thread_id=mid)])
 
     # ---------------------------------------------------------------- chats
     @router.get("/chats")

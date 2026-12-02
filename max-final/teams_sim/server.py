@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from teams_sim.cloud import bot_connector, graph, links, store
+from teams_sim.cloud import bot_connector, clock, graph, links, store
 from teams_sim.cloud.notify import Notifier
 
 # All handlers are async on purpose: they all run on the one event loop, so the single SQLite connection is
@@ -70,6 +70,10 @@ class FeedbackForm(BaseModel):
     as_: str = Field(alias="as")
     message_id: str
     reaction: str
+
+
+class TimeTravel(BaseModel):
+    to: Literal["hour", "tomorrow_9", "monday_9", "back"]
 
 
 class CardAction(BaseModel):
@@ -340,6 +344,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
 
     @app.post("/api/reset")
     async def reset():
+        clock.set_offset(0)       # back to the real time
         store.reset(conn)
         await live.send_all({"type": "reset"})
         await notifier.missed()  # everything changed at once: subscribers catch up
@@ -359,6 +364,29 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         if r.status_code >= 400:
             raise HTTPException(r.status_code, r.text[:200])
         return r.json()
+
+    @app.get("/api/clock")
+    async def get_clock():
+        """The simulated time (Dev tools: time travel)."""
+        return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s()}
+
+    @app.post("/api/clock")
+    async def time_travel(body: TimeTravel):
+        """Time travel (simulator only): +1 hour, tomorrow 9:00, Monday 9:00, or back to now. Max shares the offset
+        and is asked to look for due jobs at once."""
+        clock.jump(body.to)
+
+        async def tell_max():                    # in the background: Max's sends come back through this server
+            try:
+                async with httpx.AsyncClient(timeout=60) as client:
+                    await client.post(f"{max_base}/jobs/tick", json={})
+            except httpx.HTTPError:
+                pass                             # Max looks again within [jobs] check_every_s anyway
+        if max_base is not None:
+            deliveries.add(task := asyncio.create_task(tell_max()))
+            task.add_done_callback(deliveries.discard)
+        await live.send_all({"type": "clock"})
+        return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s()}
 
     @app.get("/api/max/status")
     async def max_status(as_: str | None = Query(None, alias="as")):

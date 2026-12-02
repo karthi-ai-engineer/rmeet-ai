@@ -295,6 +295,53 @@ MIGRATIONS: list[list[str]] = [
         # the fact's subject as worded from THIS source (like value): a place never sees another place's wording
         "ALTER TABLE fact_sources ADD COLUMN subject TEXT NOT NULL DEFAULT ''",
     ],
+    # Step 8 lane A: jobs (reminders now; the chase sweep and the weekly digest plug in as system jobs)
+    [
+        """CREATE TABLE jobs (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind         TEXT NOT NULL,              -- reminder | a system job (chase_sweep, digest, ...)
+            owner        TEXT NOT NULL DEFAULT '',   -- AAD id of who set it ('' = Max's own system job)
+            owner_name   TEXT NOT NULL DEFAULT '',
+            person       TEXT NOT NULL DEFAULT '',   -- a private reminder: to this person (AAD id), in their 1:1 chat
+            person_name  TEXT NOT NULL DEFAULT '',
+            conversation TEXT NOT NULL DEFAULT '',   -- ... else: into this conversation
+            service_url  TEXT NOT NULL DEFAULT '',
+            bot_id       TEXT NOT NULL DEFAULT '',
+            place_name   TEXT NOT NULL DEFAULT '',   -- where it goes, for the read-back and the list
+            text         TEXT NOT NULL DEFAULT '',
+            data         TEXT NOT NULL DEFAULT '{}', -- JSON: what a system job needs
+            due_at       TEXT NOT NULL,              -- UTC, 'Z': the next time it runs
+            tz           TEXT NOT NULL,              -- the time zone its repeats are worked out in
+            repeat       TEXT NOT NULL DEFAULT '',   -- JSON {freq, interval, days, at, until} or '' (once)
+            status       TEXT NOT NULL DEFAULT 'pending',  -- pending | running | done | cancelled | paused
+            lease_until  TEXT,
+            fails        INTEGER NOT NULL DEFAULT 0,
+            last_error   TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
+        )""",
+        "CREATE INDEX jobs_due ON jobs (status, due_at)",
+        """CREATE TABLE job_runs (
+            key        TEXT PRIMARY KEY,                -- job:<id>:<due time> ("done once": never sent twice)
+            job_id     INTEGER NOT NULL,
+            due_at     TEXT NOT NULL,
+            sent_at    TEXT NOT NULL,
+            message_id TEXT NOT NULL DEFAULT '',
+            note       TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE private_sent (
+            person TEXT NOT NULL,                       -- private messages Max started himself (the daily limit)
+            day    TEXT NOT NULL,                       -- team-time day, YYYY-MM-DD
+            kind   TEXT NOT NULL,
+            at     TEXT NOT NULL
+        )""",
+        "CREATE INDEX private_sent_day ON private_sent (person, day)",
+        """CREATE TABLE blocked_people (
+            person TEXT PRIMARY KEY,                    -- Teams said Max may not write to them (403): no proactive
+            why    TEXT NOT NULL,                       -- messages any more (blocked | not_installed)
+            at     TEXT NOT NULL
+        )""",
+    ],
 ]
 
 

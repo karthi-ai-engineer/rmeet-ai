@@ -56,7 +56,7 @@ def running(tmp_path_factory):
            "GRAPH_URL": f"http://127.0.0.1:{sim_port}/graph/v1.0",
            "LLM_PROVIDER": "openai_compatible", "LLM_BASE_URL": f"http://127.0.0.1:{ai_port}/v1",
            "LLM_API_KEY": "fake", "LLM_MODEL": "fake", "LLM_FALLBACK_MODEL": "", "LLM_EMBED_MODEL": "",
-           "AI_USAGE_DIR": str(folder / "ai_usage")}
+           "AI_USAGE_DIR": str(folder / "ai_usage"), "SIM_CLOCK_FILE": str(folder / "sim_clock.json")}
     # free runs: Max reads everything but uses no AI for it (keyword search; pictures by OCR)
     (folder / "limits.toml").write_text("[knowledge]\nai_vision = false\nmeaning_search = false\n", encoding="utf-8")
     procs, logs = [], []

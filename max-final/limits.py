@@ -20,7 +20,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS_FILE = ROOT / "limits.toml"
@@ -58,6 +58,42 @@ class Messages(_Section):
 class Jobs(_Section):
     active_per_person: int = Field(ge=1)
     min_repeat_min: float = Field(ge=1)
+    check_every_s: float = Field(ge=1)
+    late_note_after_min: float = Field(ge=0)
+    fail_pause_after: int = Field(ge=1)
+    lease_s: float = Field(ge=10)
+    later_min: float = Field(ge=1)
+
+
+DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+class Time(_Section):
+    team_timezone: str
+    work_start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    work_end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    work_days: str = Field(pattern=r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(,(Mon|Tue|Wed|Thu|Fri|Sat|Sun))*$")
+
+    @field_validator("team_timezone")
+    @classmethod
+    def _known_zone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo
+        try:
+            ZoneInfo(v)
+        except Exception:
+            raise ValueError(f"unknown time zone {v!r} (e.g. Asia/Tokyo, Europe/Berlin)") from None
+        return v
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.work_end <= self.work_start:
+            raise ValueError("work_end must be after work_start")
+        return self
+
+    @property
+    def days(self) -> set[int]:
+        """The work days as weekday numbers (Mon = 0)."""
+        return {DAY_NAMES.index(d) for d in self.work_days.split(",")}
 
 
 class Approvals(_Section):
@@ -131,6 +167,7 @@ class Limits(_Section):
     ai: AI
     messages: Messages
     jobs: Jobs
+    time: Time
     approvals: Approvals
     search: Search
     knowledge: Knowledge

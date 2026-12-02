@@ -1,0 +1,72 @@
+"""
+The simulator's clock: the real time plus a "time travel" offset (simulator only), so a reminder for 9:00 tomorrow
+can be checked now. The offset lives in a small file that Max reads too (max/clock.py, simulator mode only), so the
+simulated Microsoft cloud and Max always agree what time it is.
+
+  now()                      aware UTC time, offset included
+  jump("hour" | "tomorrow_9" | "monday_9" | "back")   move forward (or back to the real time); returns the offset
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[2]
+TEAM_TZ = ZoneInfo("Asia/Tokyo")      # the simulated team's time zone (world/dates.py TOKYO)
+_cache: dict = {"stamp": None, "offset": 0.0}
+
+
+def path() -> Path:
+    return Path(os.environ.get("SIM_CLOCK_FILE") or ROOT / "data" / "sim_clock.json")
+
+
+def offset_s() -> float:
+    try:
+        st = path().stat()
+    except OSError:
+        return 0.0
+    stamp = (st.st_mtime_ns, st.st_size)
+    if stamp != _cache["stamp"]:
+        try:
+            _cache["offset"] = float(json.loads(path().read_text(encoding="utf-8")).get("offset_s", 0))
+            _cache["stamp"] = stamp
+        except (OSError, ValueError, AttributeError):
+            pass
+    return _cache["offset"]
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(seconds=offset_s())
+
+
+def set_offset(seconds: float) -> float:
+    p = path()
+    if not seconds and not p.exists():
+        return 0.0                         # never travelled: nothing to write
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"offset_s": round(seconds, 3)}), encoding="utf-8")
+    os.replace(tmp, p)
+    return offset_s()
+
+
+def jump(to: str) -> float:
+    """Move the simulated time: +1 hour, to tomorrow 9:00 or the next Monday 9:00 (team time), or back to now."""
+    real = datetime.now(timezone.utc)
+    current = real + timedelta(seconds=offset_s())
+    if to == "back":
+        return set_offset(0)
+    if to == "hour":
+        target = current + timedelta(hours=1)
+    elif to in ("tomorrow_9", "monday_9"):
+        day = current.astimezone(TEAM_TZ).date() + timedelta(days=1)
+        while to == "monday_9" and day.weekday() != 0:
+            day += timedelta(days=1)
+        target = datetime.combine(day, time(9, 0), tzinfo=TEAM_TZ)
+    else:
+        raise ValueError(f"unknown jump {to!r}")
+    return set_offset((target - real).total_seconds())

@@ -2,6 +2,7 @@
 newest version and the index follows; 'missed' means a catch-up; wrong secrets are refused."""
 
 import asyncio
+import shutil
 import time
 
 import httpx
@@ -20,8 +21,7 @@ from teams_sim.cloud.bot_connector import guid
 from teams_sim.server import create_app
 
 
-@pytest.fixture
-def quick_readers(monkeypatch):
+def _quick_readers(monkeypatch):
     monkeypatch.setattr(extract, "read_docx", lambda p: [
         {"title": "text", "where": {"section": ""}, "text": "\n".join(x.text for x in Document(p).paragraphs)}])
 
@@ -32,8 +32,39 @@ def quick_readers(monkeypatch):
 
 
 @pytest.fixture
-def setup(tmp_path, quick_readers, monkeypatch):
+def quick_readers(monkeypatch):
+    _quick_readers(monkeypatch)
+
+
+@pytest.fixture(scope="session")
+def synced(tmp_path_factory, world_cache):
+    """Speed (Step 8): building the simulated world and Max's first full read takes ~20 s. It is done ONCE per test
+    run here; each test starts from a copy (both databases + Max's files), so every test still gets its own fresh,
+    fully read world."""
+    base = tmp_path_factory.mktemp("synced")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("TEAMS_SIM_TODAY", "2026-11-27")
+        mp.setenv("WORLD_CACHE_DIR", str(world_cache))
+        mp.setenv("LIMITS_FILE", str(base / "limits.toml"))
+        mp.setenv("SIM_CLOCK_FILE", str(base / "sim_clock.json"))
+        _quick_readers(mp)
+        sim = create_app(db_path=base / "sim.db", bot_url=None)
+        k = Knowledge(load_teams_settings(_env_file=None, teams_mode="sim"), base / "max", LimitsStore(),
+                      transport=httpx.ASGITransport(app=sim), notify_url="http://max/graph/notify")
+        k.graph.base = "http://sim/graph/v1.0"
+        loop = asyncio.new_event_loop()
+        loop.run_until_complete(k.update())
+        loop.close()
+        k.conn.close()
+        sim.state.conn.close()
+    return base
+
+
+@pytest.fixture
+def setup(tmp_path, quick_readers, monkeypatch, synced):
     """Simulator + Max's knowledge in one process; the simulator's notes are handed straight to Max."""
+    shutil.copy(synced / "sim.db", tmp_path / "sim.db")
+    shutil.copytree(synced / "max", tmp_path / "max")
     sim = create_app(db_path=tmp_path / "sim.db", bot_url=None)
     settings = load_teams_settings(_env_file=None, teams_mode="sim")
     k = Knowledge(settings, tmp_path / "max", LimitsStore(), transport=httpx.ASGITransport(app=sim),

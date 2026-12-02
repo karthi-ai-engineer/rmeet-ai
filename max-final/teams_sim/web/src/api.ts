@@ -66,7 +66,9 @@ export type LiveEvent =
   | { type: "typing"; kind: string; where: string; thread_id: string | null; who: string }
   | { type: "stream"; kind: string; where: string; thread_id: string | null; stream_id: string; text: string }
   | { type: "reset" }
-  | { type: "connected" }; // made here: the connection is (again) open, so reload: anything sent before it opened was missed
+  | { type: "clock" } // time travel: the simulated time moved
+  | { type: "connected" };
+export interface SimClock { now: string; offset_s: number } // made here: the connection is (again) open, so reload: anything sent before it opened was missed
 
 // ---------------- Max's knowledge (the simulator passes these through to Max: /api/max/*)
 
@@ -134,6 +136,10 @@ export const api = {
   /** Where a link points, if `me` may open it (403 = no access, 404 = not in this Teams). */
   link: (me: string, url: string) => call<LinkTarget>(`/api/links?url=${encodeURIComponent(url)}&${as(me)}`),
   reset: () => call<{ ok: boolean }>("/api/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
+  /** The simulated time (time travel: simulator only; Max shares it). */
+  clock: () => call<SimClock>("/api/clock"),
+  travel: (to: "hour" | "tomorrow_9" | "monday_9" | "back") =>
+    call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) }),
   /** What Max has read and how far it is (503 = Max is not running). */
   maxStatus: (me?: string) => call<KnowledgeStatus>(`/api/max/status${me ? `?${as(me)}` : ""}`), // names: only what `me` may see
   /** Search Max's knowledge as a person: only what that person may see. */

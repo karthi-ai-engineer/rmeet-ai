@@ -53,6 +53,7 @@ import { ChannelFiles, FilesTab, PlansTab } from "./ChannelTabs";
 import { CalendarScreen } from "./CalendarScreen";
 import { ActivityScreen, MailScreen } from "./MailActivity";
 import { MaxApp } from "./MaxApp";
+import { TimeTravel } from "./TimeTravel";
 import { CardsGallery } from "./CardsGallery";
 import { EmojiCompare } from "./EmojiCompare";
 import { AvatarLab } from "./avatar/AvatarLab";
@@ -493,6 +494,7 @@ export function App() {
             </MenuPopover>
           </Menu>
           <div style={{ flex: 1 }} />
+          <TimeTravel real={real} className={s.simBtn} />
           <Button size="small" appearance="transparent" className={s.simBtn} icon={<ArrowCounterclockwise16Regular />}
             onClick={resetWorld} data-testid="reset-world">
             Reset world

@@ -63,6 +63,16 @@ def reply(body: dict) -> dict:
                                                  "function": {"name": "ask_for_more_steps", "arguments": json.dumps(
                                                      {"reason": "there are many threads to read",
                                                       "done_so_far": "read the first 10 threads"})}}]}
+    remind = re.search(r"\bremind me in (\d+) (hour|minute)s? to (.+?)[.?!]?$", text, re.I)
+    if remind and body.get("tool_choice") != "none":         # Step 8: a reminder (the time as fields, code does maths)
+        if results:
+            done = results[-1]["content"]
+            return {"content": (done.split(". Tell them")[0] if done.startswith("Reminder") else done)
+                    + "\nSTATUS: answered"}
+        minutes = int(remind.group(1)) * (60 if remind.group(2).lower() == "hour" else 1)
+        return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
+                                                 "function": {"name": "schedule_job", "arguments": json.dumps(
+                                                     {"text": remind.group(3), "in_minutes": minutes})}}]}
     post_to = re.search(r"\bpost (?:it|this|that|the .+?) in ([\w ]+?)(?:\s*$|[.?!])", text, re.I)
     if post_to and results and body.get("tool_choice") != "none":   # Step 6b: search first, then post (approval)
         last = results[-1]["content"]
