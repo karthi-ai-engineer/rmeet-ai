@@ -47,6 +47,13 @@ class Knowledge:
         self.sync = Sync(self, notify_url)
         self.names: dict[str, str] = {}      # AAD id -> display name, as Teams gave them with the members
         self._directory: tuple[float, list[dict]] | None = None
+        if getattr(settings, "client_id", ""):  # real Teams: Max's app id is his registration's client id
+            kn.add_own_app(self.conn, settings.client_id)
+
+    def own_app_seen(self, bot_id: str) -> bool:
+        """Teams addresses Max as 28:<app id>: remember it, so his own posts are never a source for himself. True the
+        first time (the index is then rebuilt once, without them)."""
+        return kn.add_own_app(self.conn, bot_id.split(":", 1)[1] if bot_id.startswith("28:") else bot_id)
 
     def _reader(self):
         """The AI model for pictures and file summaries, if switched on ([knowledge] ai_vision)."""

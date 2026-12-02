@@ -220,3 +220,20 @@ def test_unchanged_pieces_keep_their_meaning_vectors(tmp_path):
     kn.replace_pieces(conn, "chat:chat:x", [piece("morning talk"), piece("lunch talk, and one more line")])
     todo = kn.pieces_without_vectors(conn, "emb")
     assert [p["text"] for p in todo] == ["lunch talk, and one more line"]       # only the changed one
+
+
+def test_max_own_messages_are_never_evidence():
+    """Memory test 1 Dec 2026: Max's old wrong claim came back from search as the source of the same answer."""
+    from max.knowledge.pieces import MAX_OWN, chat_pieces, thread_pieces
+
+    tz = ZoneInfo("Asia/Tokyo")
+    place = {"key": "chat:19:sync@thread.v2", "name": "Sync"}
+    person = lambda mid, text: {"id": mid, "createdDateTime": f"2026-12-01T00:0{mid}:00Z",  # noqa: E731
+                                "from": {"user": {"id": "u1", "displayName": "Rachitaa"}}, "body": {"content": text}}
+    bot = {"id": "2", "createdDateTime": "2026-12-01T00:02:00Z", "from": {"application": {"id": "b", "displayName": "Max"}},
+           "body": {"content": "From what I've read, Kenji handles the warranty returns."}, MAX_OWN: True}
+    [piece] = chat_pieces(place, [person("1", "Who looks after warranty returns?"), bot], tz, 45)
+    assert "Kenji" not in piece["text"] and piece["location"]["messages"] == ["1"]
+    [t] = thread_pieces(place, bot, [person("3", "Thanks, noted.")], tz)
+    assert "Kenji" not in t["text"] and "Max's own message (not a source)" in t["text"]
+    assert chat_pieces(place, [bot], tz, 45) == []

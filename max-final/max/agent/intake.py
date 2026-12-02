@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from max.knowledge.pieces import plain_text
+from max.memory.threads import thread_key
 from max.store import knowledge as kn
 
 log = logging.getLogger("max.agent")
@@ -34,6 +35,7 @@ class Incoming:
     thread_root: str | None = None    # channels: the thread's first message id
     history: list[str] | None = None  # the conversation so far, when the caller already has it (answer tests)
     asker_mri: str = ""               # the asker's Teams id (29:...): who sees a card's buttons
+    quoted_id: str | None = None      # a quote-reply: the quoted message's id ("forget this")
 
 
 @dataclass
@@ -54,6 +56,19 @@ class Situation:
     audience_names: list[str]
     now: datetime                     # in the team's time zone
     history: list[str] = field(default_factory=list)   # earlier messages, oldest first, "Name (time): text"
+    summary: str = ""                 # what Max remembers from earlier in this conversation (thread memory)
+    people: str = ""                  # work facts about the people here, each with its source id (Step 7b)
+    speakers: list[str] = field(default_factory=list)   # AAD ids of who wrote in this thread / chat lately
+
+    @property
+    def root(self) -> str | None:
+        """A channel thread's first message (chats have none: the whole chat is one conversation)."""
+        return self.incoming.thread_root if self.incoming.conversation_type == "channel" else None
+
+    @property
+    def memory_key(self) -> str | None:
+        """The thread memory of this conversation: a channel thread (place + root) or a whole chat (place)."""
+        return thread_key(self.place_key, self.root) if self.place_key else None
 
     @property
     def shared(self) -> bool:
@@ -83,7 +98,7 @@ def place_key_for(conn, inc: Incoming) -> str | None:
 async def audience_of(knowledge, inc: Incoming, place_key: str | None) -> list[str]:
     """Who will see the answer. A 1:1 chat: the asker. Elsewhere: the members of the conversation NOW, asked from
     Teams. An empty audience means nothing may be shared: a shared conversation Max hasn't read yet, or Teams can't
-    say who is in it right now (Max's own copy may miss someone who just joined: review 30 Nov 2026)."""
+    say who is in it right now (Max's own copy may miss someone who just joined)."""
     if inc.conversation_type == "personal":
         return [inc.asker_id]
     if place_key is None:
@@ -96,7 +111,11 @@ async def audience_of(knowledge, inc: Incoming, place_key: str | None) -> list[s
     return sorted(set(members) | {inc.asker_id}) if members else []
 
 
-def history_of(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_min: float) -> list[str]:
+def _when(m: dict) -> datetime:
+    return datetime.fromisoformat(m["createdDateTime"].replace("Z", "+00:00"))
+
+
+def recent_messages(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_min: float) -> list[dict]:
     """The earlier messages of this conversation, oldest first, without the question itself: a channel thread's
     post and replies; in a chat, only the current conversation (a quiet gap of `gap_min` minutes ends one, as for
     pieces), so an old, unrelated question doesn't steer a new one."""
@@ -107,21 +126,27 @@ def history_of(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_m
         root = inc.thread_root
         msgs = [m for m in msgs if root and (m["id"] == root or m.get("replyToId") == root)]
     msgs = [m for m in msgs if m["id"] != inc.id and plain_text(m.get("body"))]
-    when = lambda m: datetime.fromisoformat(m["createdDateTime"].replace("Z", "+00:00"))  # noqa: E731
     if inc.conversation_type != "channel" and msgs:
-        start, now = len(msgs), datetime.now(tz)
-        later = now
+        start, later = len(msgs), datetime.now(tz)
         for i in range(len(msgs) - 1, -1, -1):
-            if (later - when(msgs[i])).total_seconds() >= gap_min * 60:
+            if (later - _when(msgs[i])).total_seconds() >= gap_min * 60:
                 break
-            start, later = i, when(msgs[i])
+            start, later = i, _when(msgs[i])
         msgs = msgs[start:]
+    return msgs[-limit:]
+
+
+def history_lines(msgs: list[dict], tz) -> list[str]:
     out = []
-    for m in msgs[-limit:]:
+    for m in msgs:
         who = m.get("from") or {}
         name = (who.get("user") or who.get("application") or {}).get("displayName", "someone")
-        out.append(f"{name} ({when(m).astimezone(tz):%a %d %b %H:%M}): {plain_text(m.get('body'))[:1500]}")
+        out.append(f"{name} ({_when(m).astimezone(tz):%a %d %b %H:%M}): {plain_text(m.get('body'))[:1500]}")
     return out
+
+
+def history_of(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_min: float) -> list[str]:
+    return history_lines(recent_messages(conn, inc, place_key, limit, tz, gap_min), tz)
 
 
 def names_of(knowledge, ids: list[str], asker_id: str, asker_name: str) -> list[str]:
@@ -135,13 +160,16 @@ async def intake(inc: Incoming, knowledge, limits, *, task_type: str = "answer")
     key = place_key_for(conn, inc)
     place = kn.place(conn, key) if key else None
     audience = await audience_of(knowledge, inc, key)
+    recent = recent_messages(conn, inc, key, limits.get().agent.conversation_messages, knowledge.tz,
+                             limits.get().knowledge.chat_gap_min)
+    speakers = list(dict.fromkeys(((m.get("from") or {}).get("user") or {}).get("id") for m in reversed(recent)))
     return Situation(
         incoming=inc, task_type=task_type, budget=task_budget(limits, task_type), place_key=key,
         place_name=place["name"] if place else ("your 1:1 chat with Max" if inc.conversation_type == "personal" else "this chat"),
         audience=frozenset(audience), audience_names=names_of(knowledge, audience, inc.asker_id, inc.asker_name),
         now=datetime.now(knowledge.tz),
-        history=inc.history if inc.history is not None else history_of(
-            conn, inc, key, limits.get().agent.conversation_messages, knowledge.tz, limits.get().knowledge.chat_gap_min))
+        history=inc.history if inc.history is not None else history_lines(recent, knowledge.tz),
+        speakers=[s for s in speakers if s and s in audience])
 
 
 def allowed_places(knowledge, situation: Situation) -> set[str]:

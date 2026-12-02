@@ -15,6 +15,7 @@ import pytest
 from playwright.sync_api import Browser, Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+RESET_S = 120          # rebuilding the world and telling Max can take a while on a busy PC (e2e 1 Dec 2026)
 
 
 def free_port() -> int:
@@ -85,7 +86,7 @@ def running(tmp_path_factory):
 @pytest.fixture
 def sim(running):
     """A fresh start set for each test."""
-    httpx.post(f"{running}/api/reset", json={}, timeout=10).raise_for_status()
+    httpx.post(f"{running}/api/reset", json={}, timeout=RESET_S).raise_for_status()
     return running
 
 

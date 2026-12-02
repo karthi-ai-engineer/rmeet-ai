@@ -14,6 +14,7 @@ import {
 import { BACKGROUND, PEOPLE, type Source } from "./mock";
 import { MaxCharacter } from "./avatar/MaxCharacter";
 import { api, type ApiCitation, type Reaction } from "./api";
+import { RenderedCard } from "./RenderedCard";
 
 export const MAX_ORANGE = "#F7630C";
 
@@ -379,13 +380,73 @@ function FeedbackForm({ reaction, onClose, onSubmit }: { reaction: Reaction | nu
   );
 }
 
-/** 👍/👎 under one of Max's answers (real mode): opens Teams' form; Submit sends it to Max. Shows what you chose. */
-export function FeedbackButtons({ me, messageId, reaction }: { me: string; messageId: string; reaction?: Reaction | null }) {
+/** Max's own feedback form (Teams' custom feedback loop): Teams asks Max for the dialog (message/fetchTask), shows
+ *  Max's Adaptive Card in it, and sends what was filled in back to Max (message/submitAction). */
+function MaxFeedbackForm({ me, messageId, reaction, dark, onClose, onSubmit }: {
+  me: string; messageId: string; reaction: Reaction | null; dark: boolean; onClose: () => void;
+  onSubmit: (inputs: Record<string, unknown>) => Promise<void>;
+}) {
+  const s = useStyles();
+  const [form, setForm] = useState<{ title: string; card: object } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!reaction) return;
+    let live = true;
+    setForm(null); setError(null); setBusy(false);
+    api.feedbackForm({ as: me, message_id: messageId, reaction })
+      .then((f) => { if (live) setForm(f); })
+      .catch(() => { if (live) setError("Max isn't reachable right now. Try again in a moment."); });
+    return () => { live = false; };
+  }, [reaction, me, messageId]);
+  const like = reaction === "like";
+  return (
+    <Dialog open={!!reaction} onOpenChange={(_, d) => { if (!d.open && !busy) onClose(); }}>
+      <DialogSurface style={{ maxWidth: 480 }} data-testid="feedback-dialog">
+        <DialogBody>
+          <DialogTitle action={
+            <DialogTrigger action="close" disableButtonEnhancement>
+              <Button appearance="subtle" aria-label="Close" icon={<Dismiss24Regular />} disabled={busy} />
+            </DialogTrigger>
+          }>
+            <span className={s.dialogTitle}>
+              <span className={s.dialogIcon}>{like ? <ThumbLike20Filled /> : <ThumbDislike20Filled />}</span>
+              {form?.title ?? "Submit feedback"}
+            </span>
+          </DialogTitle>
+          <DialogContent data-testid="feedback-card">
+            {form ? (
+              <RenderedCard json={form.card} dark={dark} busy={busy} onAction={async (_verb, action) => {
+                if (action.type !== "Action.Submit" || busy) return;
+                setBusy(true); setError(null);
+                try { await onSubmit(action.data); } catch {
+                  setError("Couldn't send your feedback. Try again.");
+                  setBusy(false);
+                }
+              }} />
+            ) : !error && <Spinner size="small" label="Asking Max for the form…" />}
+            {error && <Text role="alert" style={{ color: tokens.colorPaletteRedForeground1 }}>{error}</Text>}
+          </DialogContent>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+/** 👍/👎 under one of Max's answers (real mode): opens Teams' form (or Max's own form when Max asked for it);
+ *  Submit sends it to Max. Shows what you chose. */
+export function FeedbackButtons({ me, messageId, reaction, custom, dark }: { me: string; messageId: string; reaction?: Reaction | null; custom?: boolean; dark?: boolean }) {
   const s = useStyles();
   const [mine, setMine] = useState<Reaction | null>(reaction ?? null);
   const [asking, setAsking] = useState<Reaction | null>(null);
   const [sent, setSent] = useState(0); // bump = show "Thanks" and the little pop once
   useEffect(() => { if (reaction) setMine(reaction); }, [reaction]); // a live update has no reaction: keep yours
+  const send = async (text: string, inputs?: Record<string, unknown>) => {   // Teams' form or Max's own
+    const r = await api.feedback({ as: me, message_id: messageId, reaction: asking!, text, inputs });
+    setMine(r.reaction);
+    setAsking(null);
+    setSent((n) => n + 1);
+  };
   const thumb = (r: Reaction) => {
     const on = mine === r;
     const Icon = r === "like" ? (on ? ThumbLike16Filled : ThumbLike16Regular) : (on ? ThumbDislike16Filled : ThumbDislike16Regular);
@@ -402,12 +463,12 @@ export function FeedbackButtons({ me, messageId, reaction }: { me: string; messa
       {sent > 0 && <span key={sent} className={s.thanks} role="status">Thanks for your feedback</span>}
       {thumb("like")}
       {thumb("dislike")}
-      <FeedbackForm reaction={asking} onClose={() => setAsking(null)} onSubmit={async (text) => {
-        const r = await api.feedback({ as: me, message_id: messageId, reaction: asking!, text });
-        setMine(r.reaction);
-        setAsking(null);
-        setSent((n) => n + 1);
-      }} />
+      {custom ? (
+        <MaxFeedbackForm me={me} messageId={messageId} reaction={asking} dark={!!dark} onClose={() => setAsking(null)}
+          onSubmit={(inputs) => send("", inputs)} />
+      ) : (
+        <FeedbackForm reaction={asking} onClose={() => setAsking(null)} onSubmit={(text) => send(text)} />
+      )}
     </div>
   );
 }

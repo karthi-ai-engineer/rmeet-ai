@@ -45,7 +45,7 @@ import {
   ThumbLike16Regular,
 } from "@fluentui/react-icons";
 import { PEOPLE, TEAMS, THREADS, type Message, type PersonId, type Thread } from "./mock";
-import { ApiError, SHOWCASE, api, cardOf, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
+import { ApiError, FEEDBACK_CUSTOM, SHOWCASE, api, cardOf, chatTime, postTime, startLive, stopLive, useLive, type ApiMessage, type ApiThread, type World } from "./api";
 import { LiveCard, TeamsIdContext } from "./LiveCard";
 import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, OpenLinkContext, RichText, flashMessage, flashTarget, personName, setDirectory, toSources, useStayAtBottom } from "./ui";
 import { ChatScreen, type NavTarget } from "./ChatScreen";
@@ -149,7 +149,7 @@ const useStyles = makeStyles({
 
 // server messages in the shape the screens use
 const toMessage = (m: ApiMessage): Message => ({ id: m.id, author: m.author, time: postTime(m.created_at), at: m.created_at, text: m.text,
-  edited: !!m.edited_at, aiLabel: !!m.ai_label, feedback: !!m.feedback, sources: toSources(m.citations), real: true,
+  edited: !!m.edited_at, aiLabel: !!m.ai_label, feedback: !!m.feedback, feedbackForm: m.feedback === FEEDBACK_CUSTOM, sources: toSources(m.citations), real: true,
   myReaction: m.my_reaction, card: cardOf(m), version: m.edited_at ?? m.created_at });
 /** A live copy replaces the shown one; live events don't say which thumb you pressed, so that is kept. */
 const replaced = (old: Message, msg: Message): Message => ({ ...msg, myReaction: msg.myReaction ?? old.myReaction });
@@ -194,7 +194,7 @@ function MessageView({ m, isReply, me, dark }: { m: Message; isReply?: boolean; 
           </div>
         )}
         <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? true) ? (m.real
-          ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} />
+          ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} custom={m.feedbackForm} dark={dark} />
           : (
             <div className={s.feedback}>
               <Button size="small" appearance="subtle" icon={<ThumbLike16Regular />} aria-label="Like" />

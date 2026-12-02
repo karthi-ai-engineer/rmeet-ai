@@ -36,7 +36,38 @@ conversation_messages = 20       # how many earlier messages of the thread / cha
 rerank = true                    # the AI picks the best 8 of the 40 best search hits (~$0.0005 each search)
 fact_check = true                # an extra AI check of answers with numbers or decisions before they are posted
 working_card_after_s = 5         # a "Working on it" card with Stop appears when an answer takes longer than this
+clear_tool_results_at_tokens = 40000   # a long run: older tool results become one-line stubs (the last 3 stay)
+summarize_steps_at_tokens = 120000     # ... still too long: older steps are summarised (~$0.01)
+continue_at_tokens = 200000            # ... still too long: the Continue card
+keep_tool_results = 3                  # the newest tool results always kept in full when a run is shortened
 thinking = "low"                 # how hard the model thinks: off (as little as the model allows) | minimal | low | medium | high
+
+[memory]
+summary_every_messages = 50      # a thread / chat where Max is active: its summary is updated after this many new messages
+summary_rebuild_every = 20       # ... and rebuilt fresh from the messages after this many updates (keeps it from drifting)
+summary_max_tokens = 1000        # the summary's size; closed items are archived first, then the oldest key facts go
+learn_facts_at = "03:00"         # team time: Max learns work facts about people from the day's messages (then forgets what is due)
+people_card_size = 8             # facts about the people in a conversation that Max keeps in mind while answering
+stale_fact_days = 120            # a fact not seen again for this long is shown "as of <date>"
+one_off_facts_days = 180         # one-off facts (a commitment with a date) are forgotten after this long
+run_cards_days = 60              # what Max did (run cards, their steps and cards) is kept this long
+forget_left_after_days = 30      # someone left every team / chat: their personal memory is deleted after this long
+lessons_per_run = 3              # the most relevant lessons (from people's 👎 + reason, accepted by the team lead) per answer
+lessons_max_per_team = 30        # active lessons per team / chat; more must replace one
+learn_max_usd_per_night = 0.5    # the nightly fact learning stops at this AI spend; the rest goes on the next night (0 = no limit)
+summary_retry_after_min = 30     # a thread summary whose AI call failed is tried again after this long (not every 2 minutes)
+summary_max_usd_per_day = 0.5    # all thread summaries together stop at this AI spend per day; the rest goes on tomorrow (0 = no limit)
+summary_rebuild_messages = 300   # one summary update or rebuild reads at most this many messages (the newest)
+memory_card_size = 20            # facts / summary lines shown on a memory card (the newest first)
+lesson_max_words = 60            # a lesson is one short rule of at most this many words (also a team lead's edit)
+
+[quality]
+# the memory test's pass marks (python run.py memory-quality); any model must reach them
+memory_facts_correct = 0.90      # facts Max learned that are right (precision)
+memory_facts_found = 0.80        # facts in the world that Max learned (recall)
+memory_changes_handled = 0.90    # a changed fact: the old one closed, the new one current
+memory_summary_kept = 0.95       # thread summary items that are still right after updates
+memory_dont_know = 0.90          # "I don't know" when nothing is known
 
 [world]
 generation_budget_usd = 3.0      # one-time cost cap for writing the simulated world's messages (python run.py world-write)

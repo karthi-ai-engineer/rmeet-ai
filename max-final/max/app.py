@@ -9,10 +9,10 @@ Step 5: Max answers questions from what he has read (max/agent), with sources. W
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
-import time
 import warnings
 from pathlib import Path
 
@@ -25,12 +25,16 @@ from microsoft_teams.api import MessageActivity
 from microsoft_teams.api.activities.utils import StripMentionsTextOptions
 from microsoft_teams.apps import ActivityContext, App, FastAPIAdapter
 
+from max import sim_routes
 from max.agent.intake import Incoming
 from max.agent.service import Answers
 from max.config import ROOT, ConfigError, TeamsSettings, load_settings, load_teams_settings
 from max.knowledge.service import Knowledge
 from max.llm import LLM
 from max.log import setup_logging
+from max.memory.facts import FactsMemory
+from max.memory.threads import ThreadMemory
+from max.store import memory as mem
 from max.store import runs as rs
 from max.teams.answer import typing_activity
 from max.teams.followups import FollowUps
@@ -59,7 +63,8 @@ def _only_this_pc(web: FastAPI) -> None:
                 or named not in LOCAL_NAMES:   # a web page using another name for this PC (DNS rebinding)
             return JSONResponse({"error": "simulator mode: only this PC"}, status_code=403)
         handshake = request.url.path == "/graph/notify" and "validationToken" in request.query_params
-        if request.method == "POST" and not handshake and                 not request.headers.get("content-type", "").lower().startswith("application/json"):
+        json_body = request.headers.get("content-type", "").lower().startswith("application/json")
+        if request.method == "POST" and not handshake and not json_body:
             return JSONResponse({"error": "send JSON"}, status_code=415)
         return await call_next(request)
 
@@ -94,22 +99,6 @@ async def conversation_members(app: App | None, service_url: str, conversation: 
     api = app.api.clone(service_url=service_url) if service_url and service_url.rstrip("/") != app.api.service_url else app.api
     found = await api.conversations.get_members(conversation)
     return [{"mri": m.id, "aad": getattr(m, "aad_object_id", None), "name": m.name} for m in found or []]
-
-
-class CaptureOut:
-    """Answer tests: the answer is kept, nothing is sent to Teams."""
-
-    async def update(self, message_id: str, activity) -> None:
-        return None
-
-    async def members(self) -> list[dict]:
-        return []
-
-    async def typing(self) -> None:
-        return None
-
-    async def post(self, activity) -> str | None:
-        return None
 
 
 class ProactiveOut:
@@ -169,6 +158,20 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
         # an approved post into another channel or chat: Max posts there himself (a proactive message)
         answers.out_to = lambda run, conversation: ProactiveOut(app, {**run, "conversation": conversation})
 
+        async def open_personal(person: str, service_url: str = "") -> str | None:
+            """Max opens a person's 1:1 chat himself (Bot Framework "create conversation"; works where Max is
+            installed for them): private cards (09-cards.md Part 5) go there. The person is given by their Entra id;
+            service_url: the Teams service the activity came from (Teams gives it; the default is a guess)."""
+            from microsoft_teams.api import Account
+            from microsoft_teams.api.clients.conversation.params import CreateConversationParams
+
+            api = app.api.clone(service_url=service_url) if service_url and \
+                service_url.rstrip("/") != app.api.service_url else app.api
+            made = await api.conversations.create(CreateConversationParams(
+                members=[Account(id=person, aad_object_id=person)], tenant_id=settings.tenant_id or None))
+            return made.id
+        answers.open_personal = open_personal
+
     @web.get("/health")
     def health():
         return {"ok": True, "teams_mode": settings.teams_mode}
@@ -183,39 +186,19 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             kept = knowledge.sync.take(await request.json())
             return Response(status_code=202 if kept else 400)
 
+    async def nightly_housekeeping() -> dict:
+        """The nightly forgetting: who left or came back (asked from Teams), the rules by age and by people who left,
+        then lesson cards that couldn't be sent before."""
+        from max.memory.forget import housekeeping, members_changed
+
+        await members_changed(knowledge, mem.people_with_memory(knowledge.conn))
+        report = housekeeping(knowledge.conn, answers.limits)
+        report["lesson_cards"] = await answers.send_waiting_lesson_cards()
+        return report
+
     if knowledge is not None and settings.teams_mode == "sim":
-        # The simulator's search page asks here (by the person's AAD id). Real Teams: Max's own tab with Teams
-        # sign-in comes later; until then these routes exist only in simulator mode.
-        @web.get("/knowledge/status")
-        async def knowledge_status(user: str | None = None):
-            return knowledge.summary(user)
-
-        @web.get("/knowledge/search")
-        async def knowledge_search(q: str, user: str, top: int = 8):
-            hits = await knowledge.search(q, user, top=max(1, min(top, 40)))
-            return {"question": q, "hits": hits}
-
-    if answers is not None and settings.teams_mode == "sim":
-        @web.post("/agent/ask")
-        async def agent_ask(request: Request):
-            """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an
-            optional conversation so far. Nothing is posted to Teams; the answer comes back with its sources."""
-            import uuid
-
-            body = await request.json()
-            question, user = str(body.get("question") or "").strip(), str(body.get("user") or "")
-            if not question or not user:
-                return JSONResponse({"error": "question and user are required"}, status_code=400)
-            mid = uuid.uuid4().hex
-            inc = Incoming(id=mid, text=question, conversation_id=f"test:{mid}", conversation_type="personal",
-                           asker_id=user, asker_name=str(body.get("name") or ""),
-                           history=[str(h) for h in body.get("history") or []])
-            started = time.monotonic()
-            rid = await answers.take(inc, CaptureOut(), test=True)
-            run = await answers.finished(rid)
-            return {"answer": run["answer"], "status": run["status"], "state": run["state"], "error": run["error"],
-                    "sources": run["sources"], "steps": run["steps"], "cost_usd": run["cost_usd"],
-                    "seconds": round(time.monotonic() - started, 2), "trail": rs.trail(knowledge.conn, rid)}
+        # the simulator's search page, the answer test and the memory test: simulator mode only (this PC)
+        sim_routes.register(web, knowledge, answers, nightly_housekeeping)
 
     server = uvicorn.Server(uvicorn.Config(web, host=settings.bot_host, port=settings.bot_port, log_level="warning"))
     options: dict = {"http_server_adapter": FastAPIAdapter(app=web, server_factory=lambda _: server)}
@@ -247,11 +230,13 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
         # Max gets every message of the places he is in: is this one for him? (follow-ups without @Max)
         entities = a.model_dump(by_alias=True, exclude_none=True).get("entities") or []
         me = a.recipient.id if a.recipient else ""
+        if me and knowledge is not None and knowledge.own_app_seen(me):     # Max's own posts: never his sources
+            app_tasks.append(asyncio.create_task(knowledge.refresh_index()))
         others = any(e.get("type") == "mention" and (e.get("mentioned") or {}).get("id") not in (me, None)
                      for e in entities)
         quoted = [(e.get("quotedReply") or {}) for e in entities if e.get("type") == "quotedReply"]
-        quotes_max = any(q.get("senderId") == me or (q.get("messageId") and knowledge is not None
-                                                     and rs.by_answer(knowledge.conn, str(q["messageId"])))
+        quotes_max = any(q.get("senderId") == me or (q.get("messageId") and knowledge is not None and
+                                                     rs.by_answer(knowledge.conn, str(q["messageId"]), a.conversation.id))
                          for q in quoted)
         a.text = QUOTED_TAG.sub("", a.text or "")       # Teams puts <quoted messageId="…"/> into a quote-reply's text
 
@@ -265,7 +250,9 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
                 return
             a.strip_mentions_text(StripMentionsTextOptions(account_id=a.recipient.id))
             log.info("message in %s from %s (%s)", conv_type, a.from_.name, why)
-            await answers.take(incoming_from(a), ContextOut(ctx, app), service_url=a.service_url or "",
+            inc = incoming_from(a)
+            inc.quoted_id = next((str(q["messageId"]) for q in quoted if q.get("messageId")), None)
+            await answers.take(inc, ContextOut(ctx, app), service_url=a.service_url or "",
                                bot_id=a.recipient.id if a.recipient else "")
 
         if conv_type == "personal" or mentioned:          # no check needed: straight in (keeps tests and logs simple)
@@ -275,26 +262,70 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             app_tasks.append(task)
             task.add_done_callback(lambda t: app_tasks.remove(t) if t in app_tasks else None)
 
+    @app.on_message_fetch_task
+    async def on_feedback_form(ctx):
+        """Teams' custom feedback loop: a 👍/👎 click asks Max for the form to show (a dialog). A 👎 also asks
+        "Should Max do this differently next time?" (only then it can become a lesson). Teams contract:
+        message/fetchTask -> a task module "continue" response with the Adaptive Card."""
+        from microsoft_teams.api import (Attachment, CardTaskModuleTaskInfo, TaskModuleContinueResponse,
+                                         TaskModuleResponse)
+
+        from max.teams.cards import feedback_form
+
+        reaction = str(ctx.activity.value.data.action_value.reaction)
+        title = "Tell Max what you liked" if reaction == "like" else "Tell Max what went wrong"
+        card = Attachment(content_type="application/vnd.microsoft.card.adaptive", content=feedback_form(reaction))
+        return TaskModuleResponse(task=TaskModuleContinueResponse(value=CardTaskModuleTaskInfo(title=title,
+                                                                                               card=card)))
+
     @app.on_message_submit_feedback
     async def on_feedback(ctx) -> None:
-        """Teams' 👍/👎 under an answer (and the reason someone typed): kept for lessons (Step 7)."""
+        """Teams' 👍/👎 under an answer and what the person filled in: kept; with a reason and "do this
+        differently next time" a 👎 becomes a lesson proposal (Step 7b)."""
         a = ctx.activity
         if knowledge is None or a.value is None:
             return
         target = a.reply_to_id or ""
-        run = rs.by_answer(knowledge.conn, target) if target else None
-        text = str(a.value.action_value.feedback or "")
-        try:  # Teams sends the typed reason as JSON text: {"feedbackText": "..."}
-            import json
-            parsed = json.loads(text) if text.strip().startswith("{") else None
-            if isinstance(parsed, dict):
-                text = str(parsed.get("feedbackText") or "")
-        except ValueError:
-            pass
-        rs.add_feedback(knowledge.conn, message_id=target, run_id=run["id"] if run else None,
-                        user_id=a.from_.aad_object_id or a.from_.id, reaction=str(a.value.action_value.reaction),
-                        text=text)
-        log.info("feedback %s on %s", a.value.action_value.reaction, target)
+        raw = a.value.action_value.feedback or ""
+        form = raw if isinstance(raw, dict) else {}
+        if isinstance(raw, str):  # Teams sends the form as JSON text: {"feedbackText": "...", "next_time": "true"}
+            try:
+                parsed = json.loads(raw) if raw.strip().startswith("{") else {"feedbackText": raw}
+                form = parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                form = {"feedbackText": raw}
+        reaction = str(a.value.action_value.reaction)
+        user, name = a.from_.aad_object_id or a.from_.id, a.from_.name or ""
+        if answers is None:
+            run = rs.by_answer(knowledge.conn, target, a.conversation.id) if target else None
+            rs.add_feedback(knowledge.conn, message_id=target, run_id=run["id"] if run else None, user_id=user,
+                            reaction=reaction, text=str(form.get("feedbackText") or ""))
+        else:
+            async def handle():
+                try:
+                    out = await answers.feedback(message_id=target, user=user, user_name=name, reaction=reaction,
+                                                 form=form, out=ContextOut(ctx, app), conversation=a.conversation.id)
+                    log.info("feedback %s on %s: %s", reaction, target, out)
+                except Exception:
+                    log.exception("feedback on %s failed", target)
+            task = asyncio.create_task(handle())       # Teams wants the invoke answered quickly
+            app_tasks.append(task)
+            task.add_done_callback(lambda t: app_tasks.remove(t) if t in app_tasks else None)
+
+    if knowledge is not None:
+        @app.on_conversation_update
+        async def on_members(ctx) -> None:
+            """Teams: people were added to or removed from a team / chat. Someone gone from every place Max knows
+            them from has their personal memory deleted after [memory] forget_left_after_days (cancelled if they
+            come back)."""
+            from max.memory.forget import members_changed
+
+            a = ctx.activity
+            me = a.recipient.id if a.recipient else ""
+            people = {m.aad_object_id for m in (a.members_removed or []) + (a.members_added or [])
+                      if m.aad_object_id and m.id != me}
+            if people:
+                log.info("members changed: %s", await members_changed(knowledge, people))
 
     if answers is not None:
         @app.on_card_action_execute
@@ -323,6 +354,10 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             if n:
                 log.info("%d unfinished run(s) from before the restart were stopped; the askers were told", n)
             app_tasks.append(asyncio.create_task(answers.keep_expiring(out_for)))  # cards past their expiry
+            if answers.memory is not None:                                          # thread summaries
+                app_tasks.append(asyncio.create_task(answers.memory.keep_up()))
+            if answers.facts is not None:                    # nightly: learn facts, then forget what is due
+                app_tasks.append(asyncio.create_task(answers.facts.keep_up(nightly_housekeeping)))
 
     return app, web, server
 
@@ -348,6 +383,8 @@ async def serve(settings: TeamsSettings) -> None:
 
     knowledge = knowledge_for(settings)
     answers = Answers(knowledge, knowledge.llm, LimitsStore())
+    answers.memory = ThreadMemory(knowledge, knowledge.llm, answers.limits)   # what long threads / chats were about
+    answers.facts = FactsMemory(knowledge, knowledge.llm, answers.limits)     # work facts about people
     app, _, _ = build_app(settings, knowledge, answers)
     reading = asyncio.create_task(knowledge.run())  # Max reads the team and keeps up, in the background
     try:

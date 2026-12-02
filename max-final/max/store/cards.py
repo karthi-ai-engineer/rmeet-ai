@@ -48,6 +48,24 @@ def for_run(conn, run_id: str, kind: str | None = None) -> list[dict]:
     return [_row(r) for r in conn.execute(sql + " ORDER BY created_at", args)]
 
 
+def of_kind(conn, kind: str, state: str | None = None) -> list[dict]:
+    sql, args = "SELECT * FROM cards WHERE kind = ?", [kind]
+    if state:
+        sql, args = sql + " AND state = ?", args + [state]
+    return [_row(r) for r in conn.execute(sql + " ORDER BY created_at", args)]
+
+
+def open_of_kind(conn, kind: str) -> list[dict]:
+    return of_kind(conn, kind, "open")
+
+
+def latest_in_message(conn, message_id: str) -> dict | None:
+    """The newest card in one message (a Working card becomes the Continue or approval card there)."""
+    r = conn.execute("SELECT * FROM cards WHERE message_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                     (message_id,)).fetchone()
+    return _row(r)
+
+
 def set_message(conn, card_id: str, message_id: str) -> None:
     conn.execute("UPDATE cards SET message_id = ? WHERE id = ?", (message_id, card_id))
 

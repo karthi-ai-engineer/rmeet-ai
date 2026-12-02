@@ -3,7 +3,7 @@
 import httpx
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import messages, open_as
+from tests.e2e.conftest import RESET_S, messages, open_as
 
 
 def test_history_with_full_names_and_sliding_dates(browser, sim):
@@ -37,5 +37,5 @@ def test_private_world_stays_private(browser, sim):
 def test_reset_brings_the_same_world_back(browser, sim):
     before = httpx.get(f"{sim}/api/channels/pp-models/threads", params={"as": "prince"}).json()
     httpx.post(f"{sim}/api/messages", json={"as": "prince", "kind": "channel", "where": "pp-models", "text": "temp"})
-    httpx.post(f"{sim}/api/reset", json={})
+    httpx.post(f"{sim}/api/reset", json={}, timeout=RESET_S).raise_for_status()
     assert httpx.get(f"{sim}/api/channels/pp-models/threads", params={"as": "prince"}).json() == before

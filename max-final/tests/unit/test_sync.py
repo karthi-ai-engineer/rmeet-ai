@@ -357,3 +357,30 @@ def test_a_reading_older_than_its_file_is_stale(tmp_path):
     assert _older_than_file({"made_at": "2026-11-27T01:00:00+00:00"}, str(f))
     assert not _older_than_file({"made_at": "2030-01-01T00:00:00+00:00"}, str(f))
     assert not _older_than_file({"made_at": "2026-11-27T01:00:00+00:00"}, str(tmp_path / "gone.pdf"))
+
+
+def test_a_forgotten_reply_can_be_read_again_from_teams(setup):
+    """The memory test's fresh start: an earlier "forget this" wiped Max's copy; Teams still has the message."""
+    from max.store import knowledge as kn
+    from max.store import latest_raw
+    from max.knowledge.pieces import plain_text
+
+    root = post(setup, **{"as": "prince", "kind": "channel", "where": "pp-models", "text": "Badger plan"})
+    reply = post(setup, **{"as": "rachitaa", "kind": "channel", "where": "pp-models", "text": "Badger budget is fine",
+                           "thread_id": root["id"]})
+    run(setup, setup["k"].sync.work())
+    conn = setup["k"].conn
+    [place] = [p["key"] for p in kn.places(conn) if p["key"].endswith("pp-models@thread.tacv2")]
+    key = f"{place}#{reply['id']}"
+    from max.memory.forget import scrub_copies
+    scrub_copies(conn, place, reply["id"], "Badger budget is fine")          # exactly as "forget this" leaves the copy
+    assert plain_text(latest_raw(conn, "message", key)["payload"]["body"]) == ""
+    # an ordinary read of the same unchanged message never brings a forgotten copy back
+    run(setup, setup["k"].sync._fetch(f"teams('{place.split(':', 1)[1].split('/')[0]}')/channels("
+                                      f"'{place.split('/', 1)[1]}')/messages('{root['id']}')/replies('{reply['id']}')",
+                                      "updated"))
+    assert plain_text(latest_raw(conn, "message", key)["payload"]["body"]) == ""
+    from max.sim_routes import reread
+    item = run(setup, reread(setup["k"], place, reply["id"]))
+    assert item == f"thread:{place}#{root['id']}"
+    assert plain_text(latest_raw(conn, "message", key)["payload"]["body"]) == "Badger budget is fine"

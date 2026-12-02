@@ -73,6 +73,45 @@ def messages_in(conn, place_key: str) -> list[dict]:
     return sorted((m for m in msgs if m.get("createdDateTime")), key=lambda m: m["createdDateTime"])
 
 
+def wipe_message_text(conn, item_id: str) -> int:
+    """"Forget this": every stored version of one message (older edits too) loses its text and attachments."""
+    n = 0
+    for seq, payload in conn.execute("SELECT seq, payload FROM raw_items WHERE kind = 'message' AND item_id = ?",
+                                     (item_id,)).fetchall():
+        p = json.loads(payload)
+        if p.get("body") or p.get("attachments"):
+            p["body"], p["attachments"] = {"contentType": "text", "content": ""}, []
+            conn.execute("UPDATE raw_items SET payload = ? WHERE seq = ?", (json.dumps(p, ensure_ascii=False), seq))
+            n += 1
+    return n
+
+
+# ---------------------------------------------------------------- Max's own messages (never a source for himself)
+
+def own_apps(conn) -> set[str]:
+    """Max's own app ids, as Teams showed them (the bot id he is addressed by is 28:<app id>)."""
+    r = conn.execute("SELECT value FROM memory_state WHERE key = 'own_apps'").fetchone()
+    return set(json.loads(r["value"])) if r else set()
+
+
+def add_own_app(conn, app_id: str) -> bool:
+    """Remember one of Max's own app ids. True if it was new."""
+    known = own_apps(conn)
+    if not app_id or app_id in known:
+        return False
+    conn.execute("INSERT OR REPLACE INTO memory_state VALUES ('own_apps', ?)", (json.dumps(sorted(known | {app_id})),))
+    return True
+
+
+def is_max(msg: dict, place_key: str, apps: set[str], posted: set[tuple[str, str]]) -> bool:
+    """A message by Max himself: sent by an app that is Max's own, or one Max kept the id of when he posted it.
+    Other bots and apps (Workflows, Jira, ...) are not Max: their posts are the team's knowledge."""
+    app = (msg.get("from") or {}).get("application") or {}
+    if not app or (msg.get("from") or {}).get("user"):
+        return False
+    return app.get("id") in apps or (place_key, msg.get("id")) in posted
+
+
 # ---------------------------------------------------------------- files
 
 def save_file_version(conn, *, item_id: str, version: str, place_key: str, name: str, modified: str, by_name: str,

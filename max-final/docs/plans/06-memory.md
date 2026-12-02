@@ -93,6 +93,20 @@ Concern (Karthi): the system can't be designed for one person. Some people are i
   - (3) Mixed-team group chats / shared channels: **agreed (26 Nov 2026)**: Max uses only what **everyone** in that
     chat may see (rule R-8). If that blocks an answer, Max says so and offers to answer in the person's 1:1 chat.
 
+## Changes agreed 1 Dec 2026 (Step 7 plan, after `docs/research/memory-build-2026.md`, `memory-lessons-teams-2026.md`)
+- Part 3 privacy: a fact may be used in a place if **at least one** of its sources is visible to everyone there (was:
+  "as private as its most private source"); a change heard in a private place never closes a public fact.
+- Part 3: a deleted fact is learned again only if the person says it themselves; a per-person "learn facts about me"
+  switch, on by default. Guards in code: a word-for-word quote found in a human message, code sets who and when.
+- Part 6: no "Working in ▾" menu in R1 (Max picks the team and says which he used; typing "only Planning" works); the
+  menu may come later.
+- Part 4: a 👎 becomes a lesson proposal only with a reason and a yes to "Should Max do this differently next time?".
+
+## Moved to later (Karthi, 2 Dec 2026)
+- Part 1 **notepad** for long tasks → Step 8 (plans and long tasks).
+- Part 3 **"OK to share"** button and **who may see / correct facts as a setting** → Step 10 (setup page). Until
+  then only the person can correct or delete their facts, and a 1:1-only fact stays in that chat.
+
 ## To discuss (after research)
 1. Working memory and compaction inside a run
 2. Thread memory details (summary updates, what goes in)

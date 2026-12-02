@@ -32,7 +32,10 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from max.knowledge.pieces import plain_text
 from max.knowledge.search import STOPWORDS
+from max.memory.forget import forget_message, may_forget
+from max.memory.threads import ITEM_NAMES, split_key
 from max.store import knowledge as kn
+from max.store import runs as rs
 
 log = logging.getLogger("max.agent")
 
@@ -85,6 +88,14 @@ class Run:
     by_key: dict[str, str] = field(default_factory=dict)
     evidence: list[str] = field(default_factory=list)    # what the tools showed (the answer checks look at it)
     context: str = ""                                    # the question and the conversation (numbers people gave)
+    memory: Any = None                                   # thread memory (max/memory/threads.py), when there is one
+    memory_key: str | None = None                        # ... of this conversation
+    showed_memory: str = ""                              # show_memory was used: "this thread" | "me" (its card follows)
+    facts: Any = None                                    # facts about people (max/memory/facts.py), when there are
+    asker: str = ""                                      # AAD id + name of who asked (whose own memory they may change)
+    asker_name: str = ""
+    place_key: str | None = None                         # this conversation's place
+    quoted: str | None = None                            # a quote-reply's message id ("forget this")
     searches: int = 0
     checked_members: dict[str, float] = field(default_factory=dict)
 
@@ -170,7 +181,7 @@ async def call(run: Run, name: str, raw_args: dict) -> ToolResult:
         result = await t.fn(run, args)
     except ToolError as e:
         return ToolResult(str(e), ok=False)
-    if len(result.text) > MAX_RESULT_CHARS:   # cost and context stay bounded (review 30 Nov 2026)
+    if len(result.text) > MAX_RESULT_CHARS:   # cost and context stay bounded
         result.text = (result.text[:MAX_RESULT_CHARS] + f"\n… (cut at {MAX_RESULT_CHARS} characters: ask for a "
                        "page, a section or use a filter for the rest)")
     run.evidence.append(result.text if result.evidence is None else result.evidence)   # what the model was shown
@@ -293,28 +304,42 @@ def _match_place(run: Run, name: str | None) -> set[str]:
     return hits
 
 
-async def _live_check(run: Run, place_keys: set[str]) -> set[str]:
-    """Live member check (07-rag.md, Step 4 gap): before showing anything from a place, ask Teams NOW who its members
-    are (every kind of place: someone can leave a team too; review 30 Nov 2026). Places where someone in the audience
-    is no longer a member are dropped, and Max's copy of the members is fixed at once. Teams not reachable: dropped."""
+async def live_places(knowledge, audience, place_keys: set[str], checked: dict[str, float]) -> set[str]:
+    """Live member check (07-rag.md): before showing anything from a place, ask Teams NOW who its members are (every
+    kind of place: someone can leave a team too). Returns the places where everyone in the audience is still a
+    member; Max's copy of the members is fixed at once. Teams not reachable: not passed. checked: place -> when it
+    passed (reused for MEMBERS_FRESH_S)."""
     now = time.monotonic()
-    fresh = {k for k in place_keys if now - run.checked_members.get(k, -1e9) < MEMBERS_FRESH_S}
-    todo = [k for k in place_keys - fresh if kn.place(run.knowledge.conn, k) is not None]
+    fresh = {k for k in place_keys if now - checked.get(k, -1e9) < MEMBERS_FRESH_S}
+    todo = [k for k in place_keys - fresh if kn.place(knowledge.conn, k) is not None]
 
     async def one(key: str) -> str | None:
         try:
-            members = await run.knowledge.live_members(key)
+            members = await knowledge.live_members(key)
         except Exception as e:  # don't risk it
             log.warning("live member check failed for %s: %s", key, e)
             return None
-        if run.audience <= set(members):
-            run.checked_members[key] = time.monotonic()
+        if audience and set(audience) <= set(members):
+            checked[key] = time.monotonic()
             return key
-        run.allowed.discard(key)
         return None
 
-    checked = await asyncio.gather(*(one(k) for k in todo))
-    return fresh | {k for k in checked if k}
+    passed = await asyncio.gather(*(one(k) for k in todo))
+    return fresh | {k for k in passed if k}
+
+
+async def live_check(run: Run, place_keys: set[str]) -> set[str]:
+    """The live member check for this run's audience; a place that fails it is no longer allowed in this run."""
+    ok = await live_places(run.knowledge, run.audience, place_keys, run.checked_members)
+    run.allowed -= place_keys - ok
+    return ok
+
+
+def _not_max(run: Run, place_key: str, msgs: list[dict]) -> list[dict]:
+    """Max's own messages are never evidence for himself (his old wrong claim would come back as a source)."""
+    conn = run.knowledge.conn
+    apps, posted = kn.own_apps(conn), rs.max_posted(conn)
+    return [m for m in msgs if not kn.is_max(m, place_key, apps, posted)]
 
 
 # ---------------------------------------------------------------- the reading tools (all L1)
@@ -376,7 +401,7 @@ async def search_knowledge(run: Run, args: SearchArgs) -> ToolResult:
             scores[pid] = scores.get(pid, 0.0) + 1.0 / (RRF_K + rank)
             pieces[pid] = h["piece"]
     pool = [pieces[i] for i in sorted(scores, key=lambda i: -scores[i])[:RERANK_POOL]]
-    allowed_now = await _live_check(run, {p["place_key"] for p in pool})
+    allowed_now = await live_check(run, {p["place_key"] for p in pool})
     pool = [p for p in pool if p["place_key"] in allowed_now]
     if not pool:
         filters = [f for f, v in (("place", args.place), ("person", args.person), ("from", args.from_date),
@@ -447,7 +472,7 @@ async def read_thread(run: Run, args: ThreadArgs) -> ToolResult:
         if ids:  # the conversation, plus what was said just before and after it
             idx = [i for i, m in enumerate(msgs) if m["id"] in ids]
             msgs = msgs[max(0, min(idx) - 5): max(idx) + 6] if idx else []
-    msgs = [m for m in msgs if plain_text(m.get("body"))]
+    msgs = [m for m in _not_max(run, src.place_key, msgs) if plain_text(m.get("body"))]
     if not msgs:
         raise ToolError(f"{src.sid} has no messages any more (deleted).")
     pages = max(1, math.ceil(len(msgs) / PAGE_SIZE))
@@ -478,13 +503,14 @@ async def list_recent(run: Run, args: RecentArgs) -> ToolResult:
         names = sorted(kn.place(conn, k)["name"] for k in places)
         raise ToolError(f"{args.place!r} matches several places: {', '.join(names)}. Say which one.")
     key = next(iter(places))
-    allowed_now = await _live_check(run, {key})
+    allowed_now = await live_check(run, {key})
     if key not in allowed_now:
         raise ToolError(f"No channel or chat here is called like {args.place!r}.")
     place = kn.place(conn, key)
     lo = datetime.combine(args.since, datetime.min.time(), tz)
     hi = datetime.combine((args.until or datetime.now(tz).date()) + timedelta(days=1), datetime.min.time(), tz)
-    msgs = [m for m in kn.messages_in(conn, key) if lo <= _local(m["createdDateTime"], tz) < hi and plain_text(m.get("body"))]
+    msgs = [m for m in _not_max(run, key, kn.messages_in(conn, key))
+            if lo <= _local(m["createdDateTime"], tz) < hi and plain_text(m.get("body"))]
     if not msgs:
         return ToolResult(f"No messages in {place['name']} from {args.since} to {args.until or 'today'}.",
                           note="nothing found")
@@ -757,7 +783,7 @@ async def calc(run: Run, args: CalcArgs) -> ToolResult:
     known = set(_known("\n".join(run.evidence) + "\n" + run.context))
     made_up = [tok for tok in numbers_in(args.expression)
                if (v := _value(tok)) and v[0] > CALC_FREE and v[0] not in known]
-    if made_up:   # a calculation proves nothing about numbers no tool showed (review 30 Nov 2026)
+    if made_up:   # a calculation proves nothing about numbers no tool showed
         raise ToolError(f"Use numbers from the tool results: {', '.join(made_up)} is not in any of them.")
     value = safe_eval(args.expression)
     # only the result counts as shown (the expression's own numbers are already known, or small constants)
@@ -788,6 +814,86 @@ async def list_people(run: Run, args: PeopleArgs) -> ToolResult:
     lines += [f"{p.get('displayName')} · {p.get('jobTitle') or 'no job title'} · {p.get('department') or 'no department'}"
               for p in hits[:60]]
     return ToolResult("\n".join(lines), [src.sid])
+
+
+class MemoryArgs(BaseModel):
+    about: Literal["this thread", "me"] = Field("this thread", description="What to show: 'this thread' (what you "
+                                                "remember about this conversation) or 'me' (work facts about the person "
+                                                "asking)")
+
+
+@tool("L1")
+async def show_memory(run: Run, args: MemoryArgs) -> ToolResult:
+    """What you remember. about='this thread': THIS conversation's running summary (topic, decisions, open questions,
+    action items, key facts), each line cited and dated; people can remove lines with the card that comes with your
+    answer. about='me': the work facts you keep about the person asking ("what do you know about me?"); the card that
+    comes with your answer lets them correct or delete them."""
+    if args.about == "me":
+        return await show_my_facts(run)
+    run.showed_memory = "this thread"
+    lines = memory_lines(run)
+    if not lines:
+        return ToolResult("You don't keep a summary of this conversation yet (you keep one where you have answered "
+                          "people, once there is enough to remember).")
+    return ToolResult("What you remember about this conversation, from people's messages here (each line cites the "
+                      "message it comes from; present it as it is, the card with your answer lets people remove "
+                      "lines):\n" + "\n".join(lines), markers_in(lines))
+
+
+async def show_my_facts(run: Run) -> ToolResult:
+    """Work facts about the asker that everyone here may see NOW (privacy per evidence, members asked from Teams)."""
+    run.showed_memory = "me"
+    if run.facts is None:
+        return ToolResult("You don't keep facts about people yet.")
+    found = await run.facts.usable_now(run.audience, run.asker, lambda keys: live_check(run, keys))
+    you = (f"the person asking you, {run.asker_name}" if run.asker_name else "the person asking you")
+    if not found:
+        return ToolResult(f"You know no work facts about {you} that you can show here. Tell them so in one line, "
+                          "speaking to them as 'you'.")
+    lines = []
+    for f in found:
+        s = f["sources"][-1]
+        place = (kn.place(run.knowledge.conn, s["place_key"]) or {}).get("name", "a correction")
+        lines.append(f"- {f['value']} (from {s['said_by_name']} in {place}, {s['said_at'][:10]}) <fact {f['id']}>")
+    return ToolResult(f"Work facts you keep about {you}. Speak to them as 'you' (these are THEIR facts) and answer in "
+                      "one or two short lines, e.g. \"I know 2 work things about you: you handle … and you own ….\" "
+                      "The card that comes with your answer lists every fact with Correct and Delete buttons, so don't "
+                      "repeat the details. The <fact …> numbers are only for the correct_fact and forget tools: never "
+                      "write them in your answer.\n" + "\n".join(lines))
+
+
+def markers_in(lines: list[str]) -> list[str]:
+    return list(dict.fromkeys(m for line in lines for m in re.findall(r"\[(S\d+)\]", line)))
+
+
+def memory_lines(run: Run) -> list[str]:
+    """This conversation's thread memory as the model sees it: each open item cited by the messages it comes from,
+    like any other source (an uncited summary failed the answer checks: "I cannot confirm …" about his own memory).
+    As it stands now: deleted / forgotten messages took their lines."""
+    if not run.memory_key or run.memory is None:
+        return []
+    items = [i for i in run.memory.items(run.memory_key) if i.get("state") != "closed"]
+    if not items:
+        return []
+    conn = run.knowledge.conn
+    place_key, _ = split_key(conn, run.memory_key)
+    place = kn.place(conn, place_key)
+    by_id = {m["id"]: m for m in run.memory.messages(run.memory_key)}
+    lines = []
+    for i in sorted(items, key=lambda i: list(ITEM_NAMES).index(i["section"]) if i["section"] in ITEM_NAMES else 99):
+        name = ITEM_NAMES.get(i["section"], i["section"])
+        msgs = sorted((by_id[s] for s in i.get("sources") or [] if s in by_id), key=lambda m: m["createdDateTime"])
+        if not msgs or place is None:
+            lines.append(f"{name}: {i['text']} ({i.get('at', '')})")
+            continue
+        last = msgs[-1]
+        src = run.cite(f"memory:{run.memory_key}#{i['id']}", kind="messages", title=f"{place['name']}, what was said",
+                       place=place["name"], place_key=place_key, who=_author(last),
+                       when=_day(last["createdDateTime"], run.tz), quote=_line(last, run.tz)[:300],
+                       link=message_link(place, last["id"], last.get("replyToId")),
+                       location={"kind": "messages", "place": place_key, "messages": [m["id"] for m in msgs]})
+        lines.append(f"[{src.sid}] {name}: {i['text']} ({i.get('at', '')})")
+    return lines
 
 
 class MoreStepsArgs(BaseModel):
@@ -902,6 +1008,54 @@ def check_post_text(run: Run, text: str, members: set[str], target_name: str) ->
         hidden |= details(run.context)
     if details(text) & (hidden - open_):                             # 2. no detail from what they can't see
         raise ToolError(refuse)
+
+
+class CorrectArgs(BaseModel):
+    fact: int = Field(ge=1, description="The fact's number (the <fact …> from show_memory about 'me')")
+    new_value: str = Field(min_length=1, max_length=200, description="What is right now, in one short line")
+
+
+@tool("L2")
+async def correct_fact(run: Run, args: CorrectArgs) -> ToolResult:
+    """Correct a work fact you keep about the person asking (only their OWN facts): the old one is closed and the new
+    one says they corrected it."""
+    if run.facts is None:
+        raise ToolError("You don't keep facts about people yet.")
+    new_id = run.facts.correct(args.fact, args.new_value, by=run.asker, by_name=run.asker_name)
+    if new_id is None:
+        raise ToolError("You can only correct your own facts (show_memory about 'me' lists them).")
+    return ToolResult(f"Corrected: it now says \"{args.new_value}\". Say so in one line.", evidence=args.new_value)
+
+
+class ForgetArgs(BaseModel):
+    what: Literal["fact", "this message", "everything about me"] = Field(
+        description="'fact' (one of their own facts, by id), 'this message' (the message they quote-replied to: "
+                    "their own or yours) or 'everything about me'")
+    fact: int | None = Field(None, ge=1, description="The fact's id, for what='fact'")
+
+
+@tool("L2")
+async def forget(run: Run, args: ForgetArgs) -> ToolResult:
+    """Forget, when the person asks: one of their own facts, the message they quote-replied to (their own or yours),
+    or everything you know about them. It is gone from your memory and search, and you won't learn it again."""
+    conn = run.knowledge.conn
+    if args.what == "everything about me":           # never at once: the person confirms with a click on their card
+        run.showed_memory = "me"
+        return ToolResult(f"Nothing is deleted yet. Tell {run.asker_name} in one line: to delete everything you know "
+                          "about them, press 'Delete everything about me' on the card that comes with your answer (only they "
+                          "can).")
+    if args.what == "fact":
+        if run.facts is None or args.fact is None or not run.facts.delete(args.fact, by=run.asker):
+            raise ToolError("You can only forget their own facts (show_memory about 'me' lists them).")
+        return ToolResult("Forgot that fact. You won't learn it again unless they say it themselves. Say so in one "
+                          "line.")
+    if not run.quoted or not run.place_key:
+        raise ToolError("Ask them to quote-reply to the message they want you to forget, then say 'forget this'.")
+    why = may_forget(conn, run.place_key, run.quoted, run.asker)     # their own, or Max's own (not another bot's)
+    if why:
+        raise ToolError(why)
+    await forget_message(run.knowledge, run.place_key, run.quoted, by=run.asker)
+    return ToolResult("Forgot that message: it is gone from your memory and search. Say so in one line.")
 
 
 def specs(task_type: str) -> list[tuple[str, str, dict]]:

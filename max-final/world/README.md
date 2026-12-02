@@ -8,6 +8,7 @@ Teams, exactly like real data would.
 |---|---|
 | `facts.yaml` | **The fact sheet** (Karthi reviews this): company, people, places, numbers, storylines, dated events, planted facts + traps, canary words, the ~40 files |
 | `messages/samples.yaml` | The storyline messages, written by hand around the events (57) |
+| `messages/memory.yaml` | The memory scenarios' messages (storyline 6, events m701-m745, written by hand); what Max must and must never remember is in the fact sheet's `memory` section (`python run.py memory-quality`) |
 | `messages/generated.yaml` | The everyday messages (~1,220), written by an AI model and checked by code (`make/write_messages.py`); don't edit by hand |
 | `dates.py` | Sliding dates: working-day offsets + Tokyo times, filled in for "today" |
 | `model.py` | Loads the fact sheet and checks it is consistent (places, members, the reading window, references, canaries) |
@@ -23,7 +24,9 @@ weekend, and history always ends today.
 
 **Rules checked by code:** facts Max must answer are at most 19 working days old (inside the 30-day reading window on
 any weekday); "older than the window" facts at least 24; authors are members of the place they post in; canary words
-(`BLUEHERON`, the budget figures) appear only in Product Planning › Budget.
+(`BLUEHERON`, the budget figures) appear only in Product Planning › Budget; every memory scenario's message is in its place by its author, and its unique words and personal talk appear in no other message.
+
+**Max's 1:1 chats:** Max arrives today. Prince's and Praga's chats with him start empty; Rachitaa and Karthi talked to him first thing this morning (before 09:00, memory scenarios), so load or reset the world after 09:00 Tokyo time to have them.
 
 **Good to know while playing:** the dates slide when the world is loaded: after a new day, press **Reset world**
 to bring the history up to today (a restart alone keeps the old dates). When anything in `world/` changes, the

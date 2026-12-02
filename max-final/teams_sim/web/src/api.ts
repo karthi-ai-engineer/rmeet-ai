@@ -46,10 +46,13 @@ export interface ApiMessage {
   edited_at: string | null;
   deleted: number;
   ai_label: number; // the bot marked it "AI generated"
-  feedback: number; // the bot asked for 👍/👎
+  feedback: number; // the bot asked for 👍/👎: 1 = Teams' form, 2 = its own form (Teams asks it: message/fetchTask)
   citations: ApiCitation[];
   my_reaction?: Reaction | null; // lists only: the thumb this person sent (live events don't carry it)
 }
+
+/** ApiMessage.feedback: the bot asked for its OWN 👍/👎 form (Teams asks it for the dialog: message/fetchTask). */
+export const FEEDBACK_CUSTOM = 2;
 
 /** Where a Teams / SharePoint link points (GET /api/links). */
 export type LinkTarget =
@@ -119,9 +122,12 @@ export const api = {
   fileUrl: (me: string, id: string, v?: number) => `/api/files/${encodeURIComponent(id)}?${as(me)}${v ? `&v=${v}` : ""}`,
   post: (body: { as: string; kind: "channel" | "chat"; where: string; text: string; thread_id?: string; quote_id?: string }) =>
     call<ApiMessage>("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-  /** Teams' default feedback form: the server hands it to Max (invoke message/submitAction). */
-  feedback: (body: { as: string; message_id: string; reaction: Reaction; text: string }) =>
+  /** The feedback form was sent: the server hands it to Max (invoke message/submitAction). Max's own form: its inputs. */
+  feedback: (body: { as: string; message_id: string; reaction: Reaction; text: string; inputs?: Record<string, unknown> }) =>
     call<{ message_id: string; reaction: Reaction }>("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  /** Max's own feedback form: the server asks Max for it like Teams does (invoke message/fetchTask). */
+  feedbackForm: (body: { as: string; message_id: string; reaction: Reaction }) =>
+    call<{ title: string; card: object }>("/api/feedback-form", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   /** A card button (trigger "manual") or a card refreshing for this person ("automatic"): Teams' invoke to Max. */
   cardAction: (body: { as: string; message_id: string; verb?: string; data?: Record<string, unknown>; trigger: "manual" | "automatic" }) =>
     call<CardActionResponse>("/api/card-action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),

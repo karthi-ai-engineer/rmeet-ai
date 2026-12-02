@@ -6,7 +6,8 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   GET  /api/channels/{id}/threads?as=...     posts with replies
   GET  /api/chats/{id}/messages?as=...
   POST /api/messages                         {as, kind, where, text, thread_id?, quote_id?, mentions?}
-  POST /api/feedback                         {as, message_id, reaction: like|dislike, text}: Teams' 👍/👎 form -> Max
+  POST /api/feedback                         {as, message_id, reaction: like|dislike, text, inputs?}: the 👍/👎 form -> Max
+  POST /api/feedback-form                    {as, message_id, reaction}: Max's own form (message/fetchTask) -> the dialog
   POST /api/card-action                      {as, message_id, verb, data, trigger: manual|automatic}: a card button
                                              (or a card refreshing for this person) -> Max; returns Max's answer
   GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
@@ -23,6 +24,7 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -50,11 +52,24 @@ class NewMessage(BaseModel):
     mentions: list[str] = []  # ignored: mentions are always read from the text (@Name of someone in that place)
 
 
+class Membership(BaseModel):
+    team: str                         # the department, e.g. "sales"
+    person: str                       # who joins or leaves, e.g. "omar"
+    action: Literal["remove", "add"]
+
+
 class Feedback(BaseModel):
     as_: str = Field(alias="as")  # the person giving feedback
     message_id: str
     reaction: str                 # like | dislike
     text: str = Field("", max_length=4000)
+    inputs: dict | None = None    # Max's own form: its input values (Teams sends them to Max as the feedback)
+
+
+class FeedbackForm(BaseModel):
+    as_: str = Field(alias="as")
+    message_id: str
+    reaction: str
 
 
 class CardAction(BaseModel):
@@ -192,27 +207,53 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         need_access(as_, "chat", cid)
         return with_my_votes(as_, store.chat_messages(conn, cid))
 
-    @app.post("/api/feedback")
-    async def feedback(body: Feedback):
-        """Teams' default feedback form was sent: Teams hands it to the bot as an invoke and waits for its answer."""
-        need_person(body.as_)
+    def feedback_target(person: str, message_id: str, reaction: str) -> dict:
+        need_person(person)
         try:
-            msg = store.get_message(conn, body.message_id)
+            msg = store.get_message(conn, message_id)
         except store.NotFound:
-            raise HTTPException(404, f"no message {body.message_id}")
-        if not store.can_see(conn, body.as_, msg["where_kind"], msg["where_id"]):
-            raise HTTPException(403, f"{body.as_} can't see this message")
+            raise HTTPException(404, f"no message {message_id}")
+        if not store.can_see(conn, person, msg["where_kind"], msg["where_id"]):
+            raise HTTPException(403, f"{person} can't see this message")
         if msg["author"] != "max" or not msg["feedback"] or msg["deleted"] or msg["pending"]:
             raise HTTPException(400, "this message doesn't ask for feedback")
-        if body.reaction not in store.REACTIONS:
+        if reaction not in store.REACTIONS:
             raise HTTPException(400, f"reaction must be one of {store.REACTIONS}")
         if not bot_url:
             raise HTTPException(503, "Max is not connected")
-        activity = bot_connector.build_feedback_invoke(conn, msg, body.as_, body.reaction, body.text, service_url)
-        status = await bot_connector.send_invoke(bot_url, activity)
+        return msg
+
+    @app.post("/api/feedback-form")
+    async def feedback_form(body: FeedbackForm):
+        """Max asked for his own feedback form: like Teams, ask Max for the dialog (message/fetchTask invoke) and
+        return it ({title, card}) for the person to fill in."""
+        msg = feedback_target(body.as_, body.message_id, body.reaction)
+        if msg["feedback"] != bot_connector.FEEDBACK_CUSTOM:
+            raise HTTPException(400, "this message uses Teams' own feedback form")
+        activity = bot_connector.build_feedback_form_invoke(conn, msg, body.as_, body.reaction, service_url)
+        status, answer = await bot_connector.invoke(bot_url, activity)
+        task = (answer or {}).get("task") if isinstance(answer, dict) else None
+        if not 200 <= status < 300 or not isinstance(task, dict) or task.get("type") != "continue":
+            raise HTTPException(502, "Max didn't return a form" if status else "Max is not reachable")
+        value = task.get("value") or {}
+        card = (value.get("card") or {}).get("content")
+        if not isinstance(card, dict):
+            raise HTTPException(502, "Max's form has no card")
+        return {"title": value.get("title") or "Feedback", "card": card}
+
+    @app.post("/api/feedback")
+    async def feedback(body: Feedback):
+        """The feedback form was sent (Teams' default one, or Max's own with its inputs): Teams hands it to the bot
+        as an invoke (message/submitAction) and waits for its answer."""
+        msg = feedback_target(body.as_, body.message_id, body.reaction)
+        inputs = {k: v for k, v in (body.inputs or {}).items() if isinstance(k, str)} or None
+        activity = bot_connector.build_feedback_invoke(conn, msg, body.as_, body.reaction, body.text, service_url,
+                                                       inputs)
+        status = await bot_connector.send_and_wait(bot_url, activity)
         if not 200 <= status < 300:
             raise HTTPException(502, "Max didn't take the feedback" if status else "Max is not reachable")
-        return store.vote(conn, body.as_, msg["id"], body.reaction, body.text)
+        text = str((inputs or {}).get("feedbackText") or body.text)
+        return store.vote(conn, body.as_, msg["id"], body.reaction, text)
 
     @app.post("/api/card-action")
     async def card_action(body: CardAction):
@@ -279,6 +320,23 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         await notifier.changed(msg["where_kind"], msg["where_id"], msg, "created")
         bot_connector.start_delivery(deliveries, conn, msg, bot_url, service_url)
         return msg
+
+    @app.post("/api/members")
+    async def change_members(body: Membership):
+        """A TEST route (no screen uses it, and nobody is checked as a team owner): someone leaves or joins a
+        department, the members change and Max gets Teams' conversationUpdate (membersRemoved / membersAdded), as
+        when a team owner changes it in Teams. The memory test uses it for a person who left."""
+        try:
+            changed = store.set_team_member(conn, body.team, body.person, body.action == "add")
+        except store.NotFound as e:
+            raise HTTPException(404, str(e))
+        except store.NotAllowed as e:
+            raise HTTPException(400, str(e))
+        told = None                              # Max's HTTP answer (0 = not reachable, None = not told)
+        if changed and bot_url:
+            event = bot_connector.build_member_event(conn, body.team, body.person, body.action == "add", service_url)
+            told = await bot_connector.send_and_wait(bot_url, event)
+        return {"changed": changed, "max": told}
 
     @app.post("/api/reset")
     async def reset():

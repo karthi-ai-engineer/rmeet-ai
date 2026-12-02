@@ -43,7 +43,7 @@ def answer_activity(text: str, citations: list[Citation], *, feedback: bool = Tr
             name=_cut(c.title, NAME_CHARS), abstract=_cut(c.quote, ABSTRACT_CHARS) or _cut(c.title, ABSTRACT_CHARS),
             url=c.url or None, keywords=[_cut(k, KEYWORD_CHARS) for k in c.keywords if k][:KEYWORDS] or None))
     if feedback:
-        msg.add_feedback()
+        msg.add_feedback("custom")      # Max's own form: a 👎 can become a lesson (message/fetchTask, Step 7b)
     return msg
 
 

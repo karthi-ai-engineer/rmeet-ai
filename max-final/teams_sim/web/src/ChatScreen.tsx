@@ -53,7 +53,7 @@ import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, RichText, person
 import { CardFrame } from "./CardsGallery";
 import { LiveCard } from "./LiveCard";
 import { CARDS, SORRY_CARD, SORRY_RETRIED_CARD, celebrateCard, welcomeCard } from "./cards";
-import { api, cardOf, chatTime, useLive, type ApiChat, type ApiMessage } from "./api";
+import { FEEDBACK_CUSTOM, api, cardOf, chatTime, useLive, type ApiChat, type ApiMessage } from "./api";
 
 const useStyles = makeStyles({
   wrap: { display: "flex", flex: 1, minWidth: 0, minHeight: 0 },
@@ -329,7 +329,7 @@ function toChatMessage(m: ApiMessage): ChatMessage {
     id: m.id, author: m.author as PersonId | "max", ...chatTime(m.created_at), at: m.created_at, text: m.text,
     quote: m.quote ? { author: personName(m.quote.author), text: plain(m.quote.text) } : undefined,
     card: card ? { before: card } : undefined,
-    system: !m.ai_label, feedback: !!m.feedback, // what Max marked, like Teams does
+    system: !m.ai_label, feedback: !!m.feedback, feedbackForm: m.feedback === FEEDBACK_CUSTOM, // what Max marked, like Teams does
     sources: toSources(m.citations), real: true, myReaction: m.my_reaction, version: m.edited_at ?? m.created_at,
   };
 }
@@ -421,7 +421,7 @@ function MessageRow({ m, me, first, onReply, latest, onPick, fb, onThumb, onCard
             </div>
           )}
           <MessageFooter sources={m.sources} actions={isMax && (m.feedback ?? !m.system) ? (m.real
-            ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} />
+            ? <FeedbackButtons me={me} messageId={m.id} reaction={m.myReaction} custom={m.feedbackForm} dark={!!dark} />
             : ( // showcase: Max's own form design (custom feedback form), on mock data
               <div className={s.feedback}>
                 {fb?.startsWith("down:") && <Text size={200} style={{ color: tokens.colorNeutralForeground3, alignSelf: "center", marginRight: 4 }}>{fb.slice(5)}</Text>}

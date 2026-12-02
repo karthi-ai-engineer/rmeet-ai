@@ -50,7 +50,9 @@ async def read_all(graph: Graph, conn, files_dir: Path, *, window_days: int, now
         async for ch in graph.all(path("teams", tid, "channels")):
             cid, key = ch["id"], f"channel:{tid}/{ch['id']}"
             kn.upsert_place(conn, key=key, kind="channel", team_id=tid, graph_id=cid,
-                            name=f"{team['displayName']} > {ch['displayName']}", private=ch.get("membershipType") == "private",
+                            # a shared channel has its own members like a private one: never the whole team's
+                            name=f"{team['displayName']} > {ch['displayName']}",
+                            private=ch.get("membershipType") in ("private", "shared"),
                             members=await _members(graph, path("teams", tid, "channels", cid, "members")))
             report["places"] += 1
             async for root in graph.all(path("teams", tid, "channels", cid, "messages") + "?$top=50"):

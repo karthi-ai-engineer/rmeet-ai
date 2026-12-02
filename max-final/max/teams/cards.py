@@ -12,6 +12,10 @@ who may act (with buttons). Teams shows the personal one through `refresh.userId
 
 from __future__ import annotations
 
+from datetime import datetime
+
+from max.memory.threads import ITEM_NAMES
+
 CARD = "application/vnd.microsoft.card.adaptive"
 MAX_REFRESH_USERS = 60      # Teams refreshes a card for at most 60 people
 
@@ -119,6 +123,130 @@ def denied(place: str, by_name: str, at: str) -> dict:
 
 
 def post_failed(place: str, by_name: str, at: str, why: str) -> dict:
-    """Approved, but the post didn't go out: say so plainly (review 1 Dec 2026: it showed "Posted")."""
+    """Approved, but the post didn't go out: say so plainly (never "Posted")."""
     return _card([_text(f"Not posted in {place}", weight="Bolder"),
                   _text(f"Approved by {by_name}, {at}, but nothing was posted: {why}", isSubtle=True, size="Small")])
+
+
+ICONS = {"decisions": "📌 ", "action_items": "⏰ "}
+
+
+def hhmm(iso: str | None, tz) -> str:
+    """A card's time of day ("10:42"), in the team's zone."""
+    try:
+        return f"{datetime.fromisoformat(iso).astimezone(tz):%H:%M}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _more(shown: int, total: int, what: str) -> list[dict]:
+    return [_text(f"… and {total - shown} more {what} (the newest are shown).", isSubtle=True, size="Small")] \
+        if total > shown else []
+
+
+def thread_memory(card_id: str, items: list[dict], *, mris: list[str] | None = None, personal: bool = False,
+                  removed: list[str] | None = None, size: int = 20) -> dict:
+    """"What I remember about this thread" (09-cards.md Part 5, same card shape as "what Max knows"): each item with
+    its date; people in the conversation can remove one (it never comes back). At most `size` lines."""
+    body = [_text("What I remember about this conversation", weight="Bolder", size="Medium"),
+            _text("From people's messages here. Remove anything that's wrong; it won't come back.", isSubtle=True,
+                  size="Small", spacing="None")]
+    for item in items[:size]:
+        row = {"type": "ColumnSet", "spacing": "Small", "columns": [
+            {"type": "Column", "width": "stretch", "items": [
+                _text(f"**{ICONS.get(item['section'], '')}{ITEM_NAMES.get(item['section'], item['section'])}:** "
+                      f"{item['text']}"),
+                _text(item.get("at", ""), isSubtle=True, size="Small", spacing="None")]}]}
+        if personal:
+            row["columns"].append({"type": "Column", "width": "auto", "verticalContentAlignment": "Center", "items": [
+                {"type": "ActionSet", "actions": [{"type": "Action.Execute", "title": "Remove", "verb": "remove",
+                                                   "data": {"card": card_id, "item": item["id"]}}]}]})
+        body.append(row)
+    if not items:
+        body.append(_text("Nothing yet.", isSubtle=True))
+    body += _more(min(size, len(items)), len(items), "lines")
+    for text in removed or []:
+        body.append(_text(f"Removed: {text}", isSubtle=True, size="Small"))
+    return _card(body, None, card_id=card_id, mris=mris)
+
+
+def my_memory(card_id: str, facts: list[dict], *, learning: bool, mris: list[str] | None = None,
+              personal: bool = False, note: str = "", size: int = 20) -> dict:
+    """"What do you know about me?" (09-cards.md Part 5): work facts with date + source (the newest `size`); Correct /
+    Delete each; "Delete everything about me"; the "learn facts about me" switch. Only the person sees the buttons."""
+    body = [_text("What I know about you (work only)", weight="Bolder", size="Medium"),
+            _text("From messages people wrote; you can correct or delete anything. A deleted fact isn't learned again "
+                  "unless you say it yourself.", isSubtle=True, size="Small", spacing="None")]
+    for f in facts[:size]:
+        row = {"type": "ColumnSet", "spacing": "Small", "columns": [
+            {"type": "Column", "width": "stretch", "items": [
+                _text(f"{f['value']}"),
+                _text(f"{f.get('as_of', '')} · {f.get('source', '')}", isSubtle=True, size="Small", spacing="None")]}]}
+        if personal:
+            row["columns"].append({"type": "Column", "width": "auto", "verticalContentAlignment": "Center", "items": [
+                {"type": "ActionSet", "actions": [
+                    {"type": "Action.ShowCard", "title": "Correct", "card": {
+                        "type": "AdaptiveCard", "body": [{"type": "Input.Text", "id": f"value_{f['id']}",
+                                                          "value": f["value"], "maxLength": 200, "label": "What is right"}],
+                        "actions": [{"type": "Action.Execute", "title": "Save", "verb": "correct",
+                                     "data": {"card": card_id, "fact": f["id"]}}]}},
+                    {"type": "Action.Execute", "title": "Delete", "verb": "delete",
+                     "data": {"card": card_id, "fact": f["id"]}}]}]})
+        body.append(row)
+    if not facts:
+        body.append(_text("Nothing yet.", isSubtle=True))
+    body += _more(min(size, len(facts)), len(facts), "facts")
+    body.append(_text(f"Learning facts about you: **{'on' if learning else 'off'}**", size="Small"))
+    if note:
+        body.append(_text(note, isSubtle=True, size="Small"))
+    actions = None
+    if personal:
+        actions = [_button("Turn learning off" if learning else "Turn learning on",
+                           "learn_off" if learning else "learn_on", card_id)]
+        if facts:
+            actions.append(_button("Delete everything about me", "delete_all", card_id))
+    return _card(body, actions, card_id=card_id, mris=mris)
+
+
+def new_lesson(card_id: str, *, text: str, from_name: str, reason: str, when: str, similar: list[str],
+               deciders: str, mris: list[str] | None = None, personal: bool = False, editing: bool = False) -> dict:
+    """New lesson (09-cards.md Part 5): the rule, where it came from (👎 + reason), similar lessons; the team lead
+    accepts, edits or rejects."""
+    body = [_text("📌 New lesson for Max", weight="Bolder", size="Medium"),
+            _text(f"From {from_name}'s 👎 on {when}: \"{reason}\"", isSubtle=True, size="Small", spacing="None")]
+    if personal and editing:
+        body.append({"type": "Input.Text", "id": "text", "isMultiline": True, "value": text, "maxLength": 300,
+                     "label": "The lesson"})
+    else:
+        body.append({"type": "Container", "style": "emphasis", "items": [_text(text)]})
+    if similar:
+        body.append(_text("Similar lessons already active:", size="Small", weight="Bolder"))
+        body += [_text(f"• {s}", size="Small", isSubtle=True, spacing="None") for s in similar]
+    body.append(_text(f"Only {deciders} can accept it. Lessons never change approvals or privacy.", isSubtle=True,
+                      size="Small"))
+    actions = None
+    if personal:
+        actions = ([_button("Accept", "accept", card_id, primary=True), _button("Cancel", "view", card_id)] if editing
+                   else [_button("Accept", "accept", card_id, primary=True), _button("Edit", "edit", card_id),
+                         _button("Reject", "reject", card_id)])
+    return _card(body, actions, card_id=card_id, mris=mris)
+
+
+def lesson_decided(text: str, verb: str, by_name: str, at: str) -> dict:
+    title = "✅ Lesson active" if verb == "accept" else "Lesson rejected"
+    return _card([_text(title, weight="Bolder"), _text(text, isSubtle=True),
+                  _text(f"{'Accepted' if verb == 'accept' else 'Rejected'} by {by_name}, {at}", isSubtle=True,
+                        size="Small")])
+
+
+def feedback_form(reaction: str) -> dict:
+    """Max's 👍/👎 form (Teams custom feedback loop: message/fetchTask -> this dialog -> message/submitAction).
+    A 👎 asks one more thing: should Max do this differently next time (only then it can become a lesson)."""
+    like = reaction == "like"
+    body = [{"type": "Input.Text", "id": "feedbackText", "isMultiline": True, "maxLength": 1000,
+             "label": "What did you like?" if like else "What went wrong?", "placeholder": "Add details (optional)"}]
+    if not like:
+        body.append({"type": "Input.Toggle", "id": "next_time", "title": "Max should do this differently next time",
+                     "value": "false", "valueOn": "true", "valueOff": "false"})
+    return {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "version": "1.5",
+            "body": body, "actions": [{"type": "Action.Submit", "title": "Submit", "style": "positive"}]}

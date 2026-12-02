@@ -141,19 +141,31 @@ def build_activity(conn, msg: dict, service_url: str) -> dict:
     return activity
 
 
-def build_feedback_invoke(conn, msg: dict, pid: str, reaction: str, text: str, service_url: str) -> dict:
-    """What Teams sends the bot when someone submits its default feedback form on the bot's message `msg`."""
+def _feedback_activity(conn, msg: dict, pid: str, service_url: str, name: str, value: dict) -> dict:
     activity = build_activity(conn, {**msg, "author": pid, "mentions": [], "text": ""}, service_url)
     for k in ("text", "textFormat"):
         activity.pop(k)
     now = store._now()
-    activity.update({
-        "type": "invoke", "name": "message/submitAction", "id": f"f:{uuid.uuid4()}", "timestamp": now,
-        "localTimestamp": now, "replyToId": msg["id"],
-        "value": {"actionName": "feedback",
-                  "actionValue": {"reaction": reaction, "feedback": json.dumps({"feedbackText": text})}},
-    })
+    activity.update({"type": "invoke", "name": name, "id": f"f:{uuid.uuid4()}", "timestamp": now,
+                     "localTimestamp": now, "replyToId": msg["id"], "value": value})
     return activity
+
+
+def build_feedback_invoke(conn, msg: dict, pid: str, reaction: str, text: str, service_url: str,
+                          inputs: dict | None = None) -> dict:
+    """What Teams sends the bot when someone submits the feedback form on the bot's message `msg`: Teams' default
+    form ({"feedbackText": ...}) or the bot's own form (its input values, as JSON text, the same way)."""
+    form = inputs if inputs else {"feedbackText": text}
+    return _feedback_activity(conn, msg, pid, service_url, "message/submitAction",
+                              {"actionName": "feedback",
+                               "actionValue": {"reaction": reaction, "feedback": json.dumps(form)}})
+
+
+def build_feedback_form_invoke(conn, msg: dict, pid: str, reaction: str, service_url: str) -> dict:
+    """The bot asked for its own feedback form (feedbackLoop type "custom"): a 👍/👎 click makes Teams ask the bot
+    for the dialog to show (message/fetchTask)."""
+    return _feedback_activity(conn, msg, pid, service_url, "message/fetchTask",
+                              {"data": {"actionName": "feedback", "actionValue": {"reaction": reaction}}})
 
 
 CARD = "application/vnd.microsoft.card.adaptive"
@@ -213,8 +225,9 @@ async def invoke(bot_url: str, activity: dict) -> tuple[int, object]:
         return r.status_code, None
 
 
-async def send_invoke(bot_url: str, activity: dict) -> int:
-    """POST an invoke and wait for the bot's answer, like Teams (0 = not reachable)."""
+async def send_and_wait(bot_url: str, activity: dict) -> int:
+    """POST an activity (an invoke, a conversationUpdate) and wait for the bot's answer, like Teams. Returns the HTTP
+    status (0 = not reachable)."""
     return (await invoke(bot_url, activity))[0]
 
 
@@ -240,6 +253,28 @@ async def deliver(conn, msg: dict, bot_url: str, service_url: str) -> None:
         log.warning("Max is not reachable at %s (%s)", bot_url, e.__class__.__name__)
     except Exception:
         log.exception("could not deliver message %s to Max", msg["id"])
+
+
+def build_member_event(conn, tid: str, pid: str, added: bool, service_url: str) -> dict:
+    """The conversationUpdate Teams sends a bot installed in a team when someone joins or leaves the team
+    (channelData.eventType teamMemberAdded / teamMemberRemoved; the conversation is the team's General channel)."""
+    t = store.team(conn, tid)
+    general = store.general_channel(conn, tid)
+    who = store.person(conn, pid)
+    member = {"id": user_id(pid), "name": who["name"], "aadObjectId": guid("user", pid)}
+    team_id = conversation_id("channel", general)
+    return {
+        "type": "conversationUpdate",
+        "id": str(uuid.uuid4()),
+        "channelId": "msteams",
+        "serviceUrl": service_url,
+        "from": {"id": user_id(pid), "aadObjectId": guid("user", pid)},
+        "conversation": {"id": team_id, "conversationType": "channel", "isGroup": True, "tenantId": TENANT_ID},
+        "recipient": {"id": BOT_ID, "name": "Max"},
+        ("membersAdded" if added else "membersRemoved"): [member],
+        "channelData": {"tenant": {"id": TENANT_ID}, "eventType": "teamMemberAdded" if added else "teamMemberRemoved",
+                        "team": {"id": team_id, "name": t["name"], "aadGroupId": guid("team", tid)}},
+    }
 
 
 # ---------------------------------------------------------------- from Max
@@ -352,6 +387,25 @@ def make_router(conn, live, notifier=None) -> APIRouter:
         if notifier is not None:
             await notifier.changed(msg["where_kind"], msg["where_id"], msg, change)
 
+    @router.post("/v3/conversations")
+    async def create_conversation(request: Request):
+        """Bot Framework "create conversation": the bot opens a person's 1:1 chat with it (a proactive message). Like
+        Teams, only for someone the bot is installed for (here: who has a 1:1 chat with Max). The member is given by
+        their Teams id (29:...) or their Entra (AAD) object id. Returns the conversation id."""
+        body = await json_body(request)
+        members = body.get("members") or []
+        if body.get("isGroup") or len(members) != 1:
+            raise HTTPException(400, "only a 1:1 conversation with one person can be created here")
+        want = {str(members[0].get("id") or ""), str(members[0].get("aadObjectId") or "")} - {""}
+        pid = next((p["id"] for p in store.everyone(conn) if {user_id(p["id"]), guid("user", p["id"])} & want), None)
+        if pid is None:
+            raise HTTPException(404, "no such person")
+        try:
+            store.chat(conn, f"max-{pid}")
+        except store.NotFound:
+            raise HTTPException(403, "Max is not installed for this person")
+        return {"id": f"a:max-{pid}"}
+
     @router.post("/v3/conversations/{conv}/activities")
     async def send_to_conversation(conv: str, request: Request):
         return await create(conv, await json_body(request))
@@ -373,7 +427,8 @@ def make_router(conn, live, notifier=None) -> APIRouter:
                 await live.send({"type": "message", "message": msg, "stream_id": mid}, kind, where)
                 await _note(msg, "created")
                 return {"id": mid}
-            msg = store.edit(conn, mid, text, body.get("attachments"), citations=_citations(body))
+            msg = store.edit(conn, mid, text, body.get("attachments"), citations=_citations(body),
+                             ai_label=_ai_generated(body), feedback=_feedback(body))   # the whole activity is replaced
         except store.NotFound as e:
             raise HTTPException(404, str(e))
         except store.NotAllowed as e:
@@ -431,10 +486,17 @@ def _ai_generated(body: dict) -> bool:
                for e in body.get("entities") or [])
 
 
-def _feedback(body: dict) -> bool:
-    """Teams shows 👍/👎 when the bot turns on the feedback loop."""
+FEEDBACK_DEFAULT, FEEDBACK_CUSTOM = 1, 2
+
+
+def _feedback(body: dict) -> int:
+    """Teams shows 👍/👎 when the bot turns on the feedback loop: 0 = off, 1 = Teams' form, 2 = the bot's own form
+    (Teams asks the bot for it: message/fetchTask)."""
     data = body.get("channelData") or {}
-    return bool(data.get("feedbackLoop")) or data.get("feedbackLoopEnabled") is True
+    loop = data.get("feedbackLoop")
+    if isinstance(loop, dict) and loop.get("type") == "custom":
+        return FEEDBACK_CUSTOM
+    return FEEDBACK_DEFAULT if loop or data.get("feedbackLoopEnabled") is True else 0
 
 
 def _citations(body: dict) -> list[dict]:

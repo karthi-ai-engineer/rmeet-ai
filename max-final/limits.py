@@ -93,6 +93,38 @@ class Agent(_Section):
     fact_check: bool
     thinking: str = Field(pattern=r"^(off|minimal|low|medium|high)$")
     working_card_after_s: float = Field(ge=0)
+    clear_tool_results_at_tokens: int = Field(ge=1000)
+    summarize_steps_at_tokens: int = Field(ge=1000)
+    continue_at_tokens: int = Field(ge=1000)
+    keep_tool_results: int = Field(ge=0)
+
+
+class Memory(_Section):
+    summary_every_messages: int = Field(ge=1)
+    summary_rebuild_every: int = Field(ge=1)
+    summary_max_tokens: int = Field(ge=100)
+    learn_facts_at: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    people_card_size: int = Field(ge=0)
+    stale_fact_days: int = Field(ge=1)
+    one_off_facts_days: int = Field(ge=1)
+    run_cards_days: int = Field(ge=1)
+    forget_left_after_days: int = Field(ge=0)
+    lessons_per_run: int = Field(ge=0)
+    lessons_max_per_team: int = Field(ge=1)
+    learn_max_usd_per_night: float = Field(ge=0)
+    summary_retry_after_min: float = Field(ge=0)
+    summary_max_usd_per_day: float = Field(ge=0)
+    summary_rebuild_messages: int = Field(ge=10)
+    memory_card_size: int = Field(ge=1)
+    lesson_max_words: int = Field(ge=5)
+
+
+class Quality(_Section):
+    memory_facts_correct: float = Field(ge=0, le=1)
+    memory_facts_found: float = Field(ge=0, le=1)
+    memory_changes_handled: float = Field(ge=0, le=1)
+    memory_summary_kept: float = Field(ge=0, le=1)
+    memory_dont_know: float = Field(ge=0, le=1)
 
 
 class Limits(_Section):
@@ -104,6 +136,8 @@ class Limits(_Section):
     knowledge: Knowledge
     world: World
     agent: Agent
+    memory: Memory
+    quality: Quality
 
 
 def _merge(base: dict, extra: dict) -> dict:

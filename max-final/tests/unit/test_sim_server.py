@@ -1,5 +1,7 @@
 """Simulator server API for the screens: load, post, live updates, privacy rules, reset."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -163,7 +165,7 @@ def with_max(tmp_path, monkeypatch):
         sent.append((bot_url, activity))
         return 200
 
-    monkeypatch.setattr(bot_connector, "send_invoke", fake_send)
+    monkeypatch.setattr(bot_connector, "send_and_wait", fake_send)
     with TestClient(create_app(db_path=tmp_path / "teams_sim.db", bot_url="http://max.test/api/messages")) as c:
         yield c, sent
 
@@ -227,7 +229,7 @@ def test_feedback_not_remembered_when_max_refuses(with_max, monkeypatch):
     async def refused(bot_url, activity):
         return 500
 
-    monkeypatch.setattr(bot_connector, "send_invoke", refused)
+    monkeypatch.setattr(bot_connector, "send_and_wait", refused)
     mid = answer(client.app.state.conn)["id"]
     assert client.post("/api/feedback", json={"as": "prince", "message_id": mid, "reaction": "like"}).status_code == 502
     assert store.my_votes(client.app.state.conn, "prince") == {}
@@ -373,3 +375,66 @@ def test_state_says_how_teams_knows_me(client):
     assert me["teams_id"] == bot_connector.user_id("rachitaa")
     owners = {t["id"]: t["owners"] for t in client.get("/api/state", params={"as": "rachitaa"}).json()["teams"]}
     assert owners == {"planning": ["prince"], "sales": ["rachitaa"]}
+
+
+def test_max_own_feedback_form_is_fetched_from_max_like_teams_does(with_max, monkeypatch):
+    client, sent = with_max
+    form = {"type": "AdaptiveCard", "version": "1.5", "body": [{"type": "Input.Text", "id": "feedbackText"}],
+            "actions": [{"type": "Action.Submit", "title": "Submit"}]}
+    asked = []
+
+    async def fake_invoke(bot_url, activity):
+        asked.append(activity)
+        return 200, {"task": {"type": "continue", "value": {"title": "Tell Max what went wrong", "card": {
+            "contentType": "application/vnd.microsoft.card.adaptive", "content": form}}}}
+
+    monkeypatch.setattr(bot_connector, "invoke", fake_invoke)
+    db = client.app.state.conn
+    mid = answer(db, feedback=2)["id"]
+    r = client.post("/api/feedback-form", json={"as": "praga", "message_id": mid, "reaction": "dislike"})
+    assert r.status_code == 200 and r.json() == {"title": "Tell Max what went wrong", "card": form}
+    assert asked[0]["name"] == "message/fetchTask" and asked[0]["replyToId"] == mid
+    # Teams' own form: no fetch (400); the form's inputs go to Max with the submit
+    assert client.post("/api/feedback-form", json={"as": "praga", "message_id": answer(db)["id"],
+                                                    "reaction": "dislike"}).status_code == 400
+    r = client.post("/api/feedback", json={"as": "praga", "message_id": mid, "reaction": "dislike",
+                                           "inputs": {"feedbackText": "old numbers", "next_time": "true"}})
+    assert r.status_code == 200
+    assert json.loads(sent[0][1]["value"]["actionValue"]["feedback"]) == {"feedbackText": "old numbers",
+                                                                         "next_time": "true"}
+
+
+def test_a_broken_form_from_max_is_a_clear_error(with_max, monkeypatch):
+    client, _ = with_max
+
+    async def no_form(bot_url, activity):
+        return 200, {"task": {"type": "message", "value": "nope"}}
+
+    monkeypatch.setattr(bot_connector, "invoke", no_form)
+    mid = answer(client.app.state.conn, feedback=2)["id"]
+    assert client.post("/api/feedback-form", json={"as": "praga", "message_id": mid,
+                                                    "reaction": "like"}).status_code == 502
+
+
+def test_someone_leaving_a_team_tells_max_like_teams(with_max):
+    client, sent = with_max
+    r = client.post("/api/members", json={"team": "sales", "person": "omar", "action": "remove"})
+    assert r.status_code == 200 and r.json() == {"changed": True, "max": 200}
+    _, a = sent[0]
+    assert a["type"] == "conversationUpdate" and a["channelData"]["eventType"] == "teamMemberRemoved"
+    assert a["membersRemoved"][0]["aadObjectId"] == bot_connector.guid("user", "omar")
+    assert a["conversation"]["id"] == "19:sa-general@thread.tacv2"          # a team's id is its General channel
+    db = client.app.state.conn
+    assert "omar" not in store.members_of(db, "channel", "sa-accounts")
+    assert client.post("/api/members", json={"team": "sales", "person": "omar", "action": "remove"}).json() == \
+        {"changed": False, "max": None}                                       # nothing changed: Max isn't told
+    r = client.post("/api/members", json={"team": "sales", "person": "omar", "action": "add"})
+    assert r.json()["changed"] and sent[-1][1]["membersAdded"][0]["name"] == "Omar Haddad"
+    assert "omar" in store.members_of(db, "channel", "sa-accounts")
+
+
+def test_member_changes_are_checked(with_max):
+    client, _ = with_max
+    assert client.post("/api/members", json={"team": "sales", "person": "omar", "action": "fire"}).status_code == 422
+    assert client.post("/api/members", json={"team": "nope", "person": "omar", "action": "add"}).status_code == 404
+    assert client.post("/api/members", json={"team": "sales", "person": "max", "action": "remove"}).status_code == 400

@@ -75,8 +75,13 @@ def test_reset_gives_the_same_world(db):
     assert [(r["id"], r["text"]) for r in all_messages(db)] == before
 
 
-def test_max_chats_start_empty(db):
-    assert store.chat_messages(db, "max-prince") == []
+def test_max_chats_start_empty_except_this_mornings_memory_scenarios(db):
+    assert store.chat_messages(db, "max-prince") == [] and store.chat_messages(db, "max-praga") == []
+    mine = store.chat_messages(db, "max-rachitaa")                   # Rachitaa talked to Max before 09:00 today
+    assert any("Larkspur Hotels" in m["text"] for m in mine) and {m["author"] for m in mine} == {"rachitaa", "max"}
+    assert all(m["created_at"].startswith("2026-11-26T23:") for m in mine)  # 08:xx Tokyo on Fri 27 Nov
+    assert store.can_see(db, "rachitaa", "chat", "max-rachitaa") and not store.can_see(db, "prince", "chat", "max-rachitaa")
+    assert any("laptop refresh" in m["text"] for m in store.chat_messages(db, "max-karthi"))
 
 
 def test_history_reaches_this_morning(db):

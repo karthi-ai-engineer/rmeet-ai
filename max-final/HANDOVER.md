@@ -1,6 +1,6 @@
 # Max final: handover
 
-Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
+Last updated: 2 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
 
 ## 1. Where we are in one minute
 
@@ -16,6 +16,9 @@ Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 7 Max remembers** (branch `step-7`): thread summaries + compaction inside a run, people facts (who handles
+  what, date + source, newest wins, per-source privacy), "what do you know about me?" (Correct / Delete), lessons from
+  👎 with a reason (team lead accepts), forgetting (markers, every copy, leavers after 30 days). `docs/plans/step-7.md`.
   **Step 6 Cards, approvals, follow-ups** (branch `step-6`): Working + Stop, Continue, approval cards (Approve / Edit /
   Deny), follow-ups without @Max. `docs/plans/step-6.md`.
   **Step 5 Max answers with sources** (branch `step-5`): the agent loop (`max/agent/`; Pydantic AI only in
@@ -68,7 +71,7 @@ Last updated: 30 Nov 2026. Read with `CLAUDE.md` (rules for Claude).
 | Models | **Gemini only** for now: main `gemini-3.1-flash-lite`, backup `gemini-3.5-flash-lite` (2.5-flash-lite is blocked for new users). `gemini-embedding-2` allowed if tests show it helps. Qwen later. |
 | Agent | **Pydantic AI**, only in `max/agent/runner.py` (swappable to LangGraph). 3 modes: workflow / simple loop / plan-then-act. Skill files per task type (written later). |
 | Safety | Levels L0-L4, approvals by the right person (configurable), Stop button, budgets per task type + Continue card, loop guard, privacy filter, hidden-instruction guard |
-| Memory | Compaction 40k/120k/200k + notepad; thread summaries; people facts with date + source (newer wins); run cards 60 days; lessons only from people (team lead accepts); work-only memory; forgetting rules |
+| Memory | Compaction 40k/120k/200k (notepad: Step 8); thread summaries; people facts with date + source (newer wins); run cards 60 days; lessons only from people (team lead accepts); work-only memory; forgetting rules |
 | Knowledge (RAG) | Agreed (`07-rag.md`): structure-based pieces, keyword + meaning search, AI re-rank to best 8, answer checks, ~250-question test set |
 | Plans | Living plan card + Plans tab; Max's DB is the source of truth; no Microsoft Planner (Karthi, 26 Nov); Jira/Notion later |
 | Time | Team time zone Asia/Tokyo, working hours 9:00-18:00 |
@@ -100,9 +103,25 @@ Notes:
 - Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
   so a new session on another machine has the same rules.
 
-## 5. Next session: start here (30 Nov 2026)
+## 5. Next session: start here (2 Dec 2026)
 
 **Where we stopped:**
+- **Step 7 DONE** (branch `step-7`, pushed). Memory test with the real AI met every target except one known gap,
+  summaries sometimes leaving out a reversed decision. Results, review and gaps are in `docs/plans/step-7.md`.
+- **Next: Step 8** (plans and reminders: decisions log, tasks, living plan card, chases, weekly digest, timers, plus
+  the notepad moved from Step 7). Write `docs/plans/step-8.md` first, split into **small parts** (8a, 8b, ...),
+  each about half a day, and get Karthi's OK.
+- **How we work from Step 8 (agreed 2 Dec):**
+  - one part at a time, fully verified before the next
+  - only one worker changes Max's code
+  - test with the real AI and check in the browser on the **first working slice**, not at the end
+  - free tests may run in parallel; the real-AI test always runs alone
+- **Also to do early in Step 8:** make the unit suite faster (the sync tests wait about 20 s each at setup).
+- `product_marketing/` has its README only; Karthi will give the order and plan.
+- Test budget: about $1 of this week's $5 is left. `data/limits.toml` still raises the daily AI limit to 2,000
+  (delete the file to go back to 1,000).
+
+**Earlier (30 Nov):**
 - **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed), **Step 5 DONE**
   (`step-5`, built on `step-4`): Karthi merges them into `max-final` when happy.
 - **Git identity:** commit only as `karthi-ai-engineer` (repo-local `git config user.email` =
@@ -113,8 +132,6 @@ Notes:
   wins, expiry), approvals (`post_message` into another place, checked again at Approve, privacy guard), follow-ups
   without @Max (quiet on 100% of the real-AI test). `docs/plans/step-6.md`. Where the agent frame stands:
   `docs/plans/15-agent-frame.md`.
-- **Next: Step 7** of `docs/plans/12-build-plan.md`: memory (all 6 parts agreed in `06-memory.md`). Write
-  `docs/plans/step-7.md` first and get Karthi's OK.
 - Today's AI request limit was raised to 2,000 in `data/limits.toml` (local, not in git) so Karthi could try the cards;
   the default (1,000) applies again when that file is removed.
 - Try Step 5: `python run.py start`, open http://localhost:5100, play Rachitaa, ask in Sales > Big accounts

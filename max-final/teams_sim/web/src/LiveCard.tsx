@@ -8,7 +8,8 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ErrorCircle16Regular, Info16Regular } from "@fluentui/react-icons";
 import { CARD_TYPE, api } from "./api";
-import { CardFrame, type CardActionInfo } from "./CardsGallery";
+import { CardFrame } from "./CardsGallery";
+import type { CardActionInfo } from "./RenderedCard";
 import { OpenLinkContext } from "./ui";
 
 /** The Teams id ("29:…") of the person being played: whom a card's refresh.userIds is for. */

@@ -189,6 +189,112 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE runs ADD COLUMN incoming TEXT",       # JSON: the question as Max got it (to continue later)
         "ALTER TABLE runs ADD COLUMN paused TEXT",         # JSON: the conversation with the model so far
     ],
+    # 7: thread memory (Step 7a): a rolling summary per thread / chat where Max is active (06-memory.md Part 2)
+    [
+        """CREATE TABLE thread_memory (
+            key          TEXT PRIMARY KEY,          -- <place key>#<thread root> (a channel thread) | <place key> (a chat)
+            place_key    TEXT NOT NULL,
+            items        TEXT NOT NULL DEFAULT '[]',-- JSON: [{id, section, text, sources: [message ids], state, at}]
+            seen         TEXT NOT NULL DEFAULT '[]',-- JSON: message ids already summarised
+            removed      TEXT NOT NULL DEFAULT '[]',-- JSON: message ids people removed from it (never used again)
+            updates      INTEGER NOT NULL DEFAULT 0,-- incremental updates since the last full rebuild
+            drift        INTEGER NOT NULL DEFAULT 0,-- items the last rebuild dropped that still had sources (a quality signal)
+            active_since TEXT NOT NULL,
+            updated_at   TEXT
+        )""",
+    ],
+    # 8: people facts, lessons, forgetting (Step 7b; 06-memory.md Parts 3-5 + the changes agreed 1 Dec 2026)
+    [
+        """CREATE TABLE facts (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            person      TEXT NOT NULL,              -- AAD id of who it is about
+            person_name TEXT NOT NULL DEFAULT '',
+            kind        TEXT NOT NULL,              -- handles | owns | expertise | preference | commitment
+            subject     TEXT NOT NULL,              -- what about ("GPU suppliers", "summaries")
+            value       TEXT NOT NULL,              -- the fact in one line ("handles the GPU suppliers")
+            fact_key    TEXT NOT NULL,              -- person|kind|subject, normalised (deletion markers use it)
+            confidence  TEXT NOT NULL,              -- high | medium | low (set by code)
+            one_off     INTEGER NOT NULL DEFAULT 0, -- a commitment with a date: forgotten after a while
+            status      TEXT NOT NULL,              -- active | closed | deleted
+            valid_from  TEXT NOT NULL,              -- true in the world from (the first source's time)
+            valid_until TEXT,                       -- ... until (a change closed it)
+            recorded_at TEXT NOT NULL,              -- when Max learned it
+            retired_at  TEXT,                       -- when Max closed or deleted it
+            closed_by   INTEGER                     -- the fact that replaced it
+        )""",
+        "CREATE INDEX facts_by_person ON facts (person, status)",
+        """CREATE TABLE fact_sources (
+            fact_id     INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+            message_key TEXT NOT NULL,              -- <place key>#<message id> (a raw message), or correction:<...>
+            place_key   TEXT NOT NULL,              -- where it was said (who may see it = its members)
+            quote       TEXT NOT NULL,              -- the words, as said
+            said_by     TEXT NOT NULL,              -- AAD id (set by code from the message, never by the AI)
+            said_by_name TEXT NOT NULL DEFAULT '',
+            said_at     TEXT NOT NULL,
+            PRIMARY KEY (fact_id, message_key)
+        )""",
+        """CREATE TABLE forget_markers (
+            kind   TEXT NOT NULL,                   -- message (a message key) | fact (a fact key, never the value)
+            value  TEXT NOT NULL,
+            person TEXT NOT NULL DEFAULT '',        -- whose fact (fact markers): only they may bring it back
+            at     TEXT NOT NULL,
+            PRIMARY KEY (kind, value)
+        )""",
+        """CREATE TABLE memory_switch (
+            person TEXT PRIMARY KEY,                -- "learn facts about me": on by default (Karthi, 1 Dec 2026)
+            learn  INTEGER NOT NULL,
+            at     TEXT NOT NULL
+        )""",
+        """CREATE TABLE lessons (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope       TEXT NOT NULL,              -- team:<team id> | place:<place key> (a 1:1 or group chat)
+            task_type   TEXT NOT NULL DEFAULT 'answer',
+            text        TEXT NOT NULL,              -- "When <situation>, <do X> (because <reason>)"
+            example     TEXT NOT NULL DEFAULT '',   -- the question it came from (matching + its regression test)
+            reason      TEXT NOT NULL DEFAULT '',   -- the person's words
+            state       TEXT NOT NULL,              -- proposed | active | rejected | removed
+            proposed_by TEXT NOT NULL,
+            proposed_by_name TEXT NOT NULL DEFAULT '',
+            decided_by  TEXT,
+            run_id      TEXT,
+            message_id  TEXT,                       -- the answer the 👎 was on
+            good        INTEGER NOT NULL DEFAULT 0, -- answers that used it and got 👍 / 👎
+            bad         INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL,
+            decided_at  TEXT
+        )""",
+        "ALTER TABLE runs ADD COLUMN lessons TEXT",       # JSON: ids of the lessons the run was given
+        "ALTER TABLE feedback ADD COLUMN sorted TEXT",     # lesson | fact | source_wrong | one_off (the AI's sort)
+        """CREATE TABLE people_left (
+            person    TEXT PRIMARY KEY,                -- left every place Max knows them from
+            name      TEXT NOT NULL DEFAULT '',
+            left_at   TEXT NOT NULL,
+            purged_at TEXT                             -- their personal memory was deleted
+        )""",
+        """CREATE TABLE memory_state (
+            key   TEXT PRIMARY KEY,                 -- e.g. learned:<place key> = the newest message time read
+            value TEXT NOT NULL
+        )""",
+    ],
+    # 9: Step 7 review fixes (1 Dec 2026)
+    [
+        # the fact as worded from THIS source: a place only ever sees wording from a source it may see
+        "ALTER TABLE fact_sources ADD COLUMN value TEXT NOT NULL DEFAULT ''",
+        # thread memory item ids are never reused (a card button names an id; a rebuild or removal must not reuse it)
+        "ALTER TABLE thread_memory ADD COLUMN next_item INTEGER NOT NULL DEFAULT 1",
+        """CREATE TABLE personal_chats (
+            person       TEXT PRIMARY KEY,          -- AAD id
+            conversation TEXT NOT NULL,             -- their 1:1 chat with Max (private cards go here)
+            service_url  TEXT NOT NULL DEFAULT '',
+            bot_id       TEXT NOT NULL DEFAULT '',
+            at           TEXT NOT NULL
+        )""",
+    ],
+    # 10: Step 7 final review
+    [
+        # the fact's subject as worded from THIS source (like value): a place never sees another place's wording
+        "ALTER TABLE fact_sources ADD COLUMN subject TEXT NOT NULL DEFAULT ''",
+    ],
 ]
 
 

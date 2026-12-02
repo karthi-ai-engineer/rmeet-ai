@@ -1,0 +1,233 @@
+"""
+Max's routes that exist ONLY with the simulated Teams (TEAMS_MODE=sim, this PC only): the simulator's search page,
+the answer test and the memory test drive Max through them. Real Teams never gets them. The test-only helpers (a
+fresh memory, a timer moved back, a message read again) live here too, never in Max's own code paths.
+
+Contract of the memory routes: docs/plans/step-7.md, "Memory test contract".
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from ai_usage import TEST_SOURCE
+from max.agent.intake import Incoming
+from max.agent.service import Metered
+from max.graph.client import GraphError, path
+from max.memory.forget import forget_message, may_forget
+from max.store import knowledge as kn
+from max.store import memory as mem
+from max.store import latest_raw, put_raw
+from max.store import runs as rs
+
+log = logging.getLogger("max.app")
+
+MEMORY_TABLES = ("fact_sources", "facts", "forget_markers", "memory_switch", "lessons", "people_left", "memory_state",
+                 "thread_memory")      # (personal_chats stay: they are how Max reaches people, not memory)
+
+
+class CaptureOut:
+    """Answer tests: the answer is kept, nothing is sent to Teams."""
+
+    async def update(self, message_id: str, activity) -> None:
+        return None
+
+    async def members(self) -> list[dict]:
+        return []
+
+    async def typing(self) -> None:
+        return None
+
+    async def post(self, activity) -> str | None:
+        return None
+
+
+def fact_out(f: dict) -> dict:
+    """A fact as the memory routes return it."""
+    return {"id": f["id"], "person": f["person"], "kind": f["kind"], "subject": f["subject"], "value": f["value"],
+            "confidence": f["confidence"], "status": f["status"], "valid_from": f["valid_from"],
+            "valid_until": f["valid_until"], "one_off": bool(f["one_off"]),
+            "sources": [{"place": s["place_key"], "message": s["message_key"].rsplit("#", 1)[-1]
+                         if "#" in s["message_key"] else None, "quote": s["quote"], "said_by": s["said_by"],
+                         "said_at": s["said_at"]} for s in f.get("sources") or []]}
+
+
+# ---------------------------------------------------------------- test-only helpers
+
+def wipe_memory(conn) -> None:
+    """A fresh start of Max's memory (each memory test run learns from scratch). The Max app ids stay."""
+    apps = kn.own_apps(conn)
+    for table in MEMORY_TABLES:
+        conn.execute(f"DELETE FROM {table}")
+    for app in apps:
+        kn.add_own_app(conn, app)
+
+
+def backdate_left(conn, person: str, name: str, days_ago: float) -> None:
+    """As if Teams had said this person left `days_ago` days ago (to check the forgetting timer without waiting)."""
+    at = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    conn.execute("INSERT INTO people_left (person, name, left_at) VALUES (?, ?, ?) ON CONFLICT (person) DO UPDATE "
+                 "SET left_at = excluded.left_at, purged_at = NULL", (person, name, at))
+
+
+async def reread(knowledge, place_key: str, message_id: str) -> str | None:
+    """Read one message again from Teams: an earlier test run's "forget this" wiped Max's copy (keeping its old content
+    hash, so a normal read would skip it), but Teams still has it. Returns its index item."""
+    conn = knowledge.conn
+    old = (latest_raw(conn, "message", f"{place_key}#{message_id}") or {}).get("payload") or {}
+    conn.execute("DELETE FROM raw_items WHERE kind = 'message' AND item_id = ?", (f"{place_key}#{message_id}",))
+    if place_key.startswith("channel:"):
+        team, channel = place_key[len("channel:"):].split("/", 1)
+        root = old.get("replyToId")
+        url = path("teams", team, "channels", channel, "messages", root or message_id) + (
+            path("replies", message_id) if root else "")
+        item = f"thread:{place_key}#{root or message_id}"
+    else:
+        url, item = path("chats", place_key[len("chat:"):], "messages", message_id), f"chat:{place_key}"
+    try:
+        msg = await knowledge.graph.get(url)
+    except GraphError:
+        return None
+    put_raw(conn, "message", f"{place_key}#{message_id}", msg)
+    return item
+
+
+# ---------------------------------------------------------------- the routes
+
+def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
+    @web.get("/knowledge/status")
+    async def knowledge_status(user: str | None = None):
+        return knowledge.summary(user)
+
+    @web.get("/knowledge/search")
+    async def knowledge_search(q: str, user: str, top: int = 8):
+        hits = await knowledge.search(q, user, top=max(1, min(top, 40)))
+        return {"question": q, "hits": hits}
+
+    if answers is None:
+        return
+    learning = asyncio.Lock()          # one memory run at a time
+
+    @web.post("/memory/learn")
+    async def memory_learn(request: Request):
+        """Run the nightly learning now. Body (all optional): {"places": [place keys] (default: all),
+        "threads": [thread memory keys to bring up to date now], "housekeeping": true (the nightly forgetting),
+        "fresh": true (TEST ONLY: start from an empty memory: facts, markers, summaries, lessons, people who left),
+        "left": [{"user": aad, "name": "...", "days_ago": 31}] (TEST ONLY: the person's leaving moved back)}.
+        AI calls here are paid from the weekly test budget."""
+        body = await request.json() if (await request.body()) else {}
+        if answers.facts is None or answers.llm is None:
+            return JSONResponse({"error": "facts memory is off (no AI model)"}, status_code=409)
+        if learning.locked():
+            return JSONResponse({"error": "a memory run is already going on"}, status_code=409)
+        async with learning:
+            return await _memory_learn(body)
+
+    async def _memory_learn(body: dict):
+        if body.get("fresh"):
+            forgotten = mem.forgotten_messages(knowledge.conn)
+            wipe_memory(knowledge.conn)
+            items = set()
+            for key in forgotten:                           # Teams still has them: read them again
+                place_key, _, mid = key.rpartition("#")
+                try:
+                    items.add(await reread(knowledge, place_key, mid))
+                except Exception as e:
+                    log.warning("could not read %s again: %s", key, e)
+            if items - {None}:
+                await knowledge.refresh_index(only=items - {None})
+        for who in body.get("left") or []:
+            backdate_left(knowledge.conn, str(who["user"]), str(who.get("name", "")), float(who.get("days_ago", 0)))
+        meter = Metered(answers.llm.for_source(TEST_SOURCE))
+        started = time.monotonic()
+        report = await answers.facts.learn(llm=meter, places=body.get("places"))
+        if body.get("threads") and answers.memory is not None:
+            report["threads"] = {}
+            for key in body["threads"]:
+                mem.activate(knowledge.conn, key, key.rsplit("#", 1)[0] if "#" in key else key)
+                report["threads"][key] = await answers.memory.update(key, force=True, llm=meter)
+        if body.get("housekeeping"):
+            report["housekeeping"] = await nightly_housekeeping()
+        report["seconds"] = round(time.monotonic() - started, 2)
+        report["cost_usd"] = round(meter.cost, 6)
+        return report
+
+    @web.get("/memory/facts")
+    async def memory_facts(user: str, place: str | None = None, everything: bool = False):
+        """Facts about `user` usable in `place` (everyone in it may see a source), each with only those sources and
+        their wording. No place: as the person themselves sees them (their 1:1 view)."""
+        if answers.facts is None:
+            return {"facts": []}
+        if place:
+            p = kn.place(knowledge.conn, place)
+            if p is None:
+                return JSONResponse({"error": f"unknown place {place}"}, status_code=404)
+            audience = set(p["members"])
+        else:
+            audience = {user}
+        out = [fact_out(f) for f in answers.facts.usable(audience, user)]
+        if everything:                                        # closed and deleted too (the test checks history)
+            out_all = [fact_out({**f, "sources": mem.sources(knowledge.conn, f["id"])})
+                       for f in mem.facts(knowledge.conn, user, status=None)]
+            return {"facts": out, "all": out_all}
+        return {"facts": out}
+
+    @web.get("/memory/thread")
+    async def memory_thread(key: str):
+        if answers.memory is None:
+            return JSONResponse({"error": "thread memory is off"}, status_code=409)
+        t = mem.thread(knowledge.conn, key)
+        if t is None:
+            return JSONResponse({"error": f"no memory for {key}"}, status_code=404)
+        return {"key": key, "items": answers.memory.items(key), "text": answers.memory.render(key),
+                "drift": t["drift"], "updates": t["updates"], "seen": t["seen"]}
+
+    @web.post("/memory/forget")
+    async def memory_forget(request: Request):
+        """"Forget this" / delete a fact / "delete everything about me", as that person (the same rules as Max's
+        forget tool: their own message, or Max's own where they are)."""
+        body = await request.json()
+        user, what = str(body.get("user") or ""), str(body.get("what") or "")
+        if not user or what not in ("message", "fact", "everything"):
+            return JSONResponse({"error": "user and what (message | fact | everything) are required"},
+                                status_code=400)
+        if what == "message":
+            place, mid = str(body.get("place") or ""), str(body.get("message") or "")
+            if not place or not mid:
+                return JSONResponse({"error": "place and message are required"}, status_code=400)
+            why = may_forget(knowledge.conn, place, mid, user)
+            if why:
+                return JSONResponse({"error": why}, status_code=403)
+            return {"forgotten": await forget_message(knowledge, place, mid, by=user)}
+        if answers.facts is None:
+            return JSONResponse({"error": "facts memory is off"}, status_code=409)
+        if what == "fact":
+            ok = answers.facts.delete(int(body.get("fact") or 0), by=user)
+            return {"forgotten": ok} if ok else JSONResponse({"error": "not your fact"}, status_code=403)
+        return {"forgotten": answers.facts.delete_all(user)}
+
+    @web.post("/agent/ask")
+    async def agent_ask(request: Request):
+        """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an
+        optional conversation so far. Nothing is posted to Teams; the answer comes back with its sources."""
+        body = await request.json()
+        question, user = str(body.get("question") or "").strip(), str(body.get("user") or "")
+        if not question or not user:
+            return JSONResponse({"error": "question and user are required"}, status_code=400)
+        mid = uuid.uuid4().hex
+        inc = Incoming(id=mid, text=question, conversation_id=f"test:{mid}", conversation_type="personal",
+                       asker_id=user, asker_name=str(body.get("name") or ""),
+                       history=[str(h) for h in body.get("history") or []])
+        started = time.monotonic()
+        rid = await answers.take(inc, CaptureOut(), test=True)
+        run = await answers.finished(rid)
+        return {"answer": run["answer"], "status": run["status"], "state": run["state"], "error": run["error"],
+                "sources": run["sources"], "steps": run["steps"], "cost_usd": run["cost_usd"],
+                "seconds": round(time.monotonic() - started, 2), "trail": rs.trail(knowledge.conn, rid)}

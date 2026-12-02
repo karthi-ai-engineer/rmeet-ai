@@ -13,6 +13,7 @@ One command for everything (standard library only, so it works before anything i
   python run.py world-write write the full world's everyday messages with the AI model (--plan: just show the plan)
   python run.py models      download the file-reading models once (Docling: layout, tables, OCR; ~730 MB)
   python run.py search-quality   is the right piece in Max's top 8 for every planted fact? (needs `start`)
+  python run.py memory-quality   does Max remember the planted memory scenarios right? (needs `start`; 3 runs)
 """
 
 from __future__ import annotations
@@ -197,6 +198,7 @@ COMMANDS = {
     "search-quality": lambda: run_py("-m", "tests.search_quality", *sys.argv[2:]),
     "answer-quality": lambda: run_py("-m", "tests.answer_quality", *sys.argv[2:]),
     "followup-quality": lambda: run_py("-m", "tests.followup_quality"),
+    "memory-quality": lambda: run_py("-m", "tests.memory_quality", *sys.argv[2:]),
     "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 

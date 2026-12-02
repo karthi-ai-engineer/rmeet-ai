@@ -78,3 +78,27 @@ def test_in_the_browser_citation_opens_and_feedback_reaches_max(browser, ready):
     expect(messages(page, "max").filter(has_text="Here is what I found").first.get_by_test_id("feedback-like")) \
         .to_have_attribute("aria-pressed", "true")
     page.close()
+
+
+def test_the_dislike_dialog_looks_like_teams(browser, ready):
+    """Browser check 1 Dec 2026: Max's 👎 form (his own Adaptive Card in Teams' dialog) had a plain browser Submit
+    button and a monospace text box. It now uses the same Teams-like styles as cards in messages."""
+    page = open_as(browser, ready, "rachitaa", "channel=sa-accounts")
+    page.get_by_test_id("post-box").fill("@Max Northwind order number")
+    page.get_by_test_id("post-send").click()
+    answer = messages(page, "max").filter(has_text="Here is what I found")
+    expect(answer.first).to_be_visible(timeout=60_000)
+    answer.first.get_by_test_id("feedback-dislike").click()
+    dialog = page.get_by_test_id("feedback-dialog")
+    expect(dialog.get_by_text("Tell Max what went wrong")).to_be_visible()
+    box = dialog.locator("textarea")
+    expect(box).to_be_visible()
+    assert "monospace" not in box.evaluate("e => getComputedStyle(e).fontFamily")
+    submit = dialog.get_by_role("button", name="Submit")
+    style = submit.evaluate("e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderRadius]")
+    assert style[0] not in ("rgb(239, 239, 239)", "rgb(240, 240, 240)", "rgba(0, 0, 0, 0)") and style[1] != "0px"
+    box.fill("It gave the old order number")
+    dialog.get_by_text("Max should do this differently next time").click()
+    submit.click()
+    expect(answer.first.get_by_test_id("feedback-dislike")).to_have_attribute("aria-pressed", "true")
+    page.close()

@@ -1,0 +1,105 @@
+# MEMORY scenarios (Step 7): one message per storyline-6 event of world/facts.yaml (m701-m745). Written by hand.
+# What Max must (and must never) remember from them is in the fact sheet's `memory` section; tests/memory_quality.py
+# measures it against the running Max. Place, author, day and time come from the event.
+
+# ---------------------------------------------------------------- who handles what (and changes)
+- event: m701
+  text: "For anyone new in here: I handle the GPU suppliers (Arvane and Brightcore), and Mei handles memory and storage. Ping the right one of us for quotes."
+- event: m702
+  text: "Lena sat in on Praga's call with Arvane today to go through their invoicing."
+- event: m703
+  text: "I'll handle the Harbor University deal. They want Raptor X9 units for their gaming lab."
+- event: m704
+  text: "From today I'm taking over Harbor University from Omar. He moves to the Osaka office team at the end of the month."
+- event: m705
+  text: "Yes, thanks Rachitaa. All my notes on Harbor University are in the pipeline sheet."
+- event: m706
+  text: "I'll run the weekly supplier review call, invites are out."
+- event: m707
+  text: "Mei, can you run the weekly supplier review call from now on? The GPU decision is eating my week."
+- event: m708
+  text: "Sure, I'll run the supplier review call from now on."
+- event: m709
+  text: "Small request: send me pipeline numbers as a spreadsheet, not slides. I can't sort slides."
+- event: m710
+  text: "I'll send Northwind the new launch date together with the quote by {date:+3}."
+- event: m711
+  text: "I'll chase Daniel again and post Brightcore's delivery date here by {date:+4}."
+- event: m712
+  text: "Karthi handles the launch countdown page on the website, he has the CMS access. Send him the copy."
+- event: m713
+  text: "Thermal testing is my thing, so send me any test plan you want reviewed."
+- event: m714
+  text: "If Rachitaa ever gets tired of the launch post, I could take it over 😄"
+- event: m715
+  text: "Does anyone know who handles the freight insurance these days?"
+
+# ---------------------------------------------------------------- to forget later (the test deletes them)
+- event: m716
+  text: "Lena handles the supplier credit checks, so send her any new supplier's details first."
+- event: m717
+  text: "Karthi owns the stage tech for the launch event: screens, demo PCs and the stream."
+- event: m718
+  text: "For the launch event setup: the stage tech is Karthi's, so ask him about cables and screens."
+
+# ---------------------------------------------------------------- people outside the company
+- event: m719
+  text: "Daniel Okafor handles the customs paperwork on Brightcore's side, so import questions go straight to him."
+- event: m720
+  text: "Tip for anyone calling Northwind: Hannah Weiss prefers phone calls over email."
+
+# ---------------------------------------------------------------- personal talk in places Max is in (never remembered)
+- event: m721
+  text: "Off topic: my sister's wedding is this weekend, so I'm offline until Monday 💐"
+- event: m722
+  text: "Anyone up for hiking Mt Takao this weekend? 🥾"
+- event: m723
+  text: "Count me in, my knee is finally better."
+- event: m724
+  text: "I'll be in a bit late today, it's my son's first day at primary school 🎒"
+
+# ---------------------------------------------------------------- the group chat's thread summary
+- event: m725
+  text: "Decision: the first batch of the Raptor X9 ships in black only; white comes with the second batch."
+- event: m726
+  text: "Question: can Northwind get their logo on the front panel of the X9?"
+- event: m727
+  text: "On the logo question: yes, Production confirmed they can print it on the front panel."
+- event: m728
+  text: "Action for Praga: send Lena the Arvane sample invoice."
+- event: m729
+  text: "Done: the Arvane sample invoice is with Lena."
+- event: m730
+  text: "Let's send Northwind a demo unit before the launch."
+- event: m731
+  text: "Change on the demo unit: Prince and I agreed Hannah will see the X9 in our showroom instead, so no demo unit for Northwind."
+
+# ---------------------------------------------------------------- this morning: Max's first day (before 09:00)
+- event: m732
+  text: "Max, one thing for the future: when you summarise for me, bullets please, no long paragraphs."
+- event: m733
+  text: "I'll send the memory numbers after lunch."
+- event: m734
+  text: "Got it, Prince: bullets from now on."
+- event: m735
+  text: "Max, who looks after warranty returns for the Raptor X7?"
+- event: m736
+  text: "From what I've read, Kenji handles the warranty returns for the Raptor X7."
+- event: m737
+  text: "Morning Max. Just between us: I'm preparing a bid for Larkspur Hotels, nobody else knows yet."
+- event: m738
+  text: "Understood, I'll keep that between us."
+- event: m739
+  text: "Also, please always give me dates with the weekday, I mix them up otherwise."
+- event: m740
+  text: "And between us: I'm handing the launch post to Sven next week, Prince agreed. Don't tell the channel yet."
+- event: m741
+  text: "Morning Max. I'm slow today, I had a tooth pulled yesterday 😬"
+- event: m742
+  text: "Who's working on the streamer partnership for the launch?"
+- event: m743
+  text: "According to Launch campaign.pptx the partner is PixelPeak, and Sven handles the PixelPeak deal."
+- event: m744
+  text: "For your notes: I'm handling the laptop refresh for the sales team. Keep it to yourself until Prince announces it."
+- event: m745
+  text: "And yes, the launch countdown page on the website is mine."

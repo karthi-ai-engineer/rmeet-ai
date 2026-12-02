@@ -60,6 +60,7 @@ class Loop:
     on_model: Callable[[int, dict], None] | None = None   # called after each model reply (ms, usage) for the audit
     pause_on_budget: bool = False     # True: a used-up budget pauses the run (Continue card) instead of wrapping up
     resume: list[Turn] | None = None  # go on from a paused run's conversation
+    compact: Callable[[list[Turn]], Awaitable[list[Turn]]] | None = None   # shortens a long run (max/agent/compact.py)
 
 
 @dataclass
@@ -137,6 +138,8 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
 
     async def think(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         turns = _turns(messages)
+        if loop.compact is not None:          # working memory: shorten a long run (may raise Halt("budget"))
+            turns = await loop.compact(turns)
         seen[:] = turns
         reply = await llm.chat(turns, tools=specs, system=info.instructions or loop.system, effort=loop.effort)
         _count(outcome, loop, reply)

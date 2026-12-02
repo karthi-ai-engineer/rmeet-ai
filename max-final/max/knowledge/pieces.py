@@ -6,18 +6,23 @@ clear label on top, and on every piece where it is and who may see it (its place
   chat    split into conversations by quiet gaps ([knowledge] chat_gap_min, default 45 minutes)
   file    the reader's sections (sheet rows, slide, page, heading); a long section split, its heading kept
 
-Deleted messages are never in a piece; edited ones only with their newest text.
+Deleted messages are never in a piece; edited ones only with their newest text. Max's OWN messages (flagged by the
+index, which knows Max's app ids) are never in a piece: his words are never a source for himself, or an old wrong
+claim of his comes back as the evidence for the same answer. Other bots' and apps' posts (Workflows, Jira, ...) are
+the team's knowledge and stay.
 """
 
 from __future__ import annotations
 
 import html
+import json
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 MAX_TOKENS = 800       # a piece above this is split
 TARGET_TOKENS = 600    # size of the parts when splitting
+MAX_OWN = "_max_own"   # set by the index on Max's own messages
 
 
 def tokens(text: str) -> int:
@@ -41,16 +46,32 @@ def _local(iso: str, tz: ZoneInfo) -> datetime:
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(tz)
 
 
+def quoted(attachment: dict) -> dict | None:
+    """A quote-reply's reference to the quoted message ({messageId, messagePreview, messageSender}), or None.
+    Graph sends its content as JSON text; the simulator as an object."""
+    if attachment.get("contentType") != "messageReference":
+        return None
+    content = attachment.get("content") or {}
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            content = {}
+    return content if isinstance(content, dict) else {}
+
+
 def _line(msg: dict, tz: ZoneInfo) -> str:
     t = _local(msg["createdDateTime"], tz)
-    quote = next((a for a in msg.get("attachments") or [] if a.get("contentType") == "messageReference"), None)
-    prefix = f'(replying to "{(quote.get("content") or {}).get("messagePreview", "")[:80]}") ' if quote else ""
+    ref = next((r for r in map(quoted, msg.get("attachments") or []) if r is not None), None)
+    preview = str((ref or {}).get("messagePreview") or "")[:80]
+    prefix = f'(replying to "{preview}") ' if preview else ("(replying) " if ref is not None else "")
     edited = " (edited)" if msg.get("lastEditedDateTime") else ""
     return f"{_author(msg)} ({t:%Y-%m-%d %H:%M}){edited}: {prefix}{plain_text(msg.get('body'))}"
 
 
 def _alive(msg: dict) -> bool:
-    return not msg.get("deletedDateTime") and bool(plain_text(msg.get("body")))
+    """A message that is still there and not Max's own (his words never count as evidence)."""
+    return not msg.get("deletedDateTime") and not msg.get(MAX_OWN) and bool(plain_text(msg.get("body")))
 
 
 def _groups(lines: list[tuple[str, dict]], budget: int) -> list[list[tuple[str, dict]]]:
@@ -72,7 +93,8 @@ def thread_pieces(place: dict, root: dict, replies: list[dict], tz: ZoneInfo) ->
         return []
     started = _local(root["createdDateTime"], tz)
     title = f"{place['name']}: thread started by {_author(root)} on {started:%Y-%m-%d}"
-    head = _line(root, tz) if root_alive else f"(The first post of this thread was deleted.) ({started:%Y-%m-%d %H:%M})"
+    gone = "is Max's own message (not a source)" if root.get(MAX_OWN) and not root.get("deletedDateTime") else "was deleted"
+    head = _line(root, tz) if root_alive else f"(The first post of this thread {gone}.) ({started:%Y-%m-%d %H:%M})"
     reply_lines = [(_line(r, tz), r) for r in alive]
     all_msgs = ([root] if root_alive else []) + alive
     modified = max(m.get("lastModifiedDateTime") or m["createdDateTime"] for m in all_msgs)

@@ -1,5 +1,7 @@
 """Fake Microsoft bot service: what Max receives, and what Max can send back (real Bot Framework contract)."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from microsoft_teams.api.activities import ActivityTypeAdapter
@@ -146,6 +148,19 @@ def test_update_and_delete_own_message(client, db):
     assert store.get_message(db, mid)["text"] == "Done ✅"
     assert client.delete(f"/v3/conversations/a:max-prince/activities/{mid}").status_code == 200
     assert store.get_message(db, mid)["deleted"] == 1
+
+
+def test_a_working_card_that_becomes_the_answer_gets_its_feedback_and_ai_label(client, db):
+    """Found by the memory test (1 Dec 2026): an edit replaces the whole activity, also 👍/👎 and the AI label."""
+    mid = bot_send(client, "a:max-prince", {"text": "Working…"}).json()["id"]
+    assert store.get_message(db, mid)["feedback"] == 0
+    client.put(f"/v3/conversations/a:max-prince/activities/{mid}", json={
+        "type": "message", "id": mid, "text": "The answer",
+        "channelData": {"feedbackLoop": {"type": "custom"}},
+        "entities": [{"type": "https://schema.org/Message", "@type": "Message", "@context": "https://schema.org",
+                      "additionalType": ["AIGeneratedContent"]}]})
+    msg = store.get_message(db, mid)
+    assert msg["feedback"] == 2 and msg["ai_label"] == 1
 
 
 def test_cannot_change_someone_elses_message(client, db):
@@ -453,3 +468,36 @@ def test_who_a_card_refreshes_for(db):
     assert not bc.refreshes_for({**card, "refresh": {"action": {"type": "Action.Submit"}, "userIds": [bc.user_id("prince")]}}, "prince")
     assert bc.card_of({"attachments": [{"contentType": "image/png"}, {"contentType": bc.CARD, "content": card}]}) == card
     assert bc.card_of({"attachments": []}) is None
+
+
+def test_a_custom_feedback_loop_is_remembered_as_max_own_form(client, db):
+    mid = bot_send(client, "a:max-prince", {"text": "Answer", "channelData": {"feedbackLoop": {"type": "custom"}}}).json()["id"]
+    assert store.get_message(db, mid)["feedback"] == bc.FEEDBACK_CUSTOM
+
+
+def test_the_feedback_form_invoke_is_what_teams_sends(db):
+    """Teams' custom feedback loop: a 👎 click asks the bot for its form (message/fetchTask); the SDK must route it."""
+    from microsoft_teams.api.activities import ActivityTypeAdapter
+    from microsoft_teams.api.activities.invoke.message.fetch_task import MessageFetchTaskInvokeActivity
+
+    answer = store.post(db, "max", "chat", "max-prince", "Old price", feedback=2)
+    a = bc.build_feedback_form_invoke(db, answer, "prince", "dislike", SU)
+    assert a["name"] == "message/fetchTask" and a["replyToId"] == answer["id"]
+    assert a["value"] == {"data": {"actionName": "feedback", "actionValue": {"reaction": "dislike"}}}
+    parsed = ActivityTypeAdapter.validate_python(a)
+    assert isinstance(parsed, MessageFetchTaskInvokeActivity) and parsed.value.data.action_value.reaction == "dislike"
+    sub = bc.build_feedback_invoke(db, answer, "prince", "dislike", "", SU,
+                                   inputs={"feedbackText": "old numbers", "next_time": "true"})
+    assert json.loads(sub["value"]["actionValue"]["feedback"]) == {"feedbackText": "old numbers", "next_time": "true"}
+
+
+def test_max_can_open_a_persons_1_1_chat_himself(client, db):
+    """Bot Framework "create conversation" (Step 7 review #5: private cards go to the 1:1 chat)."""
+    r = client.post("/v3/conversations", json={"members": [{"id": bc.guid("user", "prince"),
+                                                            "aadObjectId": bc.guid("user", "prince")}]})
+    assert r.status_code == 200 and r.json()["id"] == "a:max-prince"
+    assert client.post("/v3/conversations", json={"members": [{"id": bc.user_id("prince")}]}).json()["id"] == \
+        "a:max-prince"
+    assert client.post("/v3/conversations", json={"members": [{"id": "nobody"}]}).status_code == 404
+    assert client.post("/v3/conversations", json={"isGroup": True, "members": [{"id": bc.user_id("prince")}]}
+                       ).status_code == 400

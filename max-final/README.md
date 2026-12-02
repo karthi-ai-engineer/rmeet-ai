@@ -10,8 +10,9 @@ Rules for Claude: `CLAUDE.md`. Approved stack: `docs/decisions.md`. Step plans: 
 browser; Max connects through the real bot protocol and says hello), Step 3 (Thirdwave's simulated world) and
 Step 4 (Max reads everything through Microsoft Graph, keeps up to date through change notes, searches it) and
 Step 5 (ask Max anything: he answers from what he has read, with Teams citations, checked before posting, 👍/👎) and
-Step 6 (cards that work: Working + Stop, Continue, approvals before posting elsewhere; follow-ups without @Max) built
-and tested.
+Step 6 (cards that work: Working + Stop, Continue, approvals before posting elsewhere; follow-ups without @Max) and
+Step 7 (Max remembers: thread summaries, who handles what, "what do you know about me?", lessons from 👎, forgetting)
+built and tested.
 
 ## Setup
 
@@ -36,6 +37,7 @@ and tested.
 | `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (a few minutes) |
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
 | `python run.py followup-quality` | Max's "is this message for me?" check on ~60 messages with the real AI (target: quiet on >= 98% not for him) |
+| `python run.py memory-quality` | With `start` running: Max learns the planted memory scenarios (facts, changes, summaries, forgetting, lessons) with the real AI, 3 runs, the worst counts (~$0.20 from the weekly test budget, ~15 min) |
 | `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |
@@ -51,7 +53,7 @@ plus what Max has read. Logs: `data/logs/` (`max.log`, `teams_sim.out`, `max.out
 
 | Folder | What |
 |---|---|
-| `max/` | Max, the bot (`app.py` starts it, `teams/` what it says, `graph/` Microsoft Graph, `knowledge/` reading + search, `config`, `log`, `llm/` model client, `store/` database) |
+| `max/` | Max, the bot (`app.py` starts it, `teams/` what it says, `graph/` Microsoft Graph, `knowledge/` reading + search, `agent/` the agent loop and tools, `memory/` what Max remembers, `config`, `log`, `llm/` model client, `store/` database) |
 | `ai_usage/` | AI usage meter, prices, dashboard for any provider (shared by every program) |
 | `limits.toml` | Every limit in one place (starting values); your own edits go in `data/limits.toml` |
 | `teams_sim/` | Simulated Teams: `server.py` (port 5100), `cloud/` (data store + fake Microsoft bot service), `web/` (the screens) |

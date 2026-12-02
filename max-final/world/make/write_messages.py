@@ -157,9 +157,11 @@ def _place_line(world: dict, place: str) -> str:
 
 def context(existing: list[dict], batch: dict) -> list[dict]:
     """What the model may see: this place's storyline moments up to this week, and its latest earlier chatter.
-    Never anything from the future."""
+    Never anything from the future, and nothing with Max (his first chats this morning, the memory scenarios): the
+    history it writes is from before he arrived."""
     here = sorted([m for m in existing if m["place"] == batch["place"] and m["wd"] is not None
-                   and m["wd"] <= batch["wd_to"]], key=lambda m: (m["wd"], m["at"]))
+                   and m["wd"] <= batch["wd_to"] and m["by"] != "max" and not contains(m["text"], "Max")],
+                  key=lambda m: (m["wd"], m["at"]))
     story = [m for m in here if not str(m["id"]).startswith("g-")]
     chatter = [m for m in here if str(m["id"]).startswith("g-")][-CONTEXT:]
     return sorted(story + chatter, key=lambda m: (m["wd"], m["at"]))

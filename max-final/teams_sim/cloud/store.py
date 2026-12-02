@@ -51,7 +51,7 @@ SCHEMA = [
         edited_at   TEXT,
         deleted     INTEGER NOT NULL DEFAULT 0,
         ai_label    INTEGER NOT NULL DEFAULT 0, -- the bot marked it "AI generated" (Teams shows the label)
-        feedback    INTEGER NOT NULL DEFAULT 0, -- the bot asked for 👍/👎 (Teams shows the buttons)
+        feedback    INTEGER NOT NULL DEFAULT 0, -- the bot asked for 👍/👎: 1 Teams' form, 2 its own form
         citations   TEXT NOT NULL DEFAULT '[]', -- the bot's citations: [{n, title, abstract, url, keywords}]
         pending     INTEGER NOT NULL DEFAULT 0  -- a bot answer still streaming: not shown in lists until final
     )""",
@@ -233,6 +233,29 @@ def team(conn, tid: str) -> dict:
     return dict(row)
 
 
+def general_channel(conn, tid: str) -> str:
+    """A team's first channel (General): where Teams says who joined or left the team."""
+    row = conn.execute("SELECT id FROM channels WHERE team_id = ? ORDER BY pos LIMIT 1", (tid,)).fetchone()
+    if not row:
+        raise NotFound(f"team {tid!r} has no channels")
+    return row[0]
+
+
+def set_team_member(conn, tid: str, pid: str, member: bool) -> bool:
+    """Someone leaves or joins a department (a team owner's change in Teams). Returns whether anything changed.
+    The Reset button brings the world's members back."""
+    team(conn, tid)
+    if person(conn, pid)["is_bot"]:
+        raise NotAllowed("Max is installed once by IT, not added or removed here")
+    if member:
+        cur = conn.execute("INSERT OR IGNORE INTO team_members VALUES (?, ?, 0)", (tid, pid))
+    else:
+        cur = conn.execute("DELETE FROM team_members WHERE team_id = ? AND person_id = ?", (tid, pid))
+        conn.execute("DELETE FROM channel_members WHERE person_id = ? AND channel_id IN "
+                     "(SELECT id FROM channels WHERE team_id = ?)", (pid, tid))
+    return cur.rowcount > 0
+
+
 def channel(conn, cid: str) -> dict:
     row = conn.execute("SELECT * FROM channels WHERE id = ?", (cid,)).fetchone()
     if not row:
@@ -348,7 +371,7 @@ def can_see(conn, pid: str, kind: str, where: str) -> bool:
 
 def post(conn, author: str, kind: str, where: str, text: str, *, thread_id: str | None = None,
          quote_id: str | None = None, mentions: list[str] | None = None, attachments: list[dict] | None = None,
-         ai_label: bool = False, feedback: bool = False, citations: list[dict] | None = None,
+         ai_label: bool = False, feedback: int = 0, citations: list[dict] | None = None,
          pending: bool = False) -> dict:
     """A new message. In a channel: a new post, or a reply when thread_id is the root post's id.
     pending=True: a bot answer that is still streaming (finish() makes it visible)."""
@@ -389,7 +412,7 @@ def _quote(conn, quote_id: str | None, kind: str, where: str) -> dict | None:
 
 
 def finish(conn, mid: str, text: str, *, attachments: list[dict] | None = None, quote_id: str | None = None,
-           mentions: list[str] | None = None, ai_label: bool = False, feedback: bool = False,
+           mentions: list[str] | None = None, ai_label: bool = False, feedback: int = 0,
            citations: list[dict] | None = None) -> dict:
     """The final version of a streamed answer: now it is a normal message (its time = when it was finished)."""
     row = _row(conn, mid)
@@ -407,8 +430,9 @@ def finish(conn, mid: str, text: str, *, attachments: list[dict] | None = None, 
 
 
 def edit(conn, mid: str, text: str, attachments: list[dict] | None = None,
-         citations: list[dict] | None = None) -> dict:
-    """attachments / citations None = keep them; a list (also empty) = the new ones (an edit replaces the activity)."""
+         citations: list[dict] | None = None, *, ai_label: bool | None = None, feedback: int | None = None) -> dict:
+    """attachments / citations / ai_label / feedback None = keep them; a value = the new one (an edit replaces the
+    activity: a Working card that becomes the answer gets the answer's 👍/👎 and AI label, found 1 Dec 2026)."""
     row = _row(conn, mid)
     if row["deleted"]:
         raise NotFound(f"message {mid} was deleted")
@@ -419,6 +443,10 @@ def edit(conn, mid: str, text: str, attachments: list[dict] | None = None,
         conn.execute("UPDATE messages SET attachments = ? WHERE id = ?", (json.dumps(attachments), mid))
     if citations is not None:
         conn.execute("UPDATE messages SET citations = ? WHERE id = ?", (json.dumps(citations, ensure_ascii=False), mid))
+    if ai_label is not None:
+        conn.execute("UPDATE messages SET ai_label = ? WHERE id = ?", (int(ai_label), mid))
+    if feedback is not None:
+        conn.execute("UPDATE messages SET feedback = ? WHERE id = ?", (int(feedback), mid))
     return get_message(conn, mid)
 
 

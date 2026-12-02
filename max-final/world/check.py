@@ -12,6 +12,8 @@ Checks by code (11-sim-world.md Part 3, step 4): the world really contains what 
 - deleted messages are marked deleted; the old text of edited messages and the text of deleted ones appear nowhere
   else; "not in the data" topics appear nowhere
 - the fact sheet itself is consistent (model.problems)
+- memory scenarios (Step 7, the `memory` section): every evidence message is in its place, by its author, saying its
+  words; `unique` words and personal talk appear in no other message; "I don't know" topics appear nowhere
 Pictures (charts, scans, the whiteboard) are checked against what the maker drew on them (`drawn`): a reader of the
 picture (OCR / AI vision) is tested later by the question tests. Facts whose file or message isn't written yet are
 "pending" (the full world comes after Karthi's review).
@@ -186,6 +188,9 @@ def check(world: dict, clock: Clock, made: list[dict], messages: list[dict]) -> 
         problems += [f"{text!r} (old or deleted, from {owner}) shows up in file {m['name']}"
                      for m in made if contains(texts[id(m)], text)]
 
+    mem_ok, mem_problems = check_memory(world, clock, made, messages, texts)
+    problems += mem_problems
+
     for c in world["canaries"]:
         for msg in messages:
             if msg["place"] not in c["only_in"] and any(contains(t or "", c["text"]) for t in (msg["text"], msg.get("original"))):
@@ -193,7 +198,54 @@ def check(world: dict, clock: Clock, made: list[dict], messages: list[dict]) -> 
         for m in made:
             if m["place"] not in c["only_in"] and contains(texts[id(m)], c["text"]):
                 problems.append(f"canary {c['text']!r} leaks in file {m['name']} ({m['place']})")
-    return {"ok": ok, "pending": pending, "problems": problems}
+    return {"ok": ok, "pending": pending, "problems": problems, "memory": mem_ok}
+
+
+def check_memory(world: dict, clock: Clock, made: list[dict], messages: list[dict], texts: dict) -> tuple[list[str], list[str]]:
+    """The memory scenarios' messages are planted exactly where the fact sheet says. -> (scenario ids ok, problems)"""
+    mem = world.get("memory") or {}
+    by_id = {m["id"]: m for m in messages}
+    ok, problems = [], []
+
+    def said_elsewhere(word: str, allowed: set[str]) -> list[str]:
+        return [m["id"] for m in messages if m["id"] not in allowed
+                and any(contains(t or "", word) for t in (m["text"], m.get("original")))]
+
+    for sc in mem.get("scenarios") or []:
+        bad = []
+        own = {ev["msg"] for ev in sc.get("evidence") or []}
+        for ev in sc.get("evidence") or []:
+            msg = by_id.get(ev["msg"])
+            says = render(str(ev["says"]), clock)
+            if msg is None:
+                bad.append(f"message {ev['msg']} is not written")
+            elif (msg["place"], msg["by"]) != (ev["in"], ev["by"]):
+                bad.append(f"message {ev['msg']} is in {msg['place']} by {msg['by']}, not {ev['in']} by {ev['by']}")
+            elif msg["deleted"]:
+                bad.append(f"message {ev['msg']} is deleted (the test deletes it itself)")
+            elif not contains(msg["text"], says):
+                bad.append(f"message {ev['msg']} doesn't say {says!r}")
+        for word in [*(sc.get("unique") or []), *(sc.get("personal") or [])]:
+            bad += [f"{word!r} is also in message {x}" for x in said_elsewhere(word, own)]
+        problems += [f"memory {sc['id']}: {b}" for b in bad]
+        if not bad:
+            ok.append(sc["id"])
+    for sm in mem.get("summaries") or []:
+        bad = [f"message {mid} is not in {sm['place']}" for mid in sm.get("evidence") or []
+               if by_id.get(mid, {}).get("place") != sm["place"]]
+        problems += [f"memory {sm['id']}: {b}" for b in bad]
+        if not bad:
+            ok.append(sm["id"])
+    for a in mem.get("abstain") or []:
+        bad = []
+        for word in a.get("absent") or []:  # nothing to know: the topic is really missing
+            bad += [f"{word!r} is in message {x['id']}" for x in messages if contains(x["text"], word)]
+            bad += [f"{word!r} is in file {m['name']}" for m in made if contains(texts[id(m)], word)]
+        problems += [f"memory {a['id']}: {b}" for b in bad]
+        if not bad:
+            ok.append(a["id"])
+    ok += [ls["id"] for ls in mem.get("lessons") or []]  # live (asked while the test runs): nothing to prove here
+    return ok, problems
 
 
 def main() -> None:
@@ -205,7 +257,8 @@ def main() -> None:
         made = files.make_all(world, clock, Path(tmp))
         report = check(world, clock, made, msgs.load_all(world, clock))
     print(f"World check for {clock.zero:%a %d %b %Y}: {len(report['ok'])} facts proven, "
-          f"{len(report['pending'])} pending (not written yet), {len(report['problems'])} problems")
+          f"{len(report['pending'])} pending (not written yet), {len(report['memory'])} memory scenarios planted, "
+          f"{len(report['problems'])} problems")
     for p in report["problems"]:
         print("  PROBLEM", p)
     sys.exit(1 if report["problems"] else 0)

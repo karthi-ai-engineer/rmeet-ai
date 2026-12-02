@@ -18,9 +18,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from max.knowledge.extract import extract
-from max.knowledge.pieces import chat_pieces, file_pieces, thread_pieces
+from max.knowledge.pieces import MAX_OWN, chat_pieces, file_pieces, quoted, thread_pieces
 from max.store import knowledge as kn
 from max.store import latest_all
+from max.store import memory as mem
+from max.store import runs as rs
 
 log = logging.getLogger("max.knowledge")
 
@@ -30,6 +32,27 @@ SUMMARY_CHARS = 8000        # how much of a file the summary sees
 SUMMARY_PROMPT = ("Summarise the file '{name}' in 2-3 sentences for a search index: what kind of document it is "
                   "and what it covers (people, products, customers, suppliers, topics). Use only what is in the text; "
                   "don't repeat numbers.\n\n{text}")
+
+
+def _hide_quotes(msgs: list[dict]) -> None:
+    """A quote-reply carries a preview of the message it quotes. The preview goes when that message is Max's own,
+    deleted or forgotten (or an app's message Max doesn't have): it would bring those words back into search."""
+    by_id = {m.get("id"): m for m in msgs}
+    for m in msgs:
+        atts = m.get("attachments") or []
+        if not any(a.get("contentType") == "messageReference" for a in atts):
+            continue
+        kept = []
+        for a in atts:
+            ref = quoted(a)
+            if ref is not None:
+                target = by_id.get(str(ref.get("messageId") or a.get("id") or ""))
+                sender = ref.get("messageSender") or {}
+                unknown_app = target is None and not sender.get("user")
+                if unknown_app or (target is not None and (target.get("deletedDateTime") or target.get(MAX_OWN))):
+                    a = {**a, "content": {**ref, "messagePreview": ""}}
+            kept.append(a)
+        m["attachments"] = kept
 
 
 def _same(conn, item_key: str, pieces: list[dict]) -> bool:
@@ -46,8 +69,8 @@ def _put(conn, item_key: str, pieces: list[dict], report: dict) -> None:
 
 
 def _older_than_file(extraction: dict, path: str) -> bool:
-    """A reading made before the file on disk last changed is stale (found 30 Nov 2026: a re-downloaded file kept
-    its old reading, so Max answered with last week's dates)."""
+    """A reading made before the file on disk last changed is stale (a re-downloaded file would keep its old
+    reading, and Max would answer with last week's dates)."""
     try:
         made = datetime.fromisoformat(extraction["made_at"]).timestamp()
         return os.path.getmtime(path) > made + 1
@@ -85,9 +108,21 @@ async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min
 
     # ---- messages: threads in channels, conversations in chats
     by_place: dict[str, list[dict]] = defaultdict(list)
+    forgotten = mem.forgotten_messages(conn)
+    apps, posted = kn.own_apps(conn), rs.max_posted(conn)
     for row in latest_all(conn, "message"):
+        payload = row["payload"]
         key = row["item_id"].rsplit("#", 1)[0]
-        by_place[key].append(row["payload"])
+        if row["item_id"] in forgotten or row["deleted"]:
+            # never in search (again). A forgotten FIRST post stays as a deleted-shaped stub, so its thread is
+            # rebuilt without it at once (the replies stay findable)
+            payload = {**payload, "deletedDateTime": payload.get("deletedDateTime") or "forgotten",
+                       "body": {"contentType": "html", "content": ""}}
+        elif kn.is_max(payload, key, apps, posted):
+            payload = {**payload, MAX_OWN: True}    # Max's own words are never a source for himself
+        by_place[key].append(payload)
+    for msgs in by_place.values():
+        _hide_quotes(msgs)
     only_places = None if only is None else {k.split(":", 1)[1].split("#")[0] for k in only}
     for key, msgs in by_place.items():
         place = places.get(key)
@@ -133,7 +168,7 @@ async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min
 
 async def _embed_safely(conn, embed, report: dict) -> None:
     """Meaning vectors for new pieces. If they can't be made now (AI budget reached, provider down), the pieces are
-    still found by keywords and get their vectors at the next refresh: never a failed update (found 30 Nov 2026)."""
+    still found by keywords and get their vectors at the next refresh: never a failed update."""
     if embed is None or not embed.embed_model:
         return
     try:

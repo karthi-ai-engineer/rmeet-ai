@@ -6,6 +6,8 @@ import time
 import httpx
 import pytest
 
+from tests.e2e.conftest import RESET_S
+
 LIMIT_S = 30
 
 
@@ -58,14 +60,20 @@ def test_new_post_edit_and_delete_reach_max_within_30s(ready):
     assert wait_until(lambda: "flamingo" in search(ready, "flamingo chassis", "prince")), "new post not found in 30 s"
     print(f"\nnew post searchable after {time.time() - t0:.1f} s")
     assert "flamingo" not in search(ready, "flamingo chassis", "praga")                 # Praga isn't in that team
-    # Max's own reply also comes back as a note (the echo test): post to Max in a chat
-    httpx.post(f"{ready}/api/messages", json={"as": "praga", "kind": "chat", "where": "max-praga", "text": "hello"})
-    assert wait_until(lambda: "Ask me anything" in search(ready, "Ask me anything about your team", "praga"))
+    # Max's own reply also comes back as a note (the echo test), but it is never evidence: his own words are not in
+    # search (memory test 1 Dec 2026: an old wrong claim of his came back as the source of the same answer)
+    notes = lambda: httpx.get(f"{ready}/api/max/status", params={"as": "praga"}).json()["sync"]["notes"]  # noqa: E731
+    before = notes()
+    httpx.post(f"{ready}/api/messages", json={"as": "praga", "kind": "chat", "where": "max-praga",
+                                              "text": "hello, quick heron question"})
+    assert wait_until(lambda: "heron question" in search(ready, "quick heron question", "praga"))
+    assert wait_until(lambda: notes() >= before + 2), "Max's own reply never came back as a note"
+    assert "Ask me anything" not in search(ready, "Ask me anything about your team", "praga")
 
 
 def test_reset_means_catch_up(ready):
     httpx.post(f"{ready}/api/messages", json={"as": "prince", "kind": "channel", "where": "pp-models",
                                               "text": "Temporary yak note"})
     assert wait_until(lambda: "yak" in search(ready, "yak note", "prince"))
-    httpx.post(f"{ready}/api/reset", json={})                                           # 'missed' -> catch-up
+    httpx.post(f"{ready}/api/reset", json={}, timeout=RESET_S).raise_for_status()   # "missed" -> catch-up
     assert wait_until(lambda: "yak" not in search(ready, "yak note", "prince"), 120)

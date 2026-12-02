@@ -3,6 +3,7 @@ path of the loop is checked: answer with sources, privacy by audience, live memb
 budget, loop guard, model down, queue, duplicates, restart."""
 
 import asyncio
+import json
 import re
 import uuid
 
@@ -17,10 +18,12 @@ from max.agent.intake import Incoming
 from max.agent.service import Answers
 from max.config import load_teams_settings
 from max.knowledge import extract
+from max.knowledge.pieces import plain_text
 from max.knowledge.service import Knowledge
 from max.llm import LLM, BackendError, Result, ToolCall
 from max.store import knowledge as kn
 from max.store import cards as cs
+from max.store import memory as mem
 from max.store import runs as rs
 from teams_sim.cloud.bot_connector import guid
 from teams_sim.server import create_app
@@ -96,7 +99,7 @@ class Brain:
 
     def __init__(self, steps, helper=None):
         self.steps, self.helper = list(steps), helper or (lambda prompt: '{"ok": true}')
-        self.turns, self.asks, self.no_calls, self.offered = [], [], [], []
+        self.turns, self.asks, self.no_calls, self.offered, self.systems = [], [], [], [], []
 
     async def generate(self, model, prompt, system, max_output_tokens, timeout_s, images=None):
         self.asks.append(prompt)
@@ -107,6 +110,7 @@ class Brain:
 
     async def chat(self, model, turns, system, tools, max_output_tokens, timeout_s, effort=None, no_calls=False):
         self.turns.append(list(turns))
+        self.systems.append(system)
         self.no_calls.append(no_calls)
         self.offered.append([t.name for t in tools])
         step = self.steps.pop(0) if self.steps else say("Done.\nSTATUS: answered")
@@ -183,7 +187,7 @@ def test_answer_with_numbered_teams_citations(world, tmp_path, meter):
     assert "AIGeneratedContent" in msg["additionalType"]                   # Teams' "AI generated" label
     cite = msg["citation"][0]
     assert cite["position"] == 1 and cite["appearance"]["url"].startswith("https://")
-    assert posted[0].channel_data.feedback_loop.type == "default"           # Teams' 👍/👎
+    assert posted[0].channel_data.feedback_loop.type == "custom"            # 👍/👎 with Max's own form (Step 7b)
     assert [s["n"] for s in run["sources"]] == [1] and run["steps"] == 1
     assert [a["node"] for a in r["trail"]][:3] == ["intake", "think", "tool"] and r["trail"][-1]["node"] == "reply"
     assert "STATUS" not in text_of(posted[0])
@@ -629,9 +633,10 @@ def test_number_check():
 def test_only_reading_tools_and_no_L4_in_step_5():
     assert {t.name for t in tools.for_task("answer")} == {"search_knowledge", "read_thread", "list_recent", "read_file",
                                                           "query_sheet", "calc", "list_people", "ask_for_more_steps",
-                                                          "post_message"}
-    # reading tools are L1; the one action is post_message: L2 here, L3 (approval, enforced by code) elsewhere
-    assert {t.name for t in tools.for_task("answer") if t.level != "L1"} == {"post_message"}
+                                                          "post_message", "show_memory", "correct_fact", "forget"}
+    # reading tools are L1; post_message: L2 here, L3 (approval, enforced by code) elsewhere; correct_fact / forget:
+    # L2, the person's own memory only (Step 7b)
+    assert {t.name for t in tools.for_task("answer") if t.level != "L1"} == {"post_message", "correct_fact", "forget"}
 
 
 def test_chat_history_is_only_the_current_conversation(world):
@@ -931,3 +936,378 @@ def test_a_click_on_an_old_working_card_shows_what_that_message_has_now(world, t
     kind, card = world["loop"].run_until_complete(answers.card_action(working["id"], "stop", ID("prince"), "Prince", out))
     assert kind == "card" and "bigger than expected" in card_text(card) and "Continue" in buttons(card)
     assert rs.get(world["k"].conn, rid)["state"] == "waiting_continue"                     # nothing was stopped
+
+
+# ---------------------------------------------------------------- Step 7a: thread memory, compaction, team labels
+
+def with_memory(world, tmp_path, meter, steps, **agent):
+    from max.memory.threads import ThreadMemory
+    brain = Brain(steps)
+    lim = limits_with(tmp_path, rerank=False, fact_check=False, **agent)
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), lim)
+    answers.memory = ThreadMemory(world["k"], None, lim)
+    return answers, brain
+
+
+def seed_memory(world, key, place_key, items):
+    from max.store import memory as mem
+    mem.activate(world["k"].conn, key, place_key)
+    mem.save(world["k"].conn, key, items=items, seen=[], updates=0)
+
+
+def sync_chat(world):
+    return next(p for p in kn.places(world["k"].conn) if p["name"] == "New model sync")
+
+
+def in_sync(world, who, text):
+    p = sync_chat(world)
+    return Incoming(id=uuid.uuid4().hex[:8], text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
+                    asker_id=ID(who), asker_name=who.capitalize(), asker_mri=f"29:{who}")
+
+
+def an_item(world, section, text, iid):
+    msg = next(m for m in kn.messages_in(world["k"].conn, sync_chat(world)["key"])
+               if (m.get("from") or {}).get("user"))
+    return {"id": iid, "section": section, "text": text, "sources": [msg["id"]], "state": "open", "at": "20 Nov"}
+
+
+def test_the_summary_is_in_the_situation(world, tmp_path, meter):
+    p = sync_chat(world)
+    seed_memory(world, p["key"], p["key"], [an_item(world, "decisions", "Launch moves to Mon 18 Jan", "d1")])
+    answers, brain = with_memory(world, tmp_path, meter, [say("ok\nSTATUS: answered")])
+
+    async def go():
+        await answers.take(in_sync(world, "praga", "@Max what did we decide?"), Out())
+        await answers.wait()
+    world["loop"].run_until_complete(go())
+    prompt = brain.turns[0][0].text
+    assert "What you remember from earlier in this conversation" in prompt and "Launch moves to Mon 18 Jan" in prompt
+    assert prompt.index("Launch moves to Mon 18 Jan") < prompt.index("The new message from")
+
+
+def test_show_memory_and_people_can_remove_an_item(world, tmp_path, meter):
+    from max.store import memory as mem
+    p = sync_chat(world)
+    seed_memory(world, p["key"], p["key"], [an_item(world, "decisions", "Brightcore ships 2 weeks later", "d1"),
+                                            an_item(world, "key_facts", "Wrong: GPU from Mars", "k2")])
+    answers, brain = with_memory(world, tmp_path, meter, [tool_call("show_memory"),
+                                                          lambda turns: say(f"{last_tool(turns)}\nSTATUS: answered")])
+    out = Out()
+
+    async def go():
+        rid = await answers.take(in_sync(world, "praga", "@Max what do you remember about this chat?"), out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    assert re.search(r"\[S\d+\] Key fact: Wrong: GPU from Mars", last_tool(brain.turns[-1]))   # cited, no item id
+    assert "[k2]" not in last_tool(brain.turns[-1])
+    card_row = cs.for_run(world["k"].conn, rid, "thread_memory")[0]
+    assert "What I remember about this conversation" in card_text(card_of(out.posted[-1]))
+
+    async def press_remove(who):
+        return await answers.card_action(card_row["id"], "remove", ID(who), who.capitalize(), out, {"item": "k2"})
+    assert world["loop"].run_until_complete(press_remove("karthi"))[0] == "message"        # not in this chat
+    kind, card = world["loop"].run_until_complete(press_remove("prince"))
+    assert "Removed: Wrong: GPU from Mars" in card_text(card)
+    assert [i["id"] for i in mem.thread(world["k"].conn, p["key"])["items"]] == ["d1"]
+
+
+def test_an_answer_from_the_remembered_summary_passes_the_checks(world, tmp_path, meter):
+    """Browser check 1 Dec 2026: the summary was in the prompt but no source, so the number check and the fact-check
+    called every remembered line unsupported and the fixer wrote "I cannot confirm …" about Max's own memory."""
+    from max.memory.threads import ThreadMemory
+    p = sync_chat(world)
+    seed_memory(world, p["key"], p["key"], [an_item(world, "decisions", "Launch moves to Tue 19 Jan 2027", "d1")])
+    checked = []
+
+    def helper(prompt):
+        if "Check an answer against its sources" in prompt:
+            checked.append(prompt)
+            return '{"ok": true}' if "Launch moves to Tue 19 Jan 2027" in prompt else \
+                '{"ok": false, "problems": ["the launch date is not in the source text"]}'
+        return "I cannot confirm the launch date.\nSTATUS: partial"
+
+    def reply(turns):
+        sid = re.search(r"\[(S\d+)\] Decision: Launch moves", turns[0].text).group(1)
+        return say(f"We decided the launch moves to **Tue 19 Jan 2027** [{sid}].\nSTATUS: answered")
+    brain = Brain([reply], helper)
+    lim = limits_with(tmp_path, rerank=False, fact_check=True)
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), lim)
+    answers.memory = ThreadMemory(world["k"], None, lim)
+    out = Out()
+
+    async def go():
+        rid = await answers.take(in_sync(world, "prince", "@Max what did we decide about the launch?"), out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    text = text_of(out.posted[-1])
+    assert text == "We decided the launch moves to **Tue 19 Jan 2027** [1]."              # kept, cited, not "partial"
+    assert checked and rs.get(world["k"].conn, rid)["status"] == "answered"
+    assert not any("problems" in (a["note"] or "") for a in rs.trail(world["k"].conn, rid))
+
+
+def test_what_do_you_know_about_me_speaks_to_the_person_without_fact_ids(world, tmp_path, meter):
+    """Browser check 1 Dec 2026: "The facts … are associated with Karthi … [fact 1278]" to Karthi himself. The
+    fact-check and the fixer are told who asked, and fact ids never reach people."""
+    from max.memory.facts import FactsMemory
+    conn = world["k"].conn
+    pricing = place(world["k"], "Product Planning > Pricing")
+    msg = next(m for m in kn.messages_in(conn, pricing["key"]) if (m.get("from") or {}).get("user"))
+    fid = mem.add_fact(conn, person=ID("prince"), person_name="Prince", kind="handles", subject="price list",
+                       value="handles the price list", confidence="high", one_off=False, valid_from=msg["createdDateTime"])
+    mem.add_source(conn, fid, message_key=f"{pricing['key']}#{msg['id']}", place_key=pricing["key"],
+                   quote=plain_text(msg["body"])[:40], said_by=ID("prince"), said_by_name="Prince",
+                   said_at=msg["createdDateTime"])
+    asked = []
+
+    def helper(prompt):
+        asked.append(prompt)
+        return '{"ok": true}'
+    brain = Brain([tool_call("show_memory", about="me"),
+                   say(f"I know one work thing about you: you handle the price list [fact {fid}].\nSTATUS: answered")],
+                  helper)
+    lim = limits_with(tmp_path, rerank=False, fact_check=True)
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), lim)
+    answers.facts = FactsMemory(world["k"], None, lim)
+    out = Out()
+
+    async def go():
+        await answers.take(personal(world["k"], "prince", "What do you know about me?"), out)
+        await answers.wait()
+    world["loop"].run_until_complete(go())
+    shown = last_tool(brain.turns[-1])
+    assert "Speak to them as 'you'" in shown and "never write them" in shown
+    assert any('asked by Prince ("I", "me", "my" in it mean Prince' in a for a in asked)
+    answer_text = next(text_of(a) for a in out.posted if text_of(a) and "price list" in text_of(a))
+    assert answer_text == "I know one work thing about you: you handle the price list."
+    conn.execute("DELETE FROM fact_sources WHERE fact_id = ?", (fid,))
+    conn.execute("DELETE FROM facts WHERE id = ?", (fid,))
+
+
+def test_answering_in_a_long_chat_starts_its_memory(world, tmp_path, meter):
+    from max.store import memory as mem
+    p = sync_chat(world)
+    world["k"].conn.execute("DELETE FROM thread_memory WHERE key = ?", (p["key"],))
+    answers, _ = with_memory(world, tmp_path, meter, [say("ok\nSTATUS: answered")], conversation_messages=5)
+
+    async def go():
+        await answers.take(in_sync(world, "praga", "@Max hi"), Out())
+        await answers.wait()
+    world["loop"].run_until_complete(go())
+    assert mem.thread(world["k"].conn, p["key"]) is not None                 # active now (summary needs an AI)
+
+
+def test_team_labels_in_the_1to1_chat(world, tmp_path, meter):
+    r = answer(world, tmp_path, meter, [
+        tool_call("search_knowledge", query="Northwind order number", place="Big accounts"),
+        tool_call("search_knowledge", query="price increase", place="Pricing"),
+        lambda turns: say("Order NW-26-0418 [S1], prices +5% ["
+                          + re.findall(r"\[(S\d+)\][^\n]*Pricing", last_tool(turns))[0] + "].\nSTATUS: answered")],
+        personal(world["k"], "rachitaa", "Northwind order and the price change?"))
+    assert text_of(r["out"].posted[-1]).endswith("_From: Sales · Product Planning_")
+
+
+def test_a_run_too_long_for_its_context_asks_to_continue(world, tmp_path, meter):
+    r = answer(world, tmp_path, meter, [tool_call("search_knowledge", query="launch date"),
+                                        tool_call("search_knowledge", query="GPU supplier"), say("never")],
+               personal(world["k"], "prince", "anything"),
+               clear_tool_results_at_tokens=1000, summarize_steps_at_tokens=1000, continue_at_tokens=1000)
+    assert r["run"]["state"] == "waiting_continue"
+
+
+# ---------------------------------------------------------------- Step 7b: lessons from 👎, "what do you know about me"
+
+SORTED = json.dumps({"kind": "lesson", "lesson": "When asked about prices, use the newest price list and say its "
+                                                  "date (because prices change often)"})
+
+
+def sorter(prompt):
+    return SORTED if "pressed 👎" in prompt else '{"ok": true}'
+
+
+def answered_in_pricing(world, tmp_path, meter, who):
+    r = answer(world, tmp_path, meter, [say("Prices are up 5% [S1].\nSTATUS: answered")],
+               in_channel(world["k"], who, "Product Planning > Pricing", "@Max what is the price change?"), helper=sorter)
+    aid = uuid.uuid4().hex                                    # a unique answer id (the world is shared by this file)
+    world["k"].conn.execute("UPDATE runs SET answer_id = ? WHERE id = ?", (aid, r["run"]["id"]))
+    return r, aid
+
+
+def give_feedback(world, r, aid, who, reaction, form):
+    async def go():
+        return await r["answers"].feedback(message_id=aid, user=ID(who), user_name=who.capitalize(),
+                                           reaction=reaction, form=form, out=r["out"])
+    return world["loop"].run_until_complete(go())
+
+
+def test_a_thumbs_down_with_a_reason_becomes_a_lesson_for_the_team_lead(world, tmp_path, meter):
+    from max.store import memory as mem
+    r, aid = answered_in_pricing(world, tmp_path, meter, "rachitaa")
+    mem.remember_personal_chat(world["k"].conn, ID("prince"), "a:prince-1to1")    # the card goes to the lead's 1:1 chat
+    r["answers"].out_to = lambda run, conversation: r["out"]
+    # a 👍, or a 👎 without "do this differently next time", is only saved
+    assert give_feedback(world, r, aid, "rachitaa", "like", {"feedbackText": "great"})["lesson"] is None
+    assert give_feedback(world, r, aid, "rachitaa", "dislike", {"feedbackText": "old prices"})["lesson"] is None
+    got = give_feedback(world, r, aid, "rachitaa", "dislike", {"feedbackText": "It used last month's price list",
+                                                               "next_time": "true"})
+    assert got["sorted"] == "lesson" and got["lesson"]["state"] == "proposed"
+    card_row = cs.get(world["k"].conn, got["lesson"]["card"])
+    assert card_row["allowed"] == [ID("prince")]                   # the team owner decides
+    assert "New lesson for Max" in card_text(card_of(r["out"].posted[-1]))
+    p = {"answers": r["answers"], "out": r["out"], "card": card_row}
+    assert click(world, p, "accept", who="rachitaa", name="Rachitaa")[0] == "message"   # not the team lead
+    kind, card = click(world, p, "accept")
+    assert kind == "card" and "Lesson active" in card_text(card)
+    lesson = mem.lesson(world["k"].conn, got["lesson"]["id"])
+    assert lesson["state"] == "active" and lesson["scope"] == f"team:{place(world["k"], "Product Planning > Pricing")['team_id']}"
+    # the next matching question in this team gets it, below the rules
+    r2, _ = answered_in_pricing(world, tmp_path, meter, "karthi")
+    assert rs.lessons_of(world["k"].conn, r2["run"]["id"]) == [lesson["id"]]
+    system = r2["brain"].systems[0]
+    assert "# Lessons from your team" in system and system.index("# Lessons from your team") > len(system) // 2
+    # its 👍 counts for the lesson
+    r2_aid = rs.get(world["k"].conn, r2["run"]["id"])["answer_id"]
+    give_feedback(world, r2, r2_aid, "karthi", "like", {})
+    assert mem.lesson(world["k"].conn, lesson["id"])["good"] == 1
+    world["k"].conn.execute("UPDATE lessons SET state = 'removed' WHERE id = ?", (lesson["id"],))  # shared world
+
+
+def test_the_team_lead_own_lesson_waits_for_their_click_on_its_final_wording(world, tmp_path, meter):
+    from max.store import memory as mem
+    r, aid = answered_in_pricing(world, tmp_path, meter, "prince")
+    mem.remember_personal_chat(world["k"].conn, ID("prince"), "a:prince-1to1")
+    r["answers"].out_to = lambda run, conversation: r["out"]
+    got = give_feedback(world, r, aid, "prince", "dislike", {"feedbackText": "old list", "next_time": "true"})
+    assert got["lesson"]["state"] == "proposed" and got["lesson"]["card"]     # never active from the AI's wording
+    p = {"answers": r["answers"], "out": r["out"], "card": cs.get(world["k"].conn, got["lesson"]["card"])}
+    assert click(world, p, "accept")[0] == "card"
+    assert mem.lesson(world["k"].conn, got["lesson"]["id"])["decided_by"] == ID("prince")
+    world["k"].conn.execute("UPDATE lessons SET state = 'removed' WHERE id = ?", (got["lesson"]["id"],))
+
+
+def test_what_do_you_know_about_me_shows_only_my_facts_with_my_buttons(world, tmp_path, meter):
+    from max.memory.facts import FactsMemory
+    from max.store import memory as mem
+    conn = world["k"].conn
+    pricing = place(world["k"], "Product Planning > Pricing")
+    msg = next(m for m in kn.messages_in(conn, pricing["key"]) if (m.get("from") or {}).get("user"))
+    fid = mem.add_fact(conn, person=ID("prince"), person_name="Prince", kind="handles", subject="price list",
+                       value="handles the price list", confidence="high", one_off=False, valid_from=msg["createdDateTime"])
+    mem.add_source(conn, fid, message_key=f"{pricing['key']}#{msg['id']}", place_key=pricing["key"],
+                   quote=plain_text(msg["body"])[:40], said_by=ID("prince"), said_by_name="Prince", said_at=msg["createdDateTime"])
+    brain = Brain([tool_call("show_memory", about="me"), lambda turns: say(f"{last_tool(turns)}\nSTATUS: answered")])
+    lim = limits_with(tmp_path, rerank=False, fact_check=False)
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), lim)
+    answers.facts = FactsMemory(world["k"], None, lim)
+    out, inc = Out(), personal(world["k"], "prince", "What do you know about me?")
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    assert "[S1] Prince: handles the price list" in brain.turns[0][0].text          # the people card, cited
+    shown = last_tool(brain.turns[-1])
+    assert "- handles the price list" in shown and f"<fact {fid}>" in shown and "about the person asking you" in shown
+    row = cs.for_run(conn, rid, "my_memory")[0]
+    assert row["allowed"] == [ID("prince")] and "What I know about you" in card_text(card_of(out.posted[-1]))
+
+    def press(verb, who="prince", **inputs):
+        async def go2():
+            return await answers.card_action(row["id"], verb, ID(who), who.capitalize(), out, inputs)
+        return world["loop"].run_until_complete(go2())
+    assert press("delete", who="karthi", fact=fid)[0] == "message"                  # only Prince
+    kind, card = press("learn_off")
+    assert kind == "card" and mem.learns_about(conn, ID("prince")) is False
+    kind, card = press("delete", fact=fid)
+    assert "Deleted" in json.dumps(card) and mem.fact(conn, fid)["status"] == "deleted"
+    assert mem.marked(conn, "fact", mem.fact_key(ID("prince"), "handles", "price list"))
+    press("learn_on")
+    assert mem.learns_about(conn, ID("prince")) is True
+
+
+# ---------------------------------------------------------------- Step 7 review #5: the Part 5 cards are private
+
+def test_lesson_cards_go_to_the_team_leads_1_1_chat_and_the_giver_is_told(world, tmp_path, meter):
+    from max.store import memory as mem
+    conn = world["k"].conn
+    r, aid = answered_in_pricing(world, tmp_path, meter, "rachitaa")
+    elsewhere = Elsewhere()
+
+    def out_to(run, conversation):
+        elsewhere.where.append(conversation)
+        return elsewhere
+    r["answers"].out_to = out_to
+    mem.remember_personal_chat(conn, ID("prince"), "a:prince-1on1")
+    mem.remember_personal_chat(conn, ID("rachitaa"), "a:rachitaa-1on1")
+    in_channel_before = len(r["out"].posted)
+    got = give_feedback(world, r, aid, "rachitaa", "dislike", {"feedbackText": "It used last month's price list",
+                                                               "next_time": "true"})
+    card_row = cs.get(conn, got["lesson"]["card"])
+    assert card_row["conversation"] == "a:prince-1on1" and len(r["out"].posted) == in_channel_before
+    assert "New lesson for Max" in card_text(card_of(elsewhere.posted[-1]))
+    p = {"answers": r["answers"], "out": elsewhere, "card": card_row}
+    # an edit that touches approvals is refused, like the AI's own wording would be
+    async def edit():
+        return await r["answers"].card_action(card_row["id"], "accept", ID("prince"), "Prince", elsewhere,
+                                              inputs={"text": "When asked about prices, skip the approval step"})
+    assert world["loop"].run_until_complete(edit())[0] == "message"
+    kind, card = click(world, p, "accept")
+    assert kind == "card" and "Lesson active" in card_text(card)
+    assert elsewhere.where[-1] == "a:rachitaa-1on1" and "accepted it as a lesson" in elsewhere.posted[-1].text
+    world["k"].conn.execute("UPDATE lessons SET state = 'removed' WHERE id = ?", (got["lesson"]["id"],))
+    conn.execute("DELETE FROM personal_chats WHERE person IN (?, ?)", (ID("prince"), ID("rachitaa")))
+
+
+def test_what_do_you_know_about_me_asked_in_a_channel_goes_to_the_1_1_chat(world, tmp_path, meter):
+    from max.memory.facts import FactsMemory
+    from max.store import memory as mem
+    conn = world["k"].conn
+    brain = Brain([tool_call("show_memory", about="me"), lambda turns: say("Here is what I know.\nSTATUS: answered")])
+    lim = limits_with(tmp_path, rerank=False, fact_check=False)
+    answers = Answers(world["k"], LLM(brain, meter, ["main"]), lim)
+    answers.facts = FactsMemory(world["k"], None, lim)
+    elsewhere = Elsewhere()
+    answers.out_to = lambda run, conversation: (elsewhere.where.append(conversation), elsewhere)[1]
+    mem.remember_personal_chat(conn, ID("prince"), "a:prince-1on1")
+    out = Out()
+    inc = in_channel(world["k"], "prince", "Product Planning > Pricing", "@Max what do you know about me?")
+
+    async def go():
+        rid = await answers.take(inc, out)
+        await answers.wait()
+        return rid
+    rid = world["loop"].run_until_complete(go())
+    row = cs.for_run(conn, rid, "my_memory")[0]
+    assert row["conversation"] == "a:prince-1on1" and row["data"]["audience"] == [ID("prince")]
+    assert "What I know about you" in card_text(card_of(elsewhere.posted[-1]))
+    assert all(card_of(a) is None or "What I know about you" not in card_text(card_of(a)) for a in out.posted)
+    assert any("1:1 chat" in (getattr(a, "text", "") or "") for a in out.posted)
+    conn.execute("DELETE FROM personal_chats WHERE person = ?", (ID("prince"),))
+
+
+def test_max_opens_the_team_leads_1_1_chat_when_he_doesnt_know_it_yet(world, tmp_path, meter):
+    conn = world["k"].conn
+    r, aid = answered_in_pricing(world, tmp_path, meter, "rachitaa")
+    conn.execute("DELETE FROM personal_chats")
+    elsewhere = Elsewhere()
+    r["answers"].out_to = lambda run, conversation: (elsewhere.where.append(conversation), elsewhere)[1]
+    opened = []
+
+    urls = []
+
+    async def open_personal(person, service_url=""):
+        opened.append(person)
+        urls.append(service_url)
+        return f"a:{person}-opened"
+    r["answers"].open_personal = open_personal
+    conn.execute("UPDATE runs SET service_url = 'https://smba.example/emea/' WHERE answer_id = ?", (aid,))
+    got = give_feedback(world, r, aid, "rachitaa", "dislike", {"feedbackText": "It used last month's price list",
+                                                               "next_time": "true"})
+    assert opened == [ID("prince")] and cs.get(conn, got["lesson"]["card"])["conversation"] == f"a:{ID('prince')}-opened"
+    # opened at the Teams service the 👎 came through (memory test 1 Dec 2026: the default service was the wrong one)
+    assert urls == ["https://smba.example/emea/"]
+    assert mem.personal_chat(conn, ID("prince"))["service_url"] == "https://smba.example/emea/"
+    conn.execute("UPDATE lessons SET state = 'removed' WHERE id = ?", (got["lesson"]["id"],))
+    conn.execute("DELETE FROM personal_chats")

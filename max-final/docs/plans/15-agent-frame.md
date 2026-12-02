@@ -20,7 +20,8 @@ settings, measured by the answer test; privacy, approvals, Stop and memory are c
 | Cards with buttons: per-person views, first click wins, expiry (Stop, Continue) | `max/teams/cards.py`, `store/cards.py` | ✅ Step 6a |
 | Approvals (L3 actions wait for the right person; checked again at Approve) | `service.py`, `tools.py` (`post_message`) | ✅ Step 6b |
 | Follow-ups without @Max | `max/teams/followups.py` | ✅ Step 6b |
-| Memory (thread summaries, people facts, lessons) | `max/memory/` | Step 7 |
+| Working memory inside a run (old tool results become stubs, older steps summarised, Continue at the limit) | `max/agent/compact.py` (hooked into `runner.py`) | ✅ Step 7a |
+| Memory: thread summaries, people facts, "what do you know about me?", lessons from 👎, forgetting | `max/memory/`, `store/memory.py` | ✅ Step 7 (notepad: Step 8) |
 | Max starts runs himself (timers, reminders, chases, digest) | `max/agent/jobs.py` | Step 8 |
 | Workflow mode + plan-then-act mode (`04-agent-design.md` §12) | `service.py` | Steps 8-9 (with the tasks that need them) |
 

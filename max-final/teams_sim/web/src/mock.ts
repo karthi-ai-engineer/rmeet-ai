@@ -81,6 +81,7 @@ export interface Message {
   edited?: boolean;
   aiLabel?: boolean;  // real mode: only when Max marked it (mock-ups: every Max message)
   feedback?: boolean; // real mode: only when Max asked for 👍/👎
+  feedbackForm?: boolean; // real mode: Max asked for his own form (Teams fetches it from Max)
   real?: boolean;      // from the server (👍/👎 really reach Max)
   myReaction?: "like" | "dislike" | null;
   card?: object;    // real mode: Max's Adaptive Card in this message

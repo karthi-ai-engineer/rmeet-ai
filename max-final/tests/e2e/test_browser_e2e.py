@@ -5,7 +5,7 @@ talk to Max, see live updates, private channel rules.
 
 from playwright.sync_api import expect
 
-from tests.e2e.conftest import messages, open_as
+from tests.e2e.conftest import RESET_S, messages, open_as
 
 
 def test_mention_in_channel_max_replies_live_for_everyone(browser, sim):
@@ -47,7 +47,7 @@ def test_post_survives_reload_and_reset_clears_it(browser, sim):
     page.reload()
     expect(saved).to_be_visible()
     page.get_by_test_id("reset-world").click()
-    expect(saved).to_have_count(0)
+    expect(saved).to_have_count(0, timeout=RESET_S * 1000)
     page.close()
 
 
