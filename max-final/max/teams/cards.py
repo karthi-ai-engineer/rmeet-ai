@@ -44,14 +44,46 @@ def _button(title: str, verb: str, card_id: str, primary: bool = False) -> dict:
 
 
 def working(card_id: str, doing: str, *, step: int, about: int, mris: list[str] | None = None,
-            personal: bool = False, by_line: str = "") -> dict:
-    """Working on it + Stop (for tasks longer than a few seconds). Updated in place as Max works."""
-    body = [_text(f"Working on it: {doing}"), _text(f"Step {step} of about {about}", isSubtle=True, spacing="None",
-                                                    size="Small")]
+            personal: bool = False, by_line: str = "", checklist: list[dict] | None = None,
+            changed: str = "") -> dict:
+    """Working on it + Stop (for tasks longer than a few seconds). Updated in place as Max works. With a checklist
+    (Step 8) the card shows its steps instead of what tool runs now."""
+    if checklist:
+        body = checklist_lines(checklist, changed, next_steps=SHOW_NEXT - 1 if by_line else SHOW_NEXT)   # ≤ 7 lines
+    else:
+        body = [_text(f"Working on it: {doing}"), _text(f"Step {step} of about {about}", isSubtle=True,
+                                                        spacing="None", size="Small")]
     if by_line:
         body.insert(0, _text(by_line, isSubtle=True, size="Small"))
     actions = [_button("Stop", "stop", card_id)] if personal else None
     return _card(body, actions, card_id=card_id, mris=mris)
+
+
+MARKS = {"done": "✅", "failed": "❌", "skipped": "⏭️"}
+SHOW_FINISHED = 3            # finished steps shown on the card; older ones are folded into "+N done"
+SHOW_NEXT = 3                # next steps shown
+
+
+def checklist_lines(steps: list[dict], changed: str = "", next_steps: int = SHOW_NEXT) -> list[dict]:
+    """The checklist on the Working card, at most 7 lines (fits a phone): the title with the step count, the newest
+    finished steps on one line, the step now, up to 3 next ones, and why the steps changed. Never the notes."""
+    finished = [s for s in steps if s["status"] in MARKS]
+    doing = next((s for s in steps if s["status"] == "doing"), None)
+    todo = [s for s in steps if s["status"] == "todo"]
+    now = min(len(finished) + 1, len(steps))
+    body = [_text(f"**Working on it** · step {now} of about {len(steps)}")]
+    if finished:
+        shown = finished[-SHOW_FINISHED:]
+        line = "   ".join(f"{MARKS[s['status']]} {s['text']}" for s in shown)
+        if len(finished) > len(shown):
+            line += f"   (+{len(finished) - len(shown)} more)"
+        body.append(_text(line, isSubtle=True, size="Small", spacing="Small"))
+    if doing:
+        body.append(_text(f"▶ {doing['text']}…", weight="Bolder", spacing="Small"))
+    body += [_text(f"• {s['text']}", size="Small", spacing="None") for s in todo[:next_steps]]
+    if changed:
+        body.append(_text(f"Changed: {changed}", isSubtle=True, size="Small", spacing="Small"))
+    return body
 
 
 def stopped(by_name: str, at: str) -> dict:
@@ -60,14 +92,20 @@ def stopped(by_name: str, at: str) -> dict:
 
 
 def continue_card(card_id: str, *, done_so_far: str, left: str, chooser_name: str, expires: str,
-                  mris: list[str] | None = None, personal: bool = False) -> dict:
-    """Continue? when a task is bigger than its budget (R-6): what is done, what is left; the asker decides."""
-    body = [_text("⚠️ This is bigger than expected", weight="Bolder", size="Medium"),
-            _text(f"Done so far: {done_so_far}"),
-            _text(f"To finish: {left}", spacing="Small"),
-            _text(f"Only {chooser_name} can choose · open {expires}", isSubtle=True, size="Small")]
+                  mris: list[str] | None = None, personal: bool = False, title: str = "",
+                  open_steps: list[str] | None = None, wrap_title: str = "") -> dict:
+    """Continue? when a task is bigger than its budget (R-6): what is done, what is left; the asker decides.
+    Step 8: with a checklist, done / left come from it and the open steps are listed (at most 5 + "N more")."""
+    body = [_text(title or "⚠️ This is bigger than expected", weight="Bolder", size="Medium"),
+            _text(f"Done so far: {done_so_far}")]
+    if open_steps:
+        body += [_text(f"• {s}", size="Small", spacing="None") for s in open_steps[:5]]
+        if len(open_steps) > 5:
+            body.append(_text(f"… and {len(open_steps) - 5} more", isSubtle=True, size="Small", spacing="None"))
+    body += [_text(f"To finish: {left}", spacing="Small"),
+             _text(f"Only {chooser_name} can choose · open {expires}", isSubtle=True, size="Small")]
     actions = [_button("Continue", "continue", card_id, primary=True),
-               _button("Stop here, post what you have", "wrap_up", card_id)] if personal else None
+               _button(wrap_title or "Stop here, post what you have", "wrap_up", card_id)] if personal else None
     return _card(body, actions, card_id=card_id, mris=mris)
 
 

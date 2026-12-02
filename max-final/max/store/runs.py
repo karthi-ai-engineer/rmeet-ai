@@ -181,6 +181,17 @@ def lessons_of(conn, run_id: str) -> list[int]:
     return json.loads(r["lessons"]) if r and r["lessons"] else []
 
 
+def set_checklist(conn, run_id: str, checklist: dict | None) -> None:
+    """Step 8: the run's checklist + notes (written on each change; survives pause, Continue and restarts)."""
+    conn.execute("UPDATE runs SET checklist = ? WHERE id = ?",
+                 (json.dumps(checklist, ensure_ascii=False) if checklist else None, run_id))
+
+
+def checklist(conn, run_id: str) -> dict | None:
+    r = conn.execute("SELECT checklist FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return json.loads(r["checklist"]) if r and r["checklist"] else None
+
+
 def set_sorted(conn, message_id: str, user_id: str, sorted_as: str) -> None:
     conn.execute("UPDATE feedback SET sorted = ? WHERE seq = (SELECT MAX(seq) FROM feedback WHERE message_id = ? "
                  "AND user_id = ?)", (sorted_as, message_id, user_id))
@@ -240,7 +251,7 @@ def _scrub_json(value, texts: list[str]):
 
 
 # table -> (key column, plain text columns, JSON columns): everywhere Max keeps copies of what people wrote
-_COPIES = {"runs": ("id", ("question", "answer"), ("sources", "incoming", "paused")),
+_COPIES = {"runs": ("id", ("question", "answer"), ("sources", "incoming", "paused", "checklist")),
            "audit": ("seq", (), ("input",)),
            "feedback": ("seq", ("text",), ()),
            "cards": ("id", (), ("data",)),

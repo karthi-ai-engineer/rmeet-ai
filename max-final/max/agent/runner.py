@@ -12,6 +12,10 @@ Everything it needs comes in as plain Python, so LangGraph (or a hand-written lo
 Loop(resume=...) goes on from it later, also after a restart) or wraps up at once: one more model call without tools
 answers with what was found (wrap_up).
 
+Step 8: Loop.notes() is added as the last turn of every model call (the checklist + notes; never kept in the history)
+and Loop.check_answer() may send an answer back to the model once (open checklist steps). Another runner only needs
+to do the same two things.
+
 The model is reached through max/llm (LLM.chat): Pydantic AI talks to it via a FunctionModel adapter, so the AI
 usage meter, time limits, retries and the backup model work exactly as for every other AI call, on any provider.
 """
@@ -23,7 +27,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Awaitable, Callable
 
-from pydantic_ai import Agent, Tool, UsageLimits
+from pydantic_ai import Agent, ModelRetry, Tool, UsageLimits
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (ModelMessage, ModelRequest, ModelResponse, RetryPromptPart, TextPart, ToolCallPart,
                                   ToolReturnPart, UserPromptPart)
@@ -61,6 +65,12 @@ class Loop:
     pause_on_budget: bool = False     # True: a used-up budget pauses the run (Continue card) instead of wrapping up
     resume: list[Turn] | None = None  # go on from a paused run's conversation
     compact: Callable[[list[Turn]], Awaitable[list[Turn]]] | None = None   # shortens a long run (max/agent/compact.py)
+    # Step 8, the notepad: text added as the LAST turn of every model call (the checklist + notes) and never kept in
+    # the history, so compaction can't cut it. "" = nothing to add.
+    notes: Callable[[], str] | None = None
+    # Step 8: looks at an answer before it ends the loop; a returned text goes back to the model once more (e.g.
+    # "steps 4-5 are still open"), None accepts the answer.
+    check_answer: Callable[[str], str | None] | None = None
 
 
 @dataclass
@@ -141,7 +151,8 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
         if loop.compact is not None:          # working memory: shorten a long run (may raise Halt("budget"))
             turns = await loop.compact(turns)
         seen[:] = turns
-        reply = await llm.chat(turns, tools=specs, system=info.instructions or loop.system, effort=loop.effort)
+        reply = await llm.chat(with_notes(turns, loop), tools=specs, system=info.instructions or loop.system,
+                               effort=loop.effort)
         _count(outcome, loop, reply)
         parts: list = [TextPart(reply.text)] if reply.text else []
         parts += [ToolCallPart(c.name, c.args, tool_call_id=c.id, provider_details=c.meta or None) for c in reply.tool_calls]
@@ -162,6 +173,13 @@ async def run_loop(llm: LLM, loop: Loop) -> Outcome:
 
     agent = Agent(FunctionModel(think, model_name="max"), instructions=loop.system,
                   tools=[make_tool(*t) for t in loop.tools], retries=2)
+    if loop.check_answer is not None:
+        @agent.output_validator
+        async def _check(output: str) -> str:      # async: a plain function would run in another thread (SQLite)
+            reminder = loop.check_answer(str(output or ""))
+            if reminder:
+                raise ModelRetry(reminder)
+            return output
     history = _messages(loop.resume) if loop.resume else None
     prompt = CONTINUE_NOTE if loop.resume else loop.prompt
     try:
@@ -199,11 +217,17 @@ async def wrap_up(llm: LLM, loop: Loop, turns: list[Turn], outcome: Outcome | No
     """One last model call without tools: answer with what was found so far."""
     outcome = outcome or Outcome(text="", halted="budget")
     specs = [ToolSpec(n, d, s) for n, d, s in loop.tools]
-    reply = await llm.chat(turns + [Turn("user", WRAP_UP)], tools=specs, system=loop.system, effort=loop.effort,
-                           no_calls=True)
+    reply = await llm.chat(with_notes(turns, loop) + [Turn("user", WRAP_UP)], tools=specs, system=loop.system,
+                           effort=loop.effort, no_calls=True)
     _count(outcome, loop, reply)
     outcome.text = reply.text
     return outcome
+
+
+def with_notes(turns: list[Turn], loop: Loop) -> list[Turn]:
+    """The turns as sent: the notepad last (recency), the history itself unchanged."""
+    text = loop.notes() if loop.notes is not None else ""
+    return turns + [Turn("user", text)] if text else turns
 
 
 def _count(outcome: Outcome, loop: Loop, reply) -> None:

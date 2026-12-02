@@ -98,6 +98,11 @@ class Run:
     quoted: str | None = None                            # a quote-reply's message id ("forget this")
     searches: int = 0
     checked_members: dict[str, float] = field(default_factory=dict)
+    checklist: "Checklist | None" = None                 # the model's checklist + notes (Step 8, update_checklist)
+    notepad_max_tokens: int = 0                          # its limits (settings, [agent]); 0 tokens: the notepad is off
+    checklist_max_steps: int = 0
+    checklist_step_chars: int = 0
+    checklist_note_chars: int = 0
 
     def cite(self, key: str, **info) -> Source:
         if key in self.by_key:
@@ -906,6 +911,153 @@ async def ask_for_more_steps(run: Run, args: MoreStepsArgs) -> ToolResult:
     """When the task is clearly bigger than your budget (many threads or files to read): ask the person whether to
     continue. They see what you've done so far and can say Continue or 'post what you have'."""
     return ToolResult("Asked.")   # never runs: the run pauses for the Continue card before (service.act)
+
+
+# ---------------------------------------------------------------- the checklist + notes (Step 8, the notepad)
+# The model writes it (one tool), code checks it, keeps it with the run and adds it to every model call (runner.py
+# Loop.notes), outside the history, so compaction never cuts it. People see the steps on the Working card ("the
+# checklist"); the notes stay the model's own memory and are NEVER evidence for the answer checks.
+
+FINISHED = ("done", "failed", "skipped")
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.lower().split()) == " ".join(b.lower().split())
+
+
+@dataclass
+class Checklist:
+    """steps: [{"text", "status", "calls"}] (calls: tool calls made while the step was "doing", for the honest-ticks
+    check); notes: [{"text", "sources": [S-ids]}]; changed: why the steps last changed (shown until the next update)."""
+    steps: list[dict] = field(default_factory=list)
+    notes: list[dict] = field(default_factory=list)
+    changed: str = ""
+
+    def to_json(self) -> dict:
+        return {"steps": [dict(s) for s in self.steps], "notes": [dict(n) for n in self.notes], "changed": self.changed}
+
+    @classmethod
+    def from_json(cls, data: dict | None) -> "Checklist | None":
+        if not data or not data.get("steps"):         # one rule everywhere: no steps, no checklist
+            return None
+        return cls([dict(s) for s in data.get("steps") or []], [dict(n) for n in data.get("notes") or []],
+                   str(data.get("changed") or ""))
+
+    def open_steps(self) -> list[tuple[int, dict]]:
+        """(number from 1, step) of the steps still to do."""
+        return [(n, s) for n, s in enumerate(self.steps, start=1) if s["status"] not in FINISHED]
+
+    def doing(self) -> dict | None:
+        return next((s for s in self.steps if s["status"] == "doing"), None)
+
+    def render(self) -> str:
+        """What the model reads at the end of every call."""
+        lines = ["Your checklist and notes (kept by Max's code, outside the conversation; change them with "
+                 "update_checklist). Notes are your own memory, not sources: in the answer cite the [S-ids] in them."]
+        lines += ["Checklist:"] + [f"{n}. [{s['status']}] {s['text']}" for n, s in enumerate(self.steps, start=1)]
+        if self.notes:
+            lines += ["Notes:"] + [f"{n}. {x['text']} ({', '.join(x['sources'])})" for n, x in enumerate(self.notes, 1)]
+        return "\n".join(lines)
+
+
+def notepad_tokens(cl: Checklist) -> int:
+    from max.agent.compact import text_tokens      # (compact imports nothing from here)
+    return text_tokens(cl.render())
+
+
+# (the lengths and counts are settings, checked in apply_checklist: the schema only says what is required)
+class StepIn(BaseModel):
+    text: str = Field(min_length=1, description="The step, in a few words")
+    status: Literal["todo", "doing", "done", "failed", "skipped"] = "todo"
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, description="One finding, in one line")
+    sources: list[str] = Field(min_length=1, description="The source ids it comes from, e.g. [\"S3\"]")
+
+
+class ChecklistArgs(BaseModel):
+    steps: list[StepIn] | None = Field(None, min_length=1, description="The whole checklist, in order (leave out to "
+                                       "keep it as it is). Status: todo | doing | done | failed | skipped")
+    why_changed: str | None = Field(None, description="Needed when you add, remove or reword steps (people see it), "
+                                    "e.g. \"the Osaka sheet isn't there; using the PDF\"")
+    add_notes: list[NoteIn] | None = Field(None, description="New findings to keep, each with its source ids")
+    drop_notes: list[int] | None = Field(None, description="Numbers of notes to drop (to make room)")
+
+
+def _note_source(run: Run, sid: str) -> str:
+    """A note's source: one this run's tools really showed, from a place everyone here may see."""
+    key = str(sid).strip().strip("[]").upper()
+    src = run.sources.get(key)
+    if src is None:
+        raise ToolError(f"A note needs real source ids from your tool results; there is no {sid!r} "
+                        f"(known: {', '.join(run.sources) or 'none yet'}).")
+    if src.place_key and src.place_key not in run.allowed:
+        raise ToolError(f"{key} can't be used here.")
+    return key
+
+
+def apply_checklist(run: Run, args: ChecklistArgs) -> tuple[Checklist, list[str]]:
+    """The checked new checklist (nothing changes on a problem: ToolError) + what code did on its own."""
+    old = run.checklist or Checklist()
+    new = Checklist([dict(s) for s in old.steps], [dict(x) for x in old.notes], "")
+    fixed: list[str] = []
+    words = [s.text for s in args.steps or []] + [args.why_changed or ""]
+    if any(len(w) > run.checklist_step_chars for w in words):
+        raise ToolError(f"Keep each step (and why_changed) to {run.checklist_step_chars} characters.")
+    if any(len(n.text) > run.checklist_note_chars for n in args.add_notes or []):
+        raise ToolError(f"Keep each note to one line of at most {run.checklist_note_chars} characters.")
+    if args.steps is not None:
+        steps = [{"text": " ".join(s.text.split()), "status": s.status, "calls": 0} for s in args.steps]
+        for s in steps:                                   # a step keeps its tool-call count when it is kept
+            prev = next((p for p in old.steps if _same(p["text"], s["text"])), None)
+            s["calls"] = prev.get("calls", 0) if prev else 0
+        for i, p in enumerate(old.steps):                 # done / failed steps never vanish: put back where they were
+            if p["status"] in ("done", "failed") and not any(_same(p["text"], s["text"]) for s in steps):
+                steps.insert(min(i, len(steps)), dict(p))
+                fixed.append(f"kept the {p['status']} step \"{p['text']}\"")
+        if len(steps) > run.checklist_max_steps:
+            raise ToolError(f"At most {run.checklist_max_steps} steps: merge some.")
+        if sum(s["status"] == "doing" for s in steps) > 1:
+            raise ToolError("Only one step can be 'doing' at a time.")
+        texts = lambda st: [" ".join(s["text"].lower().split()) for s in st]   # noqa: E731
+        if old.steps and texts(steps) != texts(old.steps):
+            if not (args.why_changed or "").strip():
+                raise ToolError("You added, removed or reworded steps: say why in why_changed (people see it).")
+            new.changed = " ".join(args.why_changed.split())
+        new.steps = steps
+    elif not old.steps:
+        raise ToolError("Write the steps first (steps=[...]).")
+    for n in sorted(set(args.drop_notes or []), reverse=True):
+        if not 1 <= n <= len(new.notes):
+            raise ToolError(f"There is no note {n} (you have {len(new.notes)}).")
+        del new.notes[n - 1]
+    for note in args.add_notes or []:
+        new.notes.append({"text": " ".join(note.text.split()),
+                          "sources": list(dict.fromkeys(_note_source(run, s) for s in note.sources))})
+    if notepad_tokens(new) > run.notepad_max_tokens:
+        raise ToolError("Your notepad is full: drop or merge notes (drop_notes), or shorten the steps. Nothing was "
+                        "saved.")
+    return new, fixed
+
+
+@tool("L1")
+async def update_checklist(run: Run, args: ChecklistArgs) -> ToolResult:
+    """Your checklist and notes for a longer task. For a task with 4 or more steps, or any action (posting, tasks,
+    email), write the checklist FIRST; skip it for a simple question. Keep exactly one step 'doing', tick steps
+    'done' as you go, mark a step 'failed' or 'skipped' instead of deleting it, and give why_changed when you add,
+    remove or reword steps. Notes: findings to keep (numbers, names, dates), one line each with the source ids they
+    come from. People see the steps (never the notes). An action still needs its own approval."""
+    if run.notepad_max_tokens <= 0:
+        raise ToolError("The checklist is turned off.")
+    new, fixed = apply_checklist(run, args)
+    run.checklist = new
+    done = sum(s["status"] == "done" for s in new.steps)
+    now = new.doing()
+    text = f"Saved: {done} of {len(new.steps)} steps done" + (f", now: {now['text']}" if now else "") + "."
+    if fixed:
+        text += " Max's code " + "; ".join(fixed) + " (done and failed steps stay)."
+    return ToolResult(text, evidence="")          # never evidence: a note can't make a number "supported"
 
 
 class PostArgs(BaseModel):

@@ -97,6 +97,15 @@ class Agent(_Section):
     summarize_steps_at_tokens: int = Field(ge=1000)
     continue_at_tokens: int = Field(ge=1000)
     keep_tool_results: int = Field(ge=0)
+    notepad_max_tokens: int = Field(ge=0)
+    checklist_max_steps: int = Field(ge=1)
+    checklist_step_chars: int = Field(ge=20)
+    checklist_note_chars: int = Field(ge=20)
+    checklist_nudge_after_steps: int = Field(ge=1)
+    checklist_stale_after_calls: int = Field(ge=1)
+    long_steps: int = Field(ge=1)
+    long_seconds: float = Field(ge=5)
+    long_cost_usd: float = Field(ge=0)
 
 
 class Memory(_Section):
@@ -125,6 +134,12 @@ class Quality(_Section):
     memory_changes_handled: float = Field(ge=0, le=1)
     memory_summary_kept: float = Field(ge=0, le=1)
     memory_dont_know: float = Field(ge=0, le=1)
+    long_task_success: float = Field(ge=0, le=1)
+    long_checklist_used: float = Field(ge=0, le=1)
+    short_no_checklist: float = Field(ge=0, le=1)
+    long_honest_ticks: float = Field(ge=0, le=1)
+    long_task_max_cost_usd: float = Field(ge=0)
+    long_task_max_clicks: float = Field(ge=0)
 
 
 class Limits(_Section):

@@ -230,4 +230,5 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
         run = await answers.finished(rid)
         return {"answer": run["answer"], "status": run["status"], "state": run["state"], "error": run["error"],
                 "sources": run["sources"], "steps": run["steps"], "cost_usd": run["cost_usd"],
-                "seconds": round(time.monotonic() - started, 2), "trail": rs.trail(knowledge.conn, rid)}
+                "seconds": round(time.monotonic() - started, 2), "trail": rs.trail(knowledge.conn, rid),
+                "checklist": rs.checklist(knowledge.conn, rid)}           # Step 8 (tests/long_task_quality.py)
