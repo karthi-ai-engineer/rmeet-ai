@@ -634,7 +634,8 @@ def test_only_reading_tools_and_no_L4_in_step_5():
     assert {t.name for t in tools.for_task("answer")} == {"search_knowledge", "read_thread", "list_recent", "read_file",
                                                           "query_sheet", "calc", "list_people", "ask_for_more_steps",
                                                           "post_message", "show_memory", "correct_fact", "forget",
-                                                          "schedule_job", "list_jobs", "cancel_job"}
+                                                          "schedule_job", "list_jobs", "cancel_job",
+                                                          "update_checklist"}    # Step 8: L1, the run's own notepad
     # reading tools are L1; post_message: L2 here, L3 (approval, enforced by code) elsewhere; correct_fact / forget:
     # L2, the person's own memory only (Step 7b); schedule_job / cancel_job: L2 (Step 8)
     assert {t.name for t in tools.for_task("answer") if t.level != "L1"} == {"post_message", "correct_fact", "forget",

@@ -77,6 +77,8 @@ class Situation:
 
 def task_budget(limits, task_type: str) -> Budget:
     a = limits.get().agent
+    if task_type == "long":       # Step 8: a task with a checklist, after Continue (or at once in an answer test)
+        return Budget(a.long_steps, a.long_seconds, a.long_cost_usd)
     return Budget(a.answer_steps, a.answer_seconds, a.answer_cost_usd)  # Step 5: every question is an "answer"
 
 

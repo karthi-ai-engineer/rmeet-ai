@@ -30,6 +30,7 @@ from typing import Any, Callable, Protocol
 from ai_usage import TEST_SOURCE, prices
 from max.agent import checks, compact, reminder_cards, tools
 from max.agent.intake import Incoming, Situation, allowed_places, intake
+from max.agent.intake import task_budget as intake_budget
 from max.agent.memory_cards import MemoryCards
 from max.agent.runner import Halt, Loop, run_loop, turns_from_json, turns_to_json, wrap_up
 from max.llm import FALLBACK_MESSAGE, LLMError
@@ -63,6 +64,11 @@ AUDIENCE_CHANGED_TEXT = ("The people in this conversation changed since I paused
 OUT_OF_STEPS_TEXT = ("I ran out of steps before I could finish an answer. Could you ask a narrower question (one "
                      "topic, a time or a place)?")
 RECOVER_WITHIN_S = 3600       # after a restart, only recent unfinished questions get "please ask again"
+# Step 8: the free reminders about the checklist (added by code to a tool result, once)
+NUDGE_TEXT = "(Note from Max's code: this is a longer task: write your checklist now with update_checklist.)"
+STALE_TEXT = "(Note from Max's code: update your checklist: tick what is done, and keep one step 'doing'.)"
+OPEN_STEPS_TEXT = ("(Note from Max's code: {steps} of your checklist {are} still open: finish them, or mark them "
+                   "skipped or failed with why_changed, then answer. Say in the answer what is missing.)")
 
 
 def blocked_text(e: LLMError) -> str:
@@ -107,6 +113,14 @@ class Job:
     test: bool = False                    # an answer test's run (paid from the test budget)
     card_posting: bool = False            # the Working card is being posted right now
     compacted: dict = field(default_factory=dict)   # a long run's summary of its oldest steps (compact.py)
+    # Step 8, the checklist: the free reminders by code, and the long budget
+    nudged: bool = False                  # "write your checklist" was said
+    since_update: int = 0                 # tool calls since the checklist was last updated
+    reminded: bool = False                # "steps … are still open" was said (once)
+    long: bool = False                    # this part of the run has the long budget
+    early: bool = False                   # paused at once: the first checklist is bigger than the budget
+    resumed: bool = False                 # this part of the run goes on after a pause (Continue, approval)
+    deadline: Any = None                  # the run's time limit (asyncio.timeout), moved when the budget grows
 
     @property
     def total_steps(self) -> int:
@@ -176,9 +190,25 @@ def until_text(hours: float, tz) -> str:
 _hhmm = cardjson.hhmm
 
 
-def instructions() -> str:
-    return (HERE / "prompts" / "max.md").read_text(encoding="utf-8") + "\n\n" + \
+def instructions(notepad: bool = False) -> str:
+    text = (HERE / "prompts" / "max.md").read_text(encoding="utf-8") + "\n\n" + \
         (HERE / "skills" / "answer.md").read_text(encoding="utf-8")
+    if notepad:                                  # Step 8: only when the checklist tool is offered
+        text += "\n\n" + (HERE / "skills" / "checklist.md").read_text(encoding="utf-8")
+    return text
+
+
+def not_done_line(cl: "tools.Checklist | None") -> str:
+    """The answer came while checklist steps were still open (after one reminder): say so, from the checklist."""
+    open_ = cl.open_steps() if cl else []
+    return ("\n\n⚠️ Not done: " + "; ".join(s["text"] for _, s in open_)) if open_ else ""
+
+
+def checklist_card_data(cl: "tools.Checklist | None") -> dict:
+    """What the Working card shows of the checklist: the steps (no tool-call counts) and why they changed."""
+    if not cl or not cl.steps:
+        return {"checklist": None, "changed": ""}
+    return {"checklist": [{"text": s["text"], "status": s["status"]} for s in cl.steps], "changed": cl.changed}
 
 
 def situation_text(s: Situation) -> str:
@@ -332,11 +362,20 @@ class Answers(MemoryCards):
                             quoted=inc.quoted_id, jobs=self.jobs, conversation=inc.conversation_id,
                             service_url=(rs.get(conn, run_id) or {}).get("service_url") or "",
                             bot_id=(rs.get(conn, run_id) or {}).get("bot_id") or "",
-                            place_name=situation.place_name, shared=situation.shared)
+                            place_name=situation.place_name, shared=situation.shared,
+                            notepad_max_tokens=agent_limits.notepad_max_tokens,
+                            checklist_max_steps=agent_limits.checklist_max_steps,
+                            checklist_step_chars=agent_limits.checklist_step_chars,
+                            checklist_note_chars=agent_limits.checklist_note_chars)
+            notepad = agent_limits.notepad_max_tokens > 0
             if resume:
                 restore_run(run, resume)
+                job.resumed = True
                 job.steps_before = (rs.get(conn, run_id) or {}).get("steps", 0)
                 run.searches = 0                                    # the refilled budget includes new searches
+                run.checklist = tools.Checklist.from_json(rs.checklist(conn, run_id)) if notepad else None
+                if run.checklist is not None:                       # a task with a checklist goes on with the long
+                    situation.budget, job.long = intake_budget(self.limits, "long"), True   # budget
             job.situation, job.run = situation, run
             chosen = await self._load_memory(run_id, situation, run, inc)   # summary, people here, lessons
             rs.audit(conn, run_id, "intake", input={"place": situation.place_key, "audience": len(situation.audience),
@@ -351,6 +390,8 @@ class Answers(MemoryCards):
             if test:   # answer tests: questions only (no actions, no cards nobody can click)
                 offered -= {"post_message", "ask_for_more_steps", "correct_fact", "forget", "schedule_job",
                             "cancel_job"}
+            if not notepad:                                   # the notepad is off (a setting): Max as before Step 8
+                offered.discard("update_checklist")
             job.test = test
 
             async def act(name: str, args: dict, call_id: str = "") -> str:
@@ -360,48 +401,75 @@ class Answers(MemoryCards):
                     job.more = (str(args.get("reason", "")), str(args.get("done_so_far", "")))
                     job.waiting_call = call_id
                     raise Halt("continue")
-                if job.steps >= b.steps or self.clock() - started > b.seconds or meter.cost >= b.cost_usd:
+                bookkeeping = name == "update_checklist" and name in offered     # free: not a step of the budget
+                if (job.steps >= b.steps and not bookkeeping) or self.clock() - started > b.seconds \
+                        or meter.cost >= b.cost_usd:
                     raise Halt("budget")
                 key = name + json.dumps(args, sort_keys=True, default=str)
-                calls[key] = calls.get(key, 0) + 1
-                if calls[key] >= LOOP_GUARD:
+                calls[key] = calls.get(key, 0) + (0 if bookkeeping else 1)   # re-sending the same checklist (after
+                if calls[key] >= LOOP_GUARD:                                  # a reminder) is not going in circles
                     raise Halt("loop", LOOP_TEXT)
                 if name not in offered:
                     rs.audit(conn, run_id, "gate", tool=name, input=args, note="not allowed")
                     return f"Not allowed: {name} can't be used for this question. Answer without it."
+                if bookkeeping:
+                    return await self._update_checklist(job, args, call_id)
                 if name == "post_message":                         # an action: L2 here, L3 (approval) elsewhere
                     if job.pending is not None:                     # one action waiting for approval at a time
                         return "Problem: another action is already waiting for approval. Do one action at a time."
                     job.steps += 1
+                    if notepad:
+                        self._count_call(job)                       # a "Post it" step did its work
                     return await self._post_message(job, args, call_id)
                 job.steps += 1
                 job.doing = doing_text(name, args)
-                await self._show_progress(job)
+                if run.checklist is None:                           # with a checklist the card shows only its steps
+                    await self._show_progress(job)
                 t0 = self.clock()
                 result = await tools.call(run, name, args)
                 rs.audit(conn, run_id, "tool", tool=name, input=args, size=len(result.text),
                          ms=int((self.clock() - t0) * 1000), note=("" if result.ok else "problem: ") + result.note)
-                return result.text if result.ok else f"Problem: {result.text}"
+                text = result.text if result.ok else f"Problem: {result.text}"
+                return text + self._after_tool(job) if notepad else text
 
             def on_model(ms: int, usage: dict) -> None:
                 rs.audit(conn, run_id, "think", ms=ms, input=usage)
 
-            loop = Loop(system=instructions() + lessons_mod.text_block(chosen), prompt=situation_text(situation),
+            def check_answer(text: str) -> str | None:
+                """Declaring victory early: an answer while checklist steps are open gets one reminder."""
+                open_ = run.checklist.open_steps() if run.checklist else []
+                b = situation.budget
+                used_up = job.steps >= b.steps or self.clock() - started > b.seconds or meter.cost >= b.cost_usd
+                if not open_ or job.reminded or used_up:     # no budget left: the answer stands ("Not done" line)
+                    return None
+                job.reminded = True
+                nums = [str(n) for n, _ in open_]
+                rs.audit(conn, run_id, "gate", note=f"answer with open steps {', '.join(nums)}: reminded")
+                return OPEN_STEPS_TEXT.format(steps=("step " if len(nums) == 1 else "steps ") + ", ".join(nums),
+                                              are="is" if len(nums) == 1 else "are")
+
+            long_steps = intake_budget(self.limits, "long").steps if notepad else 0
+            loop = Loop(system=instructions(notepad) + lessons_mod.text_block(chosen), prompt=situation_text(situation),
                         tools=[t for t in tools.specs(situation.task_type) if t[0] in offered], act=act,
                         on_model=on_model,
-                        effort=agent_limits.thinking, max_requests=situation.budget.steps * 2 + 4,
+                        effort=agent_limits.thinking, max_requests=max(situation.budget.steps, long_steps) * 2 + 4,
                         pause_on_budget=not test, resume=turns_from_json(resume["turns"]) if resume else None,
-                        compact=lambda turns: self._compact(turns, meter, job.compacted))
+                        compact=lambda turns: self._compact(turns, meter, job.compacted, notes=notepad),
+                        notes=(lambda: run.checklist.render() if run.checklist else "") if notepad else None,
+                        check_answer=check_answer if notepad else None)
 
             async def think_and_check():
                 outcome = await run_loop(meter, loop)
                 if outcome.halted == "loop" or outcome.paused is not None:
                     return outcome, None
-                return outcome, await self._checked(job, outcome.text, outcome.halted, meter)
+                final = await self._checked(job, outcome.text, outcome.halted, meter)
+                final.text += not_done_line(run.checklist)        # after the checks: from the checklist, by code
+                return outcome, final
 
             try:  # the time budget stops new tools; this covers slow model calls and the checks too
-                outcome, final = await asyncio.wait_for(think_and_check(), situation.budget.seconds + GRACE_S)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout(situation.budget.seconds + GRACE_S) as job.deadline:   # (moved later when
+                    outcome, final = await think_and_check()                                 # a test gets more time)
+            except TimeoutError:
                 return await self._end(run_id, "failed", error="time limit", text=SLOW_TEXT, out=out,
                                        steps=job.total_steps, cost=meter.total, job=job)
             await self._settle(watch, job)
@@ -436,15 +504,70 @@ class Answers(MemoryCards):
             if watch:
                 watch.cancel()
 
-    async def _compact(self, turns: list, meter, cache: dict) -> list:
+    async def _compact(self, turns: list, meter, cache: dict, notes: bool = False) -> list:
         """Working memory (06-memory.md Part 1): a run that grows too long is shortened; far too long: Continue card."""
         a = self.limits.get().agent
         try:
             return await compact.compact(turns, clear_at=a.clear_tool_results_at_tokens,
                                          summarize_at=a.summarize_steps_at_tokens, continue_at=a.continue_at_tokens,
-                                         keep_last=a.keep_tool_results, llm=meter, cache=cache)
+                                         keep_last=a.keep_tool_results, llm=meter, cache=cache, notes=notes)
         except compact.TooLong:
             raise Halt("budget")
+
+    # ---------------------------------------------------------------- Step 8: the checklist + notes
+
+    async def _update_checklist(self, job: "Job", args: dict, call_id: str) -> str:
+        """update_checklist: checked by code (tools.apply_checklist), saved with the run, shown on the Working card.
+        The first checklist bigger than the budget: the Continue card at once (an answer test gets the long budget)."""
+        run, b = job.run, job.situation.budget
+        first = run.checklist is None
+        result = await tools.call(run, "update_checklist", args)
+        rs.audit(self.conn, job.run_id, "tool", tool="update_checklist", input=args, size=len(result.text),
+                 note="" if result.ok else f"problem: {result.text}")
+        if not result.ok:
+            return f"Problem: {result.text}"
+        job.since_update = 0
+        rs.set_checklist(self.conn, job.run_id, run.checklist.to_json())
+        await self._show_progress(job)
+        open_n = len(run.checklist.open_steps())
+        if first and not job.long and not job.resumed and open_n > b.steps - job.steps:   # (one click at most)
+            if job.test:                    # nobody can click in an answer test: as if Continue was pressed
+                lb = intake_budget(self.limits, "long")
+                job.situation.budget, job.long = lb, True
+                if job.deadline is not None and job.deadline.when() is not None:     # the time limit grows too
+                    job.deadline.reschedule(job.deadline.when() + max(0.0, lb.seconds - b.seconds))
+                rs.audit(self.conn, job.run_id, "card", note=f"early continue ({open_n} steps): test run, long "
+                                                             "budget at once")
+            else:
+                job.more, job.waiting_call, job.early = ("", ""), call_id, True
+                raise Halt("continue")
+        return result.text
+
+    def _count_call(self, job: "Job") -> None:
+        """The step now "doing" made a tool call (the honest-ticks check reads it from the run record)."""
+        cl = job.run.checklist
+        doing = cl.doing() if cl else None
+        if doing is not None:
+            doing["calls"] = doing.get("calls", 0) + 1
+            rs.set_checklist(self.conn, job.run_id, cl.to_json())
+
+    def _after_tool(self, job: "Job") -> str:
+        """After a tool call (notepad on): the step now "doing" counts it (honest ticks), and one free reminder when
+        there is no checklist after a few calls, or it went stale. Returns the line to add to the tool result."""
+        a, cl = self.limits.get().agent, job.run.checklist
+        if cl is None:
+            if not job.nudged and job.total_steps >= a.checklist_nudge_after_steps:
+                job.nudged = True
+                rs.audit(self.conn, job.run_id, "gate", note="nudge: write a checklist")
+                return "\n\n" + NUDGE_TEXT
+            return ""
+        self._count_call(job)
+        job.since_update += 1
+        if cl.open_steps() and job.since_update >= a.checklist_stale_after_calls:
+            job.since_update = 0
+            rs.audit(self.conn, job.run_id, "gate", note="nudge: update the checklist")
+            return "\n\n" + STALE_TEXT
+        return ""
 
     async def _checked(self, job: "Job", text: str, halted: str | None, meter) -> checks.Final:
         text, status = split_status(text)
@@ -497,7 +620,7 @@ class Answers(MemoryCards):
         card = cs.new(self.conn, run_id=job.run_id, kind="working", conversation=job.inc.conversation_id,
                       allowed=allowed, allowed_mri=mris,
                       data={"doing": job.doing, "step": job.total_steps, "about": job.situation.budget.steps,
-                            "asker": job.inc.asker_name})
+                            "asker": job.inc.asker_name, **checklist_card_data(job.run and job.run.checklist)})
         job.card_posting = True
         msg = await self._post(job.out, card_activity(self.view(card)))
         if msg:
@@ -519,7 +642,8 @@ class Answers(MemoryCards):
         if not job.card or not job.card.get("message_id") or self.clock() - job.shown_at < PROGRESS_EVERY_S:
             return
         job.shown_at = self.clock()
-        data = {**job.card["data"], "doing": job.doing, "step": job.total_steps}
+        data = {**job.card["data"], "doing": job.doing, "step": job.total_steps,
+                **checklist_card_data(job.run and job.run.checklist)}
         cs.set_data(self.conn, job.card["id"], data)
         job.card = cs.get(self.conn, job.card["id"])
         await self._update(job.out, job.card["message_id"], card_activity(self.view(job.card)))
@@ -546,7 +670,10 @@ class Answers(MemoryCards):
     async def _pause(self, job: "Job", outcome, meter) -> None:
         """The budget is used up (or the model asked): keep everything and ask the person (R-6)."""
         saved = {"turns": turns_to_json(outcome.paused), **save_run(job.run), "waiting_call": job.waiting_call,
-                 "test": job.test}
+                 "test": job.test, "early": job.early}
+        if job.early:          # the checklist call's own result, also for "just a quick answer" (Continue replaces it)
+            saved = with_result(saved, job.waiting_call, "Your checklist is saved. It needs more steps than your "
+                                "budget, so the person was asked whether to continue.")
         rs.pause(self.conn, job.run_id, saved, steps=job.total_steps, cost_usd=meter.total)
         b = job.situation.budget
         reason, done = job.more or ("", "")
@@ -554,6 +681,15 @@ class Answers(MemoryCards):
                 "left": f"about {b.steps} more steps, ~{b.seconds:.0f} s, ~${b.cost_usd:.2f}" + (f" ({reason})" if reason else ""),
                 "chooser": job.inc.asker_name,
                 "expires": until_text(self.limits.get().approvals.expire_after_h, self.knowledge.tz)}
+        cl = job.run.checklist if job.run else None
+        if cl and cl.steps:    # Step 8: done / left from the checklist, and Continue gives the long budget
+            lb, open_ = intake_budget(self.limits, "long"), [s["text"] for _, s in cl.open_steps()]
+            finished = sum(s["status"] in tools.FINISHED for s in cl.steps)
+            data.update(done=f"{finished} of {len(cl.steps)} steps", open_steps=open_,
+                        left=f"up to {lb.steps} more tool calls, ~{lb.seconds / 60:.0f} min, up to ~${lb.cost_usd:.2f}"
+                        + (f" ({reason})" if reason else ""))
+            if job.early:
+                data.update(title=f"This needs about {len(open_)} steps", wrap_title="Just a quick answer")
         allowed, mris = await self._deciders(job, owners=False)
         card = cs.new(self.conn, run_id=job.run_id, kind="continue", conversation=job.inc.conversation_id,
                       allowed=allowed, allowed_mri=mris, data=data,
@@ -693,7 +829,8 @@ class Answers(MemoryCards):
                 return cardjson.stopped(card["done_name"], _hhmm(card["done_at"], self.knowledge.tz))
             return cardjson.working(cid, d.get("doing") or "thinking…", step=max(1, d.get("step", 1)),
                                     about=d.get("about", 8), mris=mris if state == "open" else None,
-                                    personal=personal and state == "open", by_line=d.get("by_line", ""))
+                                    personal=personal and state == "open", by_line=d.get("by_line", ""),
+                                    checklist=d.get("checklist"), changed=d.get("changed", ""))
         if kind == "continue":
             if state == "done" and card["done_verb"] == "continue":
                 return cardjson.continued(card["done_name"], _hhmm(card["done_at"], self.knowledge.tz), cid)
@@ -701,7 +838,8 @@ class Answers(MemoryCards):
                 return cardjson.wrapping_up(card["done_name"], _hhmm(card["done_at"], self.knowledge.tz))
             return cardjson.continue_card(cid, done_so_far=d["done"], left=d["left"], chooser_name=d["chooser"],
                                           expires=d["expires"], mris=mris if state == "open" else None,
-                                          personal=personal and state == "open")
+                                          personal=personal and state == "open", title=d.get("title", ""),
+                                          open_steps=d.get("open_steps"), wrap_title=d.get("wrap_title", ""))
         if kind in ("thread_memory", "my_memory", "lesson"):            # max/agent/memory_cards.py
             return self.memory_view(card, personal, editing)
         if kind == "reminder":                                          # max/agent/reminder_cards.py
@@ -812,8 +950,14 @@ class Answers(MemoryCards):
         run_id = card["run_id"]
         inc = Incoming(**rs.incoming(self.conn, run_id))
         run_row = rs.get(self.conn, run_id) or {}
-        saved = with_result(rs.paused(self.conn, run_id), (rs.paused(self.conn, run_id) or {}).get("waiting_call", ""),
-                            f"{card['done_name']} said Continue: you have {self.limits.get().agent.answer_steps} more "
+        paused = rs.paused(self.conn, run_id) or {}
+        a = self.limits.get().agent
+        # Step 8: a task with a checklist goes on with the long budget (_run gives it)
+        cl = tools.Checklist.from_json(rs.checklist(self.conn, run_id)) if a.notepad_max_tokens > 0 else None
+        more = a.long_steps if cl else a.answer_steps
+        saved = with_result(paused, paused.get("waiting_call", ""),
+                            ("Your checklist is saved. " if paused.get("early") else "") +
+                            f"{card['done_name']} said Continue: you have {more} more "
                             "steps. Go on with the task.")       # not "call it again": that asked again (review 1 Dec)
         allowed, mris = list(card["allowed"]), list(card["allowed_mri"])
         try:                                                     # Stop: the asker and the team owners again
@@ -826,8 +970,9 @@ class Answers(MemoryCards):
         working = cs.new(self.conn, run_id=run_id, kind="working", conversation=card["conversation"],
                          allowed=allowed, allowed_mri=mris,
                          data={"doing": "going on…", "step": run_row.get("steps", 0) + 1,
-                               "about": run_row.get("steps", 0) + self.limits.get().agent.answer_steps,
+                               "about": run_row.get("steps", 0) + more,
                                "asker": inc.asker_name,
+                               **checklist_card_data(cl),
                                "by_line": f"Continued by {card['done_name']}, {_hhmm(card['done_at'], self.knowledge.tz)}"})
         cs.set_message(self.conn, working["id"], card["message_id"])
         working = cs.get(self.conn, working["id"])
@@ -856,10 +1001,13 @@ class Answers(MemoryCards):
             restore_run(job.run, saved)
             job.steps_before = before.get("steps", 0)
             rs.set_state(self.conn, run_id, "running")
-            loop = Loop(system=instructions(), prompt="", tools=tools.specs("answer"), act=_no_tools,
-                        effort=self.limits.get().agent.thinking)
+            notepad = self.limits.get().agent.notepad_max_tokens > 0
+            cl = job.run.checklist = tools.Checklist.from_json(rs.checklist(self.conn, run_id)) if notepad else None
+            loop = Loop(system=instructions(notepad), prompt="", tools=tools.specs("answer"), act=_no_tools,
+                        effort=self.limits.get().agent.thinking, notes=(lambda: cl.render()) if cl else None)
             outcome = await wrap_up(meter, loop, turns_from_json(saved["turns"]))
             final = await self._checked(job, outcome.text, "budget", meter)
+            final.text += not_done_line(cl)
             await self._reply(job, final, meter, outcome)
         except LLMError as e:
             await self._end(run_id, "failed", error=f"{e.reason}: {e}", text=blocked_text(e), out=out, job=job)

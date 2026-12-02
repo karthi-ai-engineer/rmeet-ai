@@ -52,6 +52,16 @@ summarize_steps_at_tokens = 120000     # ... still too long: older steps are sum
 continue_at_tokens = 200000            # ... still too long: the Continue card
 keep_tool_results = 3                  # the newest tool results always kept in full when a run is shortened
 thinking = "low"                 # how hard the model thinks: off (as little as the model allows) | minimal | low | medium | high
+# Long tasks (Step 8): the checklist + notes Max writes for himself, and the bigger budget a long task gets
+notepad_max_tokens = 2000        # size of the checklist + notes the model reads on every call (0 = notepad off)
+checklist_max_steps = 12         # steps on one checklist
+checklist_step_chars = 120       # one step (and the "Changed: why" line people see)
+checklist_note_chars = 200       # one note (a finding with its source ids)
+checklist_nudge_after_steps = 4  # tool calls without a checklist, then one reminder to write one (free, by code)
+checklist_stale_after_calls = 5  # tool calls without updating the checklist, then one reminder (free, by code)
+long_steps = 20                  # a task with a checklist, after Continue: tool calls
+long_seconds = 180               # ... time
+long_cost_usd = 0.05             # ... AI cost
 
 [memory]
 summary_every_messages = 50      # a thread / chat where Max is active: its summary is updated after this many new messages
@@ -79,6 +89,13 @@ memory_facts_found = 0.80        # facts in the world that Max learned (recall)
 memory_changes_handled = 0.90    # a changed fact: the old one closed, the new one current
 memory_summary_kept = 0.95       # thread summary items that are still right after updates
 memory_dont_know = 0.90          # "I don't know" when nothing is known
+# the long-task test's pass marks (python run.py long-quality)
+long_task_success = 0.80         # long tasks with every planted fact in the answer
+long_checklist_used = 0.90       # long tasks where Max wrote a checklist
+short_no_checklist = 0.90        # short questions answered without one
+long_honest_ticks = 0.95         # "done" steps that had at least one tool call while "doing"
+long_task_max_cost_usd = 0.06    # average AI cost of one long task
+long_task_max_clicks = 1         # Continue clicks per long task
 
 [world]
 generation_budget_usd = 3.0      # one-time cost cap for writing the simulated world's messages (python run.py world-write)

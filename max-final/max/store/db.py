@@ -342,6 +342,11 @@ MIGRATIONS: list[list[str]] = [
             at     TEXT NOT NULL
         )""",
     ],
+    # Step 8 lane C: the notepad (a long task's checklist + notes), kept with the run: it survives pause, Continue
+    # and restarts, and the final one stays in the run record (deleted with the run after run_cards_days)
+    [
+        "ALTER TABLE runs ADD COLUMN checklist TEXT",     # JSON: {"steps": [...], "notes": [...], "changed": "..."}
+    ],
 ]
 
 
