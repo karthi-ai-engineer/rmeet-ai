@@ -189,12 +189,15 @@ def all_evidence(run) -> str:
 
 
 def evidence_for_ai(run, answer: str) -> str:
-    """What the fact-check and the fixer read: the tool results the answer cites first, then the others, cut to
-    EVIDENCE_CHARS (cutting only the tail could lose the first search's numbers)."""
+    """What the fact-check and the fixer read: the tool results the answer cites first, then what Max's own actions
+    confirmed (a reminder set, a decision logged: short, no sources), then the others, cut to EVIDENCE_CHARS (cutting
+    only the tail could lose the first search's numbers; a long thread summary once pushed a reminder's confirmation
+    out, and a true "Reminder set" was "fixed" into "I couldn't confirm")."""
     cited = set(markers(answer))
     first = [e for e in run.evidence if any(f"[{sid}]" in e for sid in cited)]
-    rest = [e for e in run.evidence if e not in first]
-    return "\n\n".join(first + rest)[:EVIDENCE_CHARS]
+    actions = [e for e in run.evidence if e not in first and not re.search(r"\[S\d+\]", e) and len(e) <= 1000]
+    rest = [e for e in run.evidence if e not in first and e not in actions]
+    return "\n\n".join(first + actions + rest)[:EVIDENCE_CHARS]
 
 
 def _context(situation) -> str:

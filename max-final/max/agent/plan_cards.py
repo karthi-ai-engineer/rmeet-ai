@@ -65,6 +65,11 @@ class PlanCards:
             return f"Problem: wrong input for {name}: {str(e)[:300]}"
         return f"Problem: there is no tool {name!r}."
 
+    def _now(self) -> datetime:
+        """Max's clock (follows the simulator's time travel), so the cards agree with the reminders and chases."""
+        jobs = getattr(self, "jobs", None)
+        return jobs.clock.now() if jobs is not None else datetime.now(timezone.utc)
+
     def _plans_limits(self):
         return self.limits.get().plans
 
@@ -275,7 +280,7 @@ class PlanCards:
                                               conversation=d["conversation"], owner=approver, owner_name=approver_name,
                                               service_url=run_row.get("service_url") or "",
                                               bot_id=run_row.get("bot_id") or "")
-        now = datetime.now(self.knowledge.tz)
+        now = self._now().astimezone(self.knowledge.tz)
         confirm_by = tk.working_days_later(now, lim.confirm_after_working_days).astimezone(timezone.utc) \
             .isoformat(timespec="seconds")
         ids = []
@@ -303,7 +308,7 @@ class PlanCards:
         if card["state"] != "open" or p["card_id"] != card["id"]:
             return pj.plan_pointer(p["title"])
         lim = self._plans_limits()
-        today = datetime.now(self.knowledge.tz).date()
+        today = self._now().astimezone(self.knowledge.tz).date()
         footer = f"Updated {cardjson.hhmm(p['updated_at'], self.knowledge.tz)}" + \
             (f" ({p['last_change']})" if p["last_change"] else "")
         return pj.plan_fitting(card["id"], p, ps.tasks_of(self.conn, p["id"]), today, max_kb=lim.card_max_kb,
@@ -397,7 +402,7 @@ class PlanCards:
         if t is None or p is None or not t["owner"]:
             return
         if not t["confirmed"]:
-            now = datetime.now(self.knowledge.tz)
+            now = self._now().astimezone(self.knowledge.tz)
             ps.update_task(self.conn, task_id, confirm_by=tk.working_days_later(
                 now, self._plans_limits().confirm_after_working_days).astimezone(timezone.utc).isoformat(
                 timespec="seconds"))
@@ -497,7 +502,7 @@ class PlanCards:
             return cardjson.expired("This plan no longer exists.")
         mine = [t for t in (ps.task(self.conn, i) for i in d["tasks"]) if t and t["owner"] == d["owner"]]
         return pj.my_tasks(card["id"], title=p["title"], place=d["place"], tasks=mine,
-                           today=datetime.now(self.knowledge.tz).date(), personal=personal and card["state"] == "open",
+                           today=self._now().astimezone(self.knowledge.tz).date(), personal=personal and card["state"] == "open",
                            plan_owner_name=p["owner_name"], note=d.get("note", ""), outside=d.get("outside", False),
                            mris=card["allowed_mri"] or None)
 
@@ -511,7 +516,7 @@ class PlanCards:
     async def confirm_due(self, now: datetime | None = None) -> int:
         """Silence = OK: tasks whose owner didn't answer by their confirm time are confirmed now; their cards follow.
         For the job engine (Step 8 lane A) to call, e.g. every few minutes. Returns how many tasks."""
-        at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+        at = (now or self._now()).astimezone(timezone.utc).isoformat(timespec="seconds")
         due = ps.unconfirmed_due(self.conn, at)
         plans = set()
         for t in due:

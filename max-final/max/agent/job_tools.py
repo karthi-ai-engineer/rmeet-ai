@@ -155,7 +155,8 @@ async def schedule_job(run: Run, args: ScheduleArgs) -> ToolResult:
     when = jobs_mod.when_text(parse(job["due_at"]), tz_name, now)
     rep = f", repeating {jobs_mod.repeat_text(job['repeat'])}" if job["repeat"] else ""
     return ToolResult(f"Reminder #{job['id']} set: {when}{rep}, {where}: “{job['text']}”. Tell them in one line, "
-                      f"with the time exactly as written here ({when}).", evidence=f"{when} {job['text']}")
+                      f"with the time exactly as written here ({when}).",
+                      evidence=f"Reminder #{job['id']} set: {when}{rep}, {where}: “{job['text']}”")
 
 
 class ListArgs(BaseModel):

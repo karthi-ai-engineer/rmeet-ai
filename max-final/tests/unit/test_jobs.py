@@ -473,3 +473,15 @@ def test_reminder_tools_are_not_offered_to_answer_tests():
     from max.agent import service
     src = inspect.getsource(service.Answers._run)
     assert '"schedule_job"' in src and '"cancel_job"' in src
+
+
+def test_a_reminders_confirmation_reaches_the_fact_check_even_after_a_long_summary():
+    """Browser check 2 Dec 2026: in a long 1:1 chat the thread summary filled the fact-check's evidence, the
+    reminder's confirmation was cut off, and a true "Reminder set" was "fixed" into "I couldn't confirm"."""
+    from types import SimpleNamespace
+    from max.agent import checks
+    summary = "\n".join(f"[S{i}] Decision: something long that was decided in this chat, number {i}" for i in range(400))
+    confirm = "Reminder #7 set: Today 16:00 (Tokyo), here: “Call Northwind about the X9 quote”"
+    run = SimpleNamespace(evidence=[summary, confirm])
+    seen = checks.evidence_for_ai(run, "⏰ Reminder set for today at 16:00 (Tokyo): call Northwind about the X9 quote.")
+    assert len(summary) > checks.EVIDENCE_CHARS and confirm in seen
