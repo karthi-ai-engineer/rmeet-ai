@@ -49,7 +49,7 @@ import { ApiError, FEEDBACK_CUSTOM, SHOWCASE, api, cardOf, chatTime, postTime, s
 import { LiveCard, TeamsIdContext } from "./LiveCard";
 import { FeedbackButtons, MAX_ORANGE, MaxAvatar, MessageFooter, OpenLinkContext, RichText, flashMessage, flashTarget, personName, setDirectory, toSources, useStayAtBottom } from "./ui";
 import { ChatScreen, type NavTarget } from "./ChatScreen";
-import { ChannelFiles, FilesTab, PlansTab } from "./ChannelTabs";
+import { ChannelFiles, ChannelPlans, FilesTab, PlansTab } from "./ChannelTabs";
 import { CalendarScreen } from "./CalendarScreen";
 import { ActivityScreen, MailScreen } from "./MailActivity";
 import { MaxApp } from "./MaxApp";
@@ -571,7 +571,9 @@ export function App() {
                   ? <ChannelFiles key={`${me}-${current.id}-${fileNav?.n ?? 0}`} me={me} channel={current.id} reload={reloadKey}
                       initialFile={fileNav?.id ?? (firstLoad ? q.get("file") : undefined)} />
                   : <FilesTab />)}
-                {tab === "plans" && <PlansTab me={me} initialView={q.get("pview") ?? "list"} />}
+                {tab === "plans" && (real
+                  ? <ChannelPlans key={`${me}-${current.id}`} me={me} channel={current.id} reload={reloadKey} />
+                  : <PlansTab me={me} initialView={q.get("pview") ?? "list"} />)}
                 {tab === "posts" && <div className={s.feed} ref={feedRef} data-testid="feed"
                   onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
                   {shown.length === 0 && <div className={s.empty}>No posts yet in {current.name}.</div>}

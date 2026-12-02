@@ -295,6 +295,69 @@ MIGRATIONS: list[list[str]] = [
         # the fact's subject as worded from THIS source (like value): a place never sees another place's wording
         "ALTER TABLE fact_sources ADD COLUMN subject TEXT NOT NULL DEFAULT ''",
     ],
+    # Step 8 lane B: the decisions log, plans and tasks, per-item clicks on cards that stay open (03 A-3, P-1..P-3)
+    [
+        """CREATE TABLE decisions (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            place_key    TEXT NOT NULL,              -- where it was decided: who may see it = that place's members
+            thread_root  TEXT,                       -- a channel thread's first message (its summary is corrected)
+            topic        TEXT NOT NULL,
+            what         TEXT NOT NULL,
+            quote        TEXT NOT NULL,              -- the words, as said
+            message_id   TEXT NOT NULL,              -- the message it was said in (set by code)
+            decided_by   TEXT NOT NULL,              -- AAD id of who said it (set by code from the message, never the AI)
+            decided_by_name TEXT NOT NULL DEFAULT '',
+            decided_at   TEXT NOT NULL,              -- the message's time
+            logged_by    TEXT NOT NULL,
+            logged_by_name TEXT NOT NULL DEFAULT '',
+            state        TEXT NOT NULL,              -- active | replaced
+            replaces     INTEGER,                    -- the decision this one replaced (both kept)
+            replaced_by  INTEGER,
+            created_at   TEXT NOT NULL
+        )""",
+        "CREATE INDEX decisions_by_place ON decisions (place_key, state)",
+        """CREATE TABLE plans (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            title        TEXT NOT NULL,
+            place_key    TEXT NOT NULL,              -- the plan's place: who may see it = its members
+            conversation TEXT NOT NULL,              -- where its living card is
+            owner        TEXT NOT NULL,              -- the person who asked and approved (AAD id)
+            owner_name   TEXT NOT NULL DEFAULT '',
+            card_id      TEXT,                       -- the one live plan card
+            version      INTEGER NOT NULL DEFAULT 0,
+            last_change  TEXT NOT NULL DEFAULT '',   -- "Praga: Price list done" (the card's footer)
+            service_url  TEXT NOT NULL DEFAULT '',
+            bot_id       TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
+        )""",
+        """CREATE TABLE tasks (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id      INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+            title        TEXT NOT NULL,
+            owner        TEXT NOT NULL DEFAULT '',   -- AAD id; '' = owner needed
+            owner_name   TEXT NOT NULL DEFAULT '',
+            due          TEXT,                       -- YYYY-MM-DD, or NULL: no date was given (never guessed)
+            status       TEXT NOT NULL,              -- open | done | blocked
+            note         TEXT NOT NULL DEFAULT '',   -- the Blocked reason
+            confirmed    INTEGER NOT NULL DEFAULT 0, -- the owner said OK (or the approver / they offered it / silence)
+            confirm_by   TEXT,                       -- no answer by then counts as OK
+            offered      INTEGER NOT NULL DEFAULT 0, -- the owner offered it in their own words
+            source_message TEXT NOT NULL DEFAULT '',
+            source_quote TEXT NOT NULL DEFAULT '',
+            rev          INTEGER NOT NULL DEFAULT 0, -- grows with every change (a click on an older view is refused)
+            created_at   TEXT NOT NULL,
+            updated_at   TEXT NOT NULL
+        )""",
+        "CREATE INDEX tasks_by_plan ON tasks (plan_id)",
+        """CREATE TABLE card_clicks (
+            card_id  TEXT NOT NULL,
+            click    TEXT NOT NULL,                  -- task + verb + task rev: each item click happens once
+            by       TEXT NOT NULL,
+            at       TEXT NOT NULL,
+            PRIMARY KEY (card_id, click)
+        )""",
+    ],
 ]
 
 

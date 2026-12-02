@@ -119,6 +119,16 @@ class Memory(_Section):
     lesson_max_words: int = Field(ge=5)
 
 
+class Plans(_Section):
+    batch_max_tasks: int = Field(ge=1)
+    card_open_items: int = Field(ge=1)
+    card_owner_buttons: int = Field(ge=1)
+    card_max_kb: float = Field(gt=1, le=38)
+    card_update_every_s: float = Field(ge=0)
+    confirm_after_working_days: int = Field(ge=0)
+    decisions_listed: int = Field(ge=1)
+
+
 class Quality(_Section):
     memory_facts_correct: float = Field(ge=0, le=1)
     memory_facts_found: float = Field(ge=0, le=1)
@@ -137,6 +147,7 @@ class Limits(_Section):
     world: World
     agent: Agent
     memory: Memory
+    plans: Plans
     quality: Quality
 
 

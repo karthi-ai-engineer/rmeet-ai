@@ -74,6 +74,12 @@ def set_data(conn, card_id: str, data: dict) -> None:
     conn.execute("UPDATE cards SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), card_id))
 
 
+def set_allowed(conn, card_id: str, allowed: list[str], allowed_mri: list[str]) -> None:
+    """Who may press a card that stays open (a plan card whose tasks got a new owner)."""
+    conn.execute("UPDATE cards SET allowed = ?, allowed_mri = ? WHERE id = ?",
+                 (json.dumps(sorted(set(allowed))), json.dumps(sorted(set(allowed_mri))), card_id))
+
+
 def claim(conn, card_id: str, *, by: str, by_name: str, verb: str) -> bool:
     """The first click wins: True only for the click that closes an open card (09-cards.md: "done once")."""
     cur = conn.execute(

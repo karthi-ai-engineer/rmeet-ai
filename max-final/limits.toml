@@ -61,6 +61,16 @@ summary_rebuild_messages = 300   # one summary update or rebuild reads at most t
 memory_card_size = 20            # facts / summary lines shown on a memory card (the newest first)
 lesson_max_words = 60            # a lesson is one short rule of at most this many words (also a team lead's edit)
 
+[plans]
+# Decisions log, tasks and the living plan card (Step 8)
+batch_max_tasks = 15             # one "make a plan" approval card holds at most this many tasks
+card_open_items = 8              # open / late items shown on a plan card; more: "+ N more → Plans tab"
+card_owner_buttons = 3           # an owner sees Done / New date / Blocked on at most this many of their items
+card_max_kb = 20                 # a plan card stays under this size (Teams refuses bot messages over 40 KB)
+card_update_every_s = 10         # a plan card is updated at most this often (clicks in between are grouped)
+confirm_after_working_days = 1   # an owner who doesn't answer the "your tasks" card by then counts as OK
+decisions_listed = 20            # decisions one list_decisions shows
+
 [quality]
 # the memory test's pass marks (python run.py memory-quality); any model must reach them
 memory_facts_correct = 0.90      # facts Max learned that are right (precision)

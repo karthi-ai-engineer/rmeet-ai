@@ -33,6 +33,42 @@ def _question(messages: list[dict]) -> tuple[str, str]:
     return m.group(1).split()[0], m.group(2).strip()
 
 
+def _call(name: str, args: dict) -> dict:
+    return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
+                                             "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def _plans(text: str, results: list[dict], body: dict) -> dict | None:
+    """Step 8 triggers: "make a plan from this" (search, then propose_tasks), "we decided: …" (record_decision),
+    "what have we decided about …?" (list_decisions). None: not one of them."""
+    last = results[-1]["content"] if results else ""
+    if body.get("tool_choice") == "none":
+        return None
+    if re.search(r"\bmake a plan from this\b", text, re.I):
+        if not results:
+            return _call("search_knowledge", {"query": "launch post"})
+        if last.startswith(("Approved", "Denied", "Problem")):
+            return {"content": f"{last.split(' Tell')[0].split(' Say')[0]}\nSTATUS: answered"}
+        sid = re.search(r"\[(S\d+)\]", last)
+        return _call("propose_tasks", {"plan_title": "Launch plan", "items": [
+            {"title": "Launch post", "owner": "Rachitaa", "source": sid.group(1) if sid else "S1"},
+            {"title": "Price list", "owner": "Praga", "source": sid.group(1) if sid else "S1"}]})
+    decided = re.search(r"\bwe decided:\s*(.+?)\s*$", text, re.I)
+    if decided:
+        if not results:
+            return _call("record_decision", {"what": decided.group(1), "topic": "launch post",
+                                             "quote": decided.group(1)})
+        return {"content": f"{last.split(' Tell')[0]}\nSTATUS: answered"}
+    about = re.search(r"what have we decided about (.+?)\?", text, re.I)
+    if about:
+        if not results:
+            return _call("list_decisions", {"topic": about.group(1)})
+        found = re.search(r"\[(S\d+)\] D\d+ · ([^·\n]+)", last)
+        return {"content": (f"Decided: {found.group(2).strip()} [{found.group(1)}]." if found else
+                            "Nothing in the decisions log about that.") + "\nSTATUS: answered"}
+    return None
+
+
 def reply(body: dict) -> dict:
     messages, tools = body.get("messages", []), body.get("tools") or []
     if not tools:                                            # a helper step
@@ -75,6 +111,9 @@ def reply(body: dict) -> dict:
         return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
                                                  "function": {"name": "post_message", "arguments": json.dumps(
                                                      {"text": note, "place": place})}}]}
+    plans = _plans(text, results, body)                       # Step 8: decisions and plans
+    if plans is not None:
+        return plans
     if not results and body.get("tool_choice") != "none":
         query = re.sub(r"^@max\s*", "", text, flags=re.I)[:200]
         return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
