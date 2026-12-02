@@ -80,6 +80,7 @@ are updated. Every bug found gets a test. Never start the next step while one is
 | `voice/` | Local voice server (text-to-speech on the PC). Model files are not in git. |
 | `tests/` | `unit/` = fast, offline, free. `e2e/` = full end-to-end runs. |
 | `docs/` | Decisions, research, plans. |
+| `product_marketing/` | Marketing of Max: website, demo and feature videos, GIFs, images, animations, intro video (one subfolder per task; agreed 1 Dec 2026, see its README). |
 | `data/` | Runtime data (databases, logs, caches). Not in git. |
 
 ## Open topics
