@@ -15,6 +15,7 @@ One command for everything (standard library only, so it works before anything i
   python run.py search-quality   is the right piece in Max's top 8 for every planted fact? (needs `start`)
   python run.py memory-quality   does Max remember the planted memory scenarios right? (needs `start`; 3 runs)
   python run.py long-quality     long tasks with the checklist + notes, scored by code (needs `start`; on|off|both)
+  python run.py plan-quality     decisions and plans: right tasks, owners, dates, reversals, privacy (needs `start`)
 """
 
 from __future__ import annotations
@@ -201,6 +202,7 @@ COMMANDS = {
     "followup-quality": lambda: run_py("-m", "tests.followup_quality"),
     "memory-quality": lambda: run_py("-m", "tests.memory_quality", *sys.argv[2:]),
     "long-quality": lambda: run_py("-m", "tests.long_task_quality", *sys.argv[2:]),
+    "plan-quality": lambda: run_py("-m", "tests.plan_quality"),
     "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 

@@ -28,10 +28,12 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from ai_usage import TEST_SOURCE, prices
-from max.agent import checks, compact, reminder_cards, tools
+from max.agent import checks, compact, plan_tools, reminder_cards, tools
 from max.agent.intake import Incoming, Situation, allowed_places, intake
 from max.agent.intake import task_budget as intake_budget
 from max.agent.memory_cards import MemoryCards
+from max.agent.plan_cards import KINDS as PLAN_KINDS
+from max.agent.plan_cards import PlanCards
 from max.agent.runner import Halt, Loop, run_loop, turns_from_json, turns_to_json, wrap_up
 from max.llm import FALLBACK_MESSAGE, LLMError
 from max.memory import lessons as lessons_mod
@@ -190,9 +192,12 @@ def until_text(hours: float, tz) -> str:
 _hhmm = cardjson.hhmm
 
 
+SKILLS = ("answer", "decisions", "plan")     # skill files (10-skill-files.md); Step 8 adds decisions + plan
+
+
 def instructions(notepad: bool = False) -> str:
-    text = (HERE / "prompts" / "max.md").read_text(encoding="utf-8") + "\n\n" + \
-        (HERE / "skills" / "answer.md").read_text(encoding="utf-8")
+    text = (HERE / "prompts" / "max.md").read_text(encoding="utf-8") + "".join(
+        "\n\n" + (HERE / "skills" / f"{name}.md").read_text(encoding="utf-8") for name in SKILLS)
     if notepad:                                  # Step 8: only when the checklist tool is offered
         text += "\n\n" + (HERE / "skills" / "checklist.md").read_text(encoding="utf-8")
     return text
@@ -270,7 +275,7 @@ class Metered:
 split_status = checks.split_status   # (kept here too: tests and callers know it by this name)
 
 
-class Answers(MemoryCards):
+class Answers(MemoryCards, PlanCards):
     def __init__(self, knowledge, llm, limits, *, clock: Callable[[], float] = time.monotonic):
         self.knowledge, self.llm, self.limits, self.clock = knowledge, llm, limits, clock
         self.conn = knowledge.conn
@@ -368,6 +373,7 @@ class Answers(MemoryCards):
                             checklist_step_chars=agent_limits.checklist_step_chars,
                             checklist_note_chars=agent_limits.checklist_note_chars)
             notepad = agent_limits.notepad_max_tokens > 0
+            run.plans = plan_tools.PlanContext(incoming=inc, limits=self.limits)    # decisions, tasks (Step 8)
             if resume:
                 restore_run(run, resume)
                 job.resumed = True
@@ -389,7 +395,9 @@ class Answers(MemoryCards):
             offered = {t.name for t in tools.for_task(situation.task_type)}
             if test:   # answer tests: questions only (no actions, no cards nobody can click)
                 offered -= {"post_message", "ask_for_more_steps", "correct_fact", "forget", "schedule_job",
-                            "cancel_job"}
+                            "cancel_job", "offer_decision"}
+                offered -= set(plan_tools.ACTIONS) - ({"record_decision", "propose_tasks"}   # the plan test
+                                                      if inc.id.startswith("plans-test-") else set())
             if not notepad:                                   # the notepad is off (a setting): Max as before Step 8
                 offered.discard("update_checklist")
             job.test = test
@@ -421,6 +429,9 @@ class Answers(MemoryCards):
                     if notepad:
                         self._count_call(job)                       # a "Post it" step did its work
                     return await self._post_message(job, args, call_id)
+                if name in plan_tools.ACTIONS:                     # decisions, tasks, plans (max/agent/plan_cards.py)
+                    job.steps += 1
+                    return await self._plan_action(job, name, args, call_id)
                 job.steps += 1
                 job.doing = doing_text(name, args)
                 if run.checklist is None:                           # with a checklist the card shows only its steps
@@ -581,6 +592,7 @@ class Answers(MemoryCards):
         cites = [Citation(n, s.title, s.quote, s.link, [s.place, s.when]) for n, s in enumerate(final.sources, start=1)]
         text = final.text + self._team_label(job, final.sources)
         activity = answer_activity(text, cites)
+        offer = self._attach_offer(job, activity, text, cites)     # "Log it?" rides on this reply (Step 8)
         card = self._shown_card(job)
         if card:
             cs.close(self.conn, card["id"], verb="answered")
@@ -588,6 +600,8 @@ class Answers(MemoryCards):
             answer_id = card["message_id"]
         else:
             answer_id = await self._post(job.out, activity)
+        if offer is not None and answer_id:
+            cs.set_message(self.conn, offer["id"], answer_id)
         rs.finish(self.conn, job.run_id, state="done", status=final.status, answer=final.text, answer_id=answer_id,
                   sources=[{"n": n, "sid": s.sid, "title": s.title, "place": s.place, "when": s.when,
                             "link": s.link, "location": s.location} for n, s in enumerate(final.sources, start=1)],
@@ -748,7 +762,11 @@ class Answers(MemoryCards):
         rs.set_state(self.conn, job.run_id, "waiting_approval")
         hours = self.limits.get().approvals.expire_after_h
         allowed, mris = await self._deciders(job, owners=False)       # the approver: the person who asked (default)
-        card = cs.new(self.conn, run_id=job.run_id, kind="approval", conversation=job.inc.conversation_id,
+        approver = job.pending.get("approver")
+        if approver and approver != job.inc.asker_id:                 # update_task: the plan's owner approves
+            allowed, mris = [approver], await self._mris_of(job.out, [approver])
+        card = cs.new(self.conn, run_id=job.run_id, kind=job.pending.get("card_kind", "approval"),
+                      conversation=job.inc.conversation_id,
                       allowed=allowed, allowed_mri=mris, expires_h=hours,
                       data={**job.pending, "asker": job.inc.asker_name, "expires": until_text(hours, self.knowledge.tz)})
         shown = self._shown_card(job)
@@ -844,6 +862,8 @@ class Answers(MemoryCards):
             return self.memory_view(card, personal, editing)
         if kind == "reminder":                                          # max/agent/reminder_cards.py
             return reminder_cards.view(card, self.jobs)
+        if kind in PLAN_KINDS:                                          # max/agent/plan_cards.py
+            return self.plan_view(card, personal)
         if kind == "approval":
             at = _hhmm(card["done_at"], self.knowledge.tz)
             if state == "done" and card["done_verb"] == "approve":
@@ -868,8 +888,12 @@ class Answers(MemoryCards):
         card = cs.get(self.conn, card_id) if card_id else None
         if card is None or (conversation is not None and _base(conversation) != _base(card["conversation"])):
             return "message", "This card is no longer active."
+        if card["kind"] in PLAN_KINDS:                  # plan cards stay open: item clicks (max/agent/plan_cards.py)
+            return await self.plan_card_action(card, verb, user, user_name, inputs, out)
         current = self._current_card(card)              # a closed Working card: show what that message has now
         if current["id"] != card["id"]:
+            if current["kind"] in PLAN_KINDS:
+                return "card", self.plan_view(current, personal=user in current["allowed"], user=user)
             return "card", self.view(current, personal=user in current["allowed"])
         if verb == "refresh":
             return "card", self.view(card, personal=user in card["allowed"])
@@ -1118,12 +1142,18 @@ class Answers(MemoryCards):
             rs.finish(self.conn, run["id"], state="failed", error="Max was restarted", answer=RESTARTED_TEXT)
             n += await self._tell(run, RESTARTED_TEXT, out_for, now)
         for run in rs.waiting(self.conn):
-            card = next((c for c in reversed(cs.for_run(self.conn, run["id"])) if c["kind"] in ("approval", "continue")),
-                        None)
+            card = next((c for c in reversed(cs.for_run(self.conn, run["id"]))
+                         if c["kind"] in ("approval", "continue", "task_approval")), None)
             if card is None or card["state"] != "done":
                 continue                                   # still waiting for the person: fine after a restart
             d = card["data"]
-            if card["kind"] == "approval" and card["done_verb"] == "approve" and d.get("posted_id"):
+            if card["kind"] == "task_approval":            # a plan / task change: done (or not) at the click itself
+                made = card["done_verb"] == "approve" and bool(d.get("made") or d.get("changed"))
+                text = "✅ Done (I was restarted just after, so this is my short answer)." if made else \
+                    "Nothing changed." if card["done_verb"] != "approve" else \
+                    "I was restarted while doing this: please check the plan card, and ask again if it's missing."
+                rs.finish(self.conn, run["id"], state="done", status="answered", answer=text)
+            elif card["kind"] == "approval" and card["done_verb"] == "approve" and d.get("posted_id"):
                 text = f"✅ Posted in {d['place']} (I was restarted just after, so this is my short answer)."
                 rs.finish(self.conn, run["id"], state="done", status="answered", answer=text)
             elif card["kind"] == "approval" and card["done_verb"] == "approve":

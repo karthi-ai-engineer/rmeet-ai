@@ -96,6 +96,7 @@ class Run:
     asker_name: str = ""
     place_key: str | None = None                         # this conversation's place
     quoted: str | None = None                            # a quote-reply's message id ("forget this")
+    plans: Any = None                                    # decisions, tasks, plans (max/agent/plan_tools.PlanContext)
     searches: int = 0
     checked_members: dict[str, float] = field(default_factory=dict)
     jobs: Any = None                                     # reminders (max/agent/jobs.py), when there are

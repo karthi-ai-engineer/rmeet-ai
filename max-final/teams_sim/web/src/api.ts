@@ -102,6 +102,13 @@ export interface KnowledgeStatus {
 // ---------------------------------------------------------------- fetch helpers
 
 /** A failed call; `status` is the HTTP status (0 = the server could not be reached). */
+/** A plan in the Plans tab (Step 8), as Max keeps it. status "late" is worked out by Max from the due date. */
+export interface ApiPlanTask {
+  id: number; title: string; owner: string; owner_id: string; due: string | null; due_text: string;
+  status: "late" | "blocked" | "open" | "done"; note: string; confirmed: boolean;
+}
+export interface ApiPlan { id: number; title: string; owner: string; progress: string; updated: string; tasks: ApiPlanTask[] }
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) { super(message); this.status = status; }
@@ -145,6 +152,9 @@ export const api = {
   /** Search Max's knowledge as a person: only what that person may see. */
   maxSearch: (me: string, q: string, top = 8) =>
     call<KnowledgeSearch>(`/api/max/search?q=${encodeURIComponent(q)}&${as(me)}&top=${top}`),
+  /** A channel's plans, from Max (the Plans tab, read-only): only for people in the channel. */
+  maxPlans: (me: string, channel: string) =>
+    call<{ plans: ApiPlan[] }>(`/api/max/plans?channel=${encodeURIComponent(channel)}&${as(me)}`),
 };
 
 // ---------------------------------------------------------------- live updates: one WebSocket per tab

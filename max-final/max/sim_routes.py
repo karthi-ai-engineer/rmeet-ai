@@ -111,6 +111,33 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
         hits = await knowledge.search(q, user, top=max(1, min(top, 40)))
         return {"question": q, "hits": hits}
 
+    @web.get("/plans")
+    async def plans_tab(user: str, channel: str):
+        """The Plans tab (Step 8: List view, read-only, like a Teams channel tab served by Max): the plans of one
+        channel, only for a person in it NOW (asked from Teams). channel: its Teams id (19:...@thread.tacv2)."""
+        from max.plans.tasks import day_text, order, progress, shown_status
+        from max.store import plans as ps
+        conn = knowledge.conn
+        place = next((p for p in kn.places(conn) if p["graph_id"] == channel), None)
+        if place is None:
+            return {"plans": []}
+        try:
+            members = set(await knowledge.live_members(place["key"]))
+        except Exception:
+            return JSONResponse({"error": "Teams can't say who is in this channel right now"}, status_code=503)
+        if user not in members:
+            return JSONResponse({"error": "not a member of this channel"}, status_code=403)
+        today = datetime.now(knowledge.tz).date()
+        out = []
+        for p in ps.plans_in(conn, {place["key"]}):
+            tasks = order(ps.tasks_of(conn, p["id"]), today)
+            out.append({"id": p["id"], "title": p["title"], "owner": p["owner_name"], "progress": progress(tasks, today),
+                        "updated": p["updated_at"], "tasks": [
+                            {"id": t["id"], "title": t["title"], "owner": t["owner_name"], "owner_id": t["owner"],
+                             "due": t["due"], "due_text": day_text(t["due"]), "status": shown_status(t, today),
+                             "note": t["note"], "confirmed": bool(t["confirmed"])} for t in tasks]})
+        return {"plans": out}
+
     if answers is None:
         return
     learning = asyncio.Lock()          # one memory run at a time
@@ -221,6 +248,61 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
             ok = answers.facts.delete(int(body.get("fact") or 0), by=user)
             return {"forgotten": ok} if ok else JSONResponse({"error": "not your fact"}, status_code=403)
         return {"forgotten": answers.facts.delete_all(user)}
+
+    @web.post("/plans/try")
+    async def plans_try(request: Request):
+        """The plan test (tests/plan_quality.py): a request to Max as a person in a channel thread or a chat, paid
+        from the weekly test budget; nothing is posted. Returns the answer, the proposed batch (propose_tasks waits
+        for approval: never approved here) and the decisions the run logged. Body: {"user", "name", "place" (place
+        key), "text", "thread_with" (words of the thread's first post, channels), "keep": true (keep the logged
+        decisions for the next request; default: they are removed again)}."""
+        from max.store import plans as ps
+        body = await request.json()
+        conn = knowledge.conn
+        p = kn.place(conn, str(body.get("place") or ""))
+        user, text = str(body.get("user") or ""), str(body.get("text") or "").strip()
+        if p is None or not user or not text:
+            return JSONResponse({"error": "place, user and text are required"}, status_code=400)
+        mid = f"plans-test-{uuid.uuid4().hex}"
+        if p["kind"] == "channel":
+            words = str(body.get("thread_with") or "").lower()
+            root = next((m["id"] for m in kn.messages_in(conn, p["key"]) if not m.get("replyToId") and words and
+                         words in str((m.get("body") or {}).get("content", "")).lower()), mid)
+            inc = Incoming(id=mid, text=text, conversation_id=f"{p['graph_id']};messageid={root}",
+                           conversation_type="channel", asker_id=user, asker_name=str(body.get("name") or ""),
+                           team_id=p["team_id"], channel_id=p["graph_id"], thread_root=root)
+        else:
+            inc = Incoming(id=mid, text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
+                           asker_id=user, asker_name=str(body.get("name") or ""))
+        before = conn.execute("SELECT COALESCE(MAX(id), 0) FROM decisions").fetchone()[0]
+        rid = await answers.take(inc, CaptureOut(), test=True)
+        run = await answers.finished(rid)
+        paused = rs.paused(conn, rid) or {}
+        logged = [dict(r) for r in conn.execute("SELECT * FROM decisions WHERE id > ?", (before,))]
+        out = {"answer": run["answer"], "state": run["state"], "pending": paused.get("pending"),
+               "decisions": logged, "replaced": [ps.decision(conn, d["replaces"]) for d in logged if d["replaces"]],
+               "trail": rs.trail(conn, rid), "cost_usd": run["cost_usd"]}
+        if run["state"] == "waiting_approval":                    # never approved here: the run ends
+            rs.finish(conn, rid, state="done", status="answered", answer="(plan test: not approved)")
+        if not body.get("keep"):
+            _drop_decisions(conn, [d["id"] for d in logged])
+        return out
+
+    def _drop_decisions(conn, ids: list[int]) -> None:
+        """TEST ONLY: a test's decisions leave the log again (a replaced one becomes active again)."""
+        for i in ids:
+            d = conn.execute("SELECT replaces FROM decisions WHERE id = ?", (i,)).fetchone()
+            if d and d["replaces"]:
+                conn.execute("UPDATE decisions SET state = 'active', replaced_by = NULL WHERE id = ?",
+                             (d["replaces"],))
+            conn.execute("DELETE FROM decisions WHERE id = ?", (i,))
+
+    @web.post("/plans/forget")
+    async def plans_forget(request: Request):
+        """TEST ONLY (tests/plan_quality.py): decisions a scenario kept for its next step are removed."""
+        ids = [int(i) for i in (await request.json()).get("decisions") or []]
+        _drop_decisions(knowledge.conn, ids)
+        return {"removed": len(ids)}
 
     @web.post("/agent/ask")
     async def agent_ask(request: Request):

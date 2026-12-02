@@ -402,6 +402,13 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         need_person(as_)
         return await ask_max("/knowledge/search", {"q": q, "user": bot_connector.guid("user", as_), "top": top})
 
+    @app.get("/api/max/plans")
+    async def max_plans(channel: str, as_: str = Query(alias="as")):
+        """The Plans tab asks Max (like a Teams channel tab): the plans of this channel, as this person."""
+        need_access(as_, "channel", channel)
+        return await ask_max("/plans", {"user": bot_connector.guid("user", as_),
+                                        "channel": f"19:{channel}@thread.tacv2"})
+
     @app.websocket("/api/live")
     async def live_updates(ws: WebSocket, as_: str = Query(alias="as")):
         try:

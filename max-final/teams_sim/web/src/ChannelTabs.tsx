@@ -1,5 +1,6 @@
 // A channel's Files tab and Plans tab. Files: real files from the simulator server (ChannelFiles) or the
-// design mock-up on static data (FilesTab, showcase mode). Plans: still the mock-up.
+// design mock-up on static data (FilesTab, showcase mode). Plans: Max's plans (ChannelPlans, List view, read-only)
+// or the mock-up with Board and Timeline (PlansTab, showcase mode).
 import { useEffect, useState, type JSX } from "react";
 import {
   Avatar,
@@ -40,7 +41,7 @@ import {
 } from "@fluentui/react-icons";
 import { PEOPLE, type PersonId } from "./mock";
 import { MaxAvatar, personName } from "./ui";
-import { api, fileSize, fileTime, type ApiFile } from "./api";
+import { api, fileSize, fileTime, type ApiFile, type ApiPlan } from "./api";
 
 const useStyles = makeStyles({
   page: { flex: 1, display: "flex", minHeight: 0 },
@@ -550,6 +551,101 @@ function TimelineView({ me, filter }: { me: PersonId; filter: string }) {
         );
       })}
     </>
+  );
+}
+
+// ---- the real Plans tab (Step 8): List view only, read-only, served by Max (like the Knowledge page). Changes
+// happen on the plan cards, so one place writes. Board and Timeline come later.
+function RealPlan({ plan, me, filter }: { plan: ApiPlan; me: string; filter: string }) {
+  const s = useStyles();
+  const [open, setOpen] = useState(true);
+  const done = plan.tasks.filter((t) => t.status === "done").length;
+  const late = plan.tasks.filter((t) => t.status === "late").length;
+  const mine = personName(me);
+  const tasks = plan.tasks.filter((t) => filter === "all" ||
+    (filter === "late" ? t.status === "late" || t.status === "blocked" : t.owner === mine));
+  return (
+    <div className={mergeClasses(s.card, s.plan)} data-testid="plan">
+      <div className={s.planHead} onClick={() => setOpen((o) => !o)}>
+        {open ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
+        <div style={{ flex: 1 }}>
+          <div className={s.planTitle}>{plan.title}</div>
+          <Text size={200} className={s.muted}>Owner {plan.owner}</Text>
+        </div>
+        <div className={s.progress}>
+          <ProgressBar value={plan.tasks.length ? done / plan.tasks.length : 0} thickness="large" color={late ? "warning" : "success"} />
+          <Text size={200}>{plan.progress}</Text>
+        </div>
+        <Avatar name={plan.owner} size={28} />
+      </div>
+      {open && (
+        <Table size="small" aria-label={`${plan.title} tasks`}>
+          <TableHeader>
+            <TableRow>
+              <TableHeaderCell>Task</TableHeaderCell>
+              <TableHeaderCell style={{ width: 160 }}>Owner</TableHeaderCell>
+              <TableHeaderCell style={{ width: 130 }}>Due</TableHeaderCell>
+              <TableHeaderCell style={{ width: 110 }}>Status</TableHeaderCell>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tasks.map((t) => (
+              <TableRow key={t.id} data-testid="plan-task">
+                <TableCell>
+                  <div style={t.status === "done" ? { color: tokens.colorNeutralForeground3 } : undefined}>{t.title}</div>
+                  {t.note && t.status === "blocked" && <div className={s.blockedNote}>{t.note}</div>}
+                  {!t.confirmed && t.owner && <div className={s.blockedNote}>not confirmed yet</div>}
+                </TableCell>
+                <TableCell>
+                  <TableCellLayout media={<Avatar size={20} name={t.owner || "?"} />}>{t.owner || "owner needed"}</TableCellLayout>
+                </TableCell>
+                <TableCell className={t.status === "late" ? s.late : undefined}>{t.due_text}</TableCell>
+                <TableCell><Badge appearance="tint" color={STATUS[t.status].color}>{STATUS[t.status].label}</Badge></TableCell>
+              </TableRow>
+            ))}
+            {tasks.length === 0 && (
+              <TableRow><TableCell colSpan={4} className={s.muted}>Nothing here.</TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+export function ChannelPlans({ me, channel, reload }: { me: string; channel: string; reload?: number }) {
+  const s = useStyles();
+  const [filter, setFilter] = useState("all");
+  const [plans, setPlans] = useState<ApiPlan[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let gone = false;
+    api.maxPlans(me, channel).then((r) => { if (!gone) { setPlans(r.plans); setError(""); } },
+      (e) => { if (!gone) { setPlans([]); setError(String(e?.message ?? e)); } });
+    return () => { gone = true; };
+  }, [me, channel, reload]);
+  return (
+    <div className={s.page}>
+      <div className={s.main}>
+        <div className={s.bar}>
+          <MaxAvatar size={24} />
+          <Text weight="semibold">Plans</Text>
+          <Text size={200} className={s.muted}>kept up to date by Max · change tasks on the plan card</Text>
+          <div style={{ flex: 1 }} />
+          <TabList size="small" selectedValue={filter} onTabSelect={(_, d) => setFilter(String(d.value))}>
+            <Tab value="all">All</Tab>
+            <Tab value="late">Late or blocked</Tab>
+            <Tab value="mine">Mine</Tab>
+          </TabList>
+        </div>
+        {plans === null && <div className={s.empty}>Loading…</div>}
+        {error && <div className={s.empty}>Max can't show the plans right now ({error}).</div>}
+        {plans && !error && plans.length === 0 && (
+          <div className={s.empty}>No plans in this channel yet. Ask "@Max make a plan from this" in a thread.</div>
+        )}
+        {plans?.map((p) => <RealPlan key={p.id} plan={p} me={me} filter={filter} />)}
+      </div>
+    </div>
   );
 }
 
