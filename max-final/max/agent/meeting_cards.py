@@ -55,8 +55,8 @@ def _slot(d: dict) -> sl.Slot:
 
 
 def _without(people: list[sl.Schedule], old: tuple[datetime, datetime] | None) -> list[sl.Schedule]:
-    """Moving a meeting: its own time doesn't count as busy (for anyone in it). (Same as slots.py's newer
-    `ignore=(start, end)` keyword; works with either version.)"""
+    """Moving a meeting: its own time doesn't count as busy (for anyone in it), once for all the checks that
+    follow (slots.py's `ignore=(start, end)` keyword does the same inside one call)."""
     if old is None:
         return people
     return [replace(p, busy=tuple(b for b in p.busy if (b.start, b.end) != old)) for p in people]
@@ -170,7 +170,7 @@ class MeetingCards:
         lim = self.limits.get()
         try:
             window = sl.resolve_range(range_, part, now, lim)
-        except (ValueError, IndexError) as e:          # (IndexError: older slots.py when no work time fits)
+        except ValueError as e:
             raise tools.ToolError(f"{e}. For when, use {mt.RANGE_HELP}.")
         if not window.days:
             raise tools.ToolError("There is no working day with time left in that range: ask for another one.")
@@ -543,7 +543,7 @@ class MeetingCards:
                 return None
         else:
             busy = sl.now_busy(chosen, fresh, lim.meetings.tentative_is_busy)
-            too_soon = chosen.start < utc(now) + timedelta(minutes=lim.meetings.min_notice_min)
+            too_soon = bool(sl.too_soon(chosen.start, now, lim))      # inside the minimum notice now
             if busy or too_soon:
                 notice = (f"That time was just taken: {_names(busy, names)} {'is' if len(busy) == 1 else 'are'} "
                           "now busy." if busy else f"{when} is too soon now.")
