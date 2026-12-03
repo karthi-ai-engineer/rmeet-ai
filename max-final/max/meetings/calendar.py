@@ -43,7 +43,6 @@ from max.store import meetings as ms
 
 log = logging.getLogger("max.calendar")
 
-READ_BACK_DAYS = 30      # the catch-up reads this far back (the previous meeting of a series); ahead: read_ahead()
 SUB_MINUTES = 24 * 60    # how long a calendar subscription is asked for (Outlook allows just under 3 days)
 RENEW_EVERY_S = 6 * 3600
 BATCH_PAUSE_S = 0.5
@@ -183,7 +182,7 @@ class Calendar:
         async with self.lock:
             log.info("calendar catch-up: %s", why)
             now = self.clock.now()
-            start, end = now - timedelta(days=READ_BACK_DAYS), now + timedelta(days=self.read_ahead())
+            start, end = now - timedelta(days=self.k.limits.get().briefs.read_back_days), now + timedelta(days=self.read_ahead())
             people = self.people()
             by_address = await self.by_address() if people else {}
             kept = 0

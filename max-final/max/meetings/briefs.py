@@ -313,7 +313,7 @@ class Briefs:
                                   t["id"]))
 
         since = now - timedelta(days=b.decision_days)
-        prev = ms.previous(conn, m, iso(start - timedelta(days=30)))
+        prev = ms.previous(conn, m, iso(start - timedelta(days=b.read_back_days)))
         if prev is not None:
             since = min(since, parse(prev["start_at"]))
         decisions = []

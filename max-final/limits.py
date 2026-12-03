@@ -252,6 +252,7 @@ class Briefs(_Section):
     decision_days: int = Field(ge=1, le=365)
     task_days: int = Field(ge=0, le=365)
     read_ahead_days: int = Field(ge=1, le=60)        # the calendar catch-up reads this far ahead
+    read_back_days: int = Field(ge=1, le=365)        # ... and this far back (a series' previous meeting)
 
     @model_validator(mode="after")
     def _order(self):
