@@ -157,8 +157,10 @@ def done_text(conn, run_id: str) -> str:
 
 def save_run(run: tools.Run) -> dict:
     """What tools showed in a run, kept with a paused run: its sources keep their S-ids after Continue."""
+    mail = getattr(run, "mail", None)          # Step 9c: what read_my_mail showed (the gate, reply_to) after a pause
     return {"sources": {sid: asdict(src) for sid, src in run.sources.items()}, "by_key": dict(run.by_key),
-            "evidence": list(run.evidence), "context": run.context}
+            "evidence": list(run.evidence), "context": run.context,
+            "mail": {"read": mail.read, "seen": dict(mail.seen)} if mail is not None else {}}
 
 
 def restore_run(run: tools.Run, saved: dict) -> None:
@@ -166,6 +168,10 @@ def restore_run(run: tools.Run, saved: dict) -> None:
     run.by_key = dict(saved.get("by_key") or {})
     run.evidence = list(saved.get("evidence") or [])
     run.context = saved.get("context", run.context)
+    mail, kept = getattr(run, "mail", None), saved.get("mail") or {}
+    if mail is not None:                       # "email text is data" holds after Continue / an approval too
+        mail.seen.update(kept.get("seen") or {})
+        mail.read = mail.read or bool(kept.get("read")) or any(s.kind == "mail" for s in run.sources.values())
 
 
 def with_result(saved: dict, call_id: str, result: str) -> dict:

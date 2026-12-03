@@ -233,6 +233,7 @@ class Mail(_Section):
     footer: str = Field(max_length=200)
     read_max_messages: int = Field(ge=1, le=50)      # Step 9c: reading your own mail
     read_body_chars: int = Field(ge=200, le=20000)
+    directory_cache_s: int = Field(ge=0, le=86400)   # the recipient checks keep the directory this long
 
     @field_validator("company_domains", "allowed_link_hosts")
     @classmethod
@@ -250,6 +251,7 @@ class Briefs(_Section):
     agenda_lines: int = Field(ge=1)
     decision_days: int = Field(ge=1, le=365)
     task_days: int = Field(ge=0, le=365)
+    read_ahead_days: int = Field(ge=1, le=60)        # the calendar catch-up reads this far ahead
 
     @model_validator(mode="after")
     def _order(self):

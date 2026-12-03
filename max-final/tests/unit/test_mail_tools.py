@@ -37,14 +37,12 @@ def test_asking_for_an_email(text):
 
 @pytest.mark.parametrize("text", [
     "what did Daniel email me?", "what did Lisa send me?", "any mail about the price list?", "read my mail",
-    "what's in my inbox today?", "When is the launch?"])
+    "what's in my inbox today?", "When is the launch?", "did Daniel reply to me?", "any replies from Lisa?",
+    "show me emails to forward", "did Praga reply?", "has Lena replied yet?", "who emailed me today?",
+    "were there any replies to my price list email?", "@Max did Daniel reply to me?",
+    "could you check whether Daniel replied?", "which emails should I forward to Praga?"])
 def test_a_question_about_mail_is_not_asking_for_one(text):
     assert not mt.asks_for_email(text)
-
-
-def test_did_x_reply_counts_as_asking_and_the_card_still_gates_it():
-    # "reply" is a send word: the heuristic errs on the side of the person's words, the card is the last gate
-    assert mt.asks_for_email("did Praga reply?")
 
 
 def test_the_email_is_signed_and_ends_with_the_footer():
@@ -121,8 +119,8 @@ def test_reply_stays_in_the_thread_and_goes_to_the_sender(mailworld):
     w, g = mailworld, mailworld["k"].graph
     mine = go(w, outlook.read(g, ID("praga"), top=50))
     asked = next(m for m in mine if m["subject"] == "Price list")                   # Prince asked Praga (x207)
-    go(w, outlook.reply(g, ID("praga"), asked["id"], comment="Hi Prince,\n\nFriday.\n\nPraga", cc=[], key="max-t2",
-                        approved_at="now"))
+    go(w, outlook.reply(g, ID("praga"), asked["id"], to=[{"name": "Prince", "address": "prince@thirdwave.example"}],
+                        comment="Hi Prince,\n\nFriday.\n\nPraga", cc=[], key="max-t2", approved_at="now"))
     got = box(w, "prince")[0]
     assert got["subject"] == "RE: Price list" and got["sender"] == "praga@thirdwave.example" and "Max" in got["categories"]
     assert any(h["name"] == "X-Max-Id" and h["value"] == "max-t2" for h in got["headers"])

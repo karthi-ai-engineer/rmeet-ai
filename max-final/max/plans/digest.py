@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from max.meetings.brief_rules import PRIVATE
 from max.plans.tasks import day_text
 
 SECTIONS = (("decided", "📌", "Decided"), ("done", "✅", "Done"), ("late", "⚠️", "Late"),
@@ -74,7 +75,7 @@ def team_meetings(meetings: list[dict], members: set[str], *, start: str, end: s
     out = []
     for m in meetings:
         people = m.get("people") or []
-        if m.get("deleted") or m.get("cancelled") or m.get("sensitivity") in ("private", "personal"):
+        if m.get("deleted") or m.get("cancelled") or (m.get("sensitivity") or "").lower() in PRIVATE:
             continue
         if not (start <= m["start_at"] < end) or not m.get("subject") or len(people) < 2:
             continue

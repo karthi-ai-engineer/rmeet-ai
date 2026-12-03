@@ -7,10 +7,13 @@ into Answers (max/agent/service.py) like PlanCards, so the run loop stays short.
   exact email. Any problem goes back to the model in plain words (two people called Praga: "ask which one"; anyone
   outside the company, a guest, a group: blocked, no card). No problem: the run pauses on the approval card.
 - The card is the email. Only the asker can press it ("Only Prince can approve this" for anyone else). Edit makes a
-  new copy and every check runs again; Approve checks everything again too (people are resolved again against the
-  directory), then sends THE FROZEN COPY FROM THE DATABASE once: POST /users/{asker}/sendMail (or /messages/{id}/reply)
-  with the category "Max" and the headers X-Max-Id (the done-once key) and X-Max-Approved-At. Never retried by
-  itself; a double click or a retry can't send twice (first click wins + the sent_mail key).
+  new copy, every check runs again and the card shows it frozen (addresses, sign-off, footer) with its own number:
+  only one more "Approve and send" on exactly that copy sends it. A reply goes only to people who already had the
+  earlier email (Outlook quotes it below). Approve checks everything again too (people are resolved again against the
+  directory, kept for [mail] directory_cache_s), then sends THE FROZEN COPY FROM THE DATABASE once: POST
+  /users/{asker}/sendMail (or /messages/{id}/reply, To given explicitly) with the category "Max" and the headers
+  X-Max-Id (the done-once key) and X-Max-Approved-At. Never retried by itself; a double click or a retry can't send
+  twice (first click wins + the sent_mail key).
 - After: the same card becomes "✅ Handed to Outlook · approved by Prince, 10:42" and the run goes on so Max can say
   it's done. Deny or expiry: nothing was sent.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 import inspect
 import logging
 import re
+import time
 
 from max.agent import mail_tools as mt
 from max.agent import tools
@@ -38,6 +42,7 @@ log = logging.getLogger("max.agent")
 
 KINDS = ("email",)
 EDIT_FIELDS = ("to", "cc", "subject", "body")
+SENT_FIELDS = ("to", "cc", "subject", "body", "footer_text")   # what goes out: Approve sends only the copy shown
 
 
 def _split(text: str) -> list[str]:
@@ -107,18 +112,21 @@ class MailCards:
         or (None, the problem in plain words for the model or the person)."""
         settings = self.limits.get()
         m = settings.mail
-        try:
-            people = await outlook.directory(self.knowledge.graph)
-        except Exception as e:
-            return None, f"I can't read the company directory right now ({type(e).__name__}), so nothing was sent."
-        me = next((p for p in people if p.get("id") == asker), None)
-        my_address = ((me or {}).get("mail") or (me or {}).get("userPrincipalName") or "").strip().lower()
-        if not my_address:
-            return None, f"{asker_name} has no mailbox in the company directory, so I can't email in their name."
         asked_to = [reply["from"][1]] if reply else list(to)
         if not asked_to:
             return None, "Say who the email goes to (to)."
-        got_to, got_cc = resolve(asked_to, people, m.company_domains), resolve(list(cc), people, m.company_domains)
+        for fresh in (False, True):            # a kept directory that misses someone: read it again, once
+            try:
+                people, kept = await self._mail_directory(fresh)
+            except Exception as e:
+                return None, f"I can't read the company directory right now ({type(e).__name__}), so nothing was sent."
+            me = next((p for p in people if p.get("id") == asker), None)
+            my_address = ((me or {}).get("mail") or (me or {}).get("userPrincipalName") or "").strip().lower()
+            got_to, got_cc = resolve(asked_to, people, m.company_domains), resolve(list(cc), people, m.company_domains)
+            if not kept or (my_address and not any(r.problem == "unknown" for r in got_to + got_cc)):
+                break
+        if not my_address:
+            return None, f"{asker_name} has no mailbox in the company directory, so I can't email in their name."
         bad = [r for r in got_to + got_cc if not r.ok]          # every recipient must be OK (resolve knows groups,
         if bad:                                                 # guests, switched-off accounts; check_email doesn't)
             unclear = [r for r in bad if r.problem == "ambiguous"]
@@ -136,6 +144,14 @@ class MailCards:
         for r in got_cc:
             if r.address not in [p["address"] for p in to_people + cc_people]:
                 cc_people.append({"name": r.name, "address": r.address})
+        if reply:       # Outlook quotes the earlier email below a reply: only people who already had it may get it
+            had = {a.lower() for a in reply.get("people") or [reply["from"][1]]} | {my_address}
+            new = [p for p in to_people + cc_people if p["address"] not in had]
+            if new:
+                sender = mt.asker_first(reply["from"][0] or reply["from"][1])
+                who = ", ".join(mt.asker_first(p["name"] or p["address"]) for p in new)
+                return None, (f"No card, nothing sent: {who} didn't get {sender}'s email; the earlier email would be "
+                              "quoted below your reply. Leave them out, or write a new email instead.")
         for p in people:
             for a in (p.get("mail"), p.get("userPrincipalName")):
                 if a:
@@ -177,7 +193,19 @@ class MailCards:
                 "subject": subj, "body": clean, "footer_text": full[len(clean):], "sources": sources,
                 "warnings": warnings,
                 "reply_to": reply["id"] if reply else None, "reply_subject": reply["subject"] if reply else "",
-                "reply_from": list(reply["from"]) if reply else None}, ""
+                "reply_from": list(reply["from"]) if reply else None,
+                "reply_people": sorted(had) if reply else []}, ""
+
+    async def _mail_directory(self, fresh: bool = False) -> tuple[list[dict], bool]:
+        """The company directory for the recipient checks, kept for [mail] directory_cache_s (0 = read every time).
+        Returns (people, True when it is the kept copy)."""
+        ttl = self.limits.get().mail.directory_cache_s
+        got = getattr(self, "_mail_people", None)
+        if not fresh and ttl > 0 and got is not None and time.monotonic() - got[0] <= ttl:
+            return got[1], True
+        people = await outlook.directory(self.knowledge.graph)
+        self._mail_people = (time.monotonic(), people)
+        return people, False
 
     def _mail_run(self, run_row: dict, saved: dict) -> "tools.Run":
         """The run as the tools saw it (its sources and what they showed), for the checks at Edit / Approve."""
@@ -199,8 +227,8 @@ class MailCards:
         cc = _split(inputs["cc"]) if edited and "cc" in inputs else [p["address"] for p in d["cc"]]
         subject = inputs.get("subject", d["subject"]) if edited else d["subject"]
         body = inputs.get("body", d["body"]) if edited else d["body"]
-        reply = {"id": d["reply_to"], "from": tuple(d["reply_from"]), "subject": d["reply_subject"]} \
-            if d.get("reply_to") else None
+        reply = {"id": d["reply_to"], "from": tuple(d["reply_from"]), "subject": d["reply_subject"],
+                 "people": d.get("reply_people") or [d["reply_from"][1]]} if d.get("reply_to") else None
         context = saved.get("context") or ""
         copy, problem = await self._mail_draft(
             run=run, asker=run_row.get("asker", ""), asker_name=d["from_name"], to=to, cc=cc, subject=subject,
@@ -229,7 +257,7 @@ class MailCards:
         graph = self.knowledge.graph
         try:
             if d.get("reply_to"):
-                await outlook.reply(graph, asker, d["reply_to"], comment=text, cc=d["cc"], key=key,
+                await outlook.reply(graph, asker, d["reply_to"], to=d["to"], comment=text, cc=d["cc"], key=key,
                                     approved_at=approved_at)
             else:
                 await outlook.send(graph, asker, to=d["to"], cc=d["cc"], subject=d["subject"], body=text, key=key,
@@ -294,25 +322,33 @@ class MailCards:
             return "message", f"Only {card['data'].get('asker') or 'the person who asked'} can approve this."
         if verb in ("edit", "view"):
             return "card", self.mail_view(card, personal=True, editing=verb == "edit")
-        if verb not in ("approve", "deny"):
+        if verb not in ("approve", "deny", "save"):
             return "message", "That button doesn't do anything here."
+        edited = {k: str(inputs[k]) for k in EDIT_FIELDS if k in inputs}
+        if verb == "save" or (verb == "approve" and edited):  # an Edit: show the new copy, it is sent only after one
+            return await self._mail_new_copy(card, edited, user_name, out)   # more "Approve and send" on it
+        if verb == "approve" and str(inputs.get("copy", "0")) != str(card["data"].get("copy", 0)):
+            return "card", self.mail_view(card, personal=True, note="The email changed since you opened it. Check "
+                                          "this copy, then press Approve and send.")
         if not cs.claim(self.conn, card["id"], by=user, by_name=user_name, verb=verb):
             return "card", self.mail_view(cs.get(self.conn, card["id"]))     # someone was faster: first click wins
         card = cs.get(self.conn, card["id"])
         rs.audit(self.conn, card["run_id"], "card", note=f"{verb} by {user_name}")
         if verb == "approve":
-            edited = {k: str(inputs[k]) for k in EDIT_FIELDS if k in inputs}
             try:
-                copy, problem = await self._mail_recheck(card, edited or None)
+                copy, problem = await self._mail_recheck(card, None)
             except Exception as e:
                 log.exception("email card %s: the checks failed", card["id"])
                 copy, problem = None, f"I couldn't check the email right now ({type(e).__name__})."
+            if not problem and any(copy[f] != card["data"].get(f) for f in SENT_FIELDS):
+                cs.reopen(self.conn, card["id"])              # checked again, it came out different (the directory
+                return await self._mail_show_copy(card, copy, out, "The email changed when I checked it again. "
+                                                  "Check this copy, then press Approve and send.")   # changed)
             if problem:                                       # the card stays open: Edit, or Deny
                 cs.reopen(self.conn, card["id"])
                 rs.audit(self.conn, card["run_id"], "gate", tool="send_email", note=f"not sent: {problem}")
                 return "message", problem.replace("No card, nothing sent: ", "Not sent: ")
-            cs.set_data(self.conn, card["id"], {**card["data"], **copy, "edited": bool(edited)})
-            result = await self._send_frozen(cs.get(self.conn, card["id"]))
+            result = await self._send_frozen(card)
         else:
             result = f"Denied by {user_name}: nothing was sent. Acknowledge it in one line."
         rs.audit(self.conn, card["run_id"], "act", tool="send_email", note=result)
@@ -321,6 +357,29 @@ class MailCards:
         if card.get("message_id"):
             await self._update(out, card["message_id"], card_activity(self.view(card)))
         return "card", self.view(card)
+
+    async def _mail_new_copy(self, card: dict, edited: dict, user_name: str, out):
+        """An Edit: every check on the new copy, then the card shows it frozen (addresses resolved, the sign-off and
+        the footer added). Nothing is sent: it needs one more "Approve and send" on exactly this copy."""
+        try:
+            copy, problem = await self._mail_recheck(card, edited)
+        except Exception as e:
+            log.exception("email card %s: the checks failed", card["id"])
+            copy, problem = None, f"I couldn't check the email right now ({type(e).__name__})."
+        if problem:                                           # the old copy stays: fix it, or Deny
+            rs.audit(self.conn, card["run_id"], "gate", tool="send_email", note=f"edit refused: {problem}")
+            return "message", problem.replace("No card, nothing sent: ", "Not sent: ")
+        rs.audit(self.conn, card["run_id"], "card", note=f"edited by {user_name}: a new copy to approve")
+        return await self._mail_show_copy(card, {**copy, "edited": True}, out, "This is the new copy, exactly as it "
+                                          "will be sent. Check it, then press Approve and send.")
+
+    async def _mail_show_copy(self, card: dict, copy: dict, out, note: str):
+        """Freeze a new copy on the open card (its own number: an Approve of an older copy never sends it)."""
+        cs.set_data(self.conn, card["id"], {**card["data"], **copy, "copy": int(card["data"].get("copy", 0)) + 1})
+        card = cs.get(self.conn, card["id"])
+        if card.get("message_id"):
+            await self._update(out, card["message_id"], card_activity(self.view(card)))
+        return "card", self.mail_view(card, personal=True, note=note)
 
     # ---------------------------------------------------------------- after a restart
 
