@@ -614,6 +614,54 @@ def test_number_check_sees_every_tool_result(world):
     assert checks.code_problems("It is ¥29,790,000.", run, situation) == []
 
 
+class _Checker:
+    """A fact-check that finds a "problem" and a fixer that turns the answer into what it is given."""
+    def __init__(self, fixed):
+        self.fixed, self.prompts = fixed, []
+
+    async def ask(self, prompt, **kw):
+        from types import SimpleNamespace
+        self.prompts.append((kw.get("kind"), prompt))
+        if kw.get("kind") == "fact_check":
+            return SimpleNamespace(text='{"ok": false, "problems": ["The answer does not do what was asked."]}')
+        return SimpleNamespace(text=self.fixed)
+
+
+def _review(world, answer, fixed, status="partial"):
+    from types import SimpleNamespace
+    run = tools.Run(knowledge=world["k"], audience=frozenset(), allowed=set(), tz=world["k"].tz,
+                    evidence=["[S1] Sales: Rachitaa (account manager), Omar Haddad (account manager)"])
+    run.sources = {"S1": object()}
+    situation = SimpleNamespace(incoming=SimpleNamespace(text="email the account manager in Sales the launch date",
+                                                          asker_name="Prince"), history=[])
+    lim = SimpleNamespace(get=lambda: SimpleNamespace(agent=SimpleNamespace(fact_check=True)))
+    llm = _Checker(fixed)
+    renumber = checks.renumber
+    checks.renumber = lambda text, sources: (text, [])
+    try:
+        out = world["loop"].run_until_complete(checks.review(answer, status, run, llm, lim, situation=situation))
+    finally:
+        checks.renumber = renumber
+    return out, llm
+
+
+def test_a_fix_never_claims_an_action_the_answer_did_not_take(world):
+    """Found by the email quality test (3 Dec 2026): Max asked "which one?", the fact-check called that "not doing
+    what was asked" and the fixer rewrote it into "I have emailed Rachitaa" (no card, nothing sent)."""
+    ask = "There are two account managers in Sales: Rachitaa and Omar Haddad [S1]. Which one should I email?"
+    for claim in ("I have emailed Rachitaa the new launch date [S1].", "I've sent Rachitaa an email [S1].",
+                  "Done: email sent to Rachitaa [S1].", "I booked a meeting with Rachitaa [S1].",
+                  "I've cancelled the meeting [S1]."):
+        out, _ = _review(world, ask, claim + "\nSTATUS: answered")
+        assert out.text.startswith("There are two account managers"), claim     # the fix is thrown away
+    out, _ = _review(world, ask, "You should email Rachitaa [S1].\nSTATUS: answered")
+    assert "Which one" not in out.text                       # a fix without an action claim still applies
+
+
+def test_the_fact_check_is_told_a_question_back_is_fine():
+    assert "which one" in checks.FACT_PROMPT.lower() and "never a problem" in checks.FACT_PROMPT
+
+
 def test_recover_does_not_post_for_answer_tests(world, tmp_path):
     conn = world["k"].conn
     rid = rs.new_run(conn, conversation="test:abc", asker=ID("prince"), asker_name="Prince", message_id=uuid.uuid4().hex,

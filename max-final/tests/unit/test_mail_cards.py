@@ -195,6 +195,27 @@ def test_an_email_never_carries_what_a_recipient_may_not_see(world, tmp_path, me
     assert card_for(world, rid) is None and "not everyone on it may see" in last_tool(brain.turns[-1])
 
 
+def test_the_answer_check_sees_why_an_action_was_refused(world, tmp_path, meter, monkeypatch):
+    """Found by the email quality test (3 Dec 2026): the refusal ("private, I can't put it in") never reached the
+    fact-check, so it called Max's honest "I can't send that" unsupported and the fixer rewrote it."""
+    from max.agent import checks
+    seen = {}
+    real = checks.review
+
+    async def spy(text, status, run, *a, **kw):
+        seen["evidence"] = checks.all_evidence(run)
+        return await real(text, status, run, *a, **kw)
+    monkeypatch.setattr(checks, "review", spy)
+    k = world["k"]
+    answers, brain = make(world, tmp_path, meter, [
+        tool_call("read_my_mail", person="Lena"),
+        lambda turns: tool_call("send_email", to=["Praga"], subject="H1 spend",
+                                body="Hi Praga,\n\nProduct Planning has spent 48,200,000 yen.\n\nPrince"),
+        say("I can't put that in an email to Praga: it is private.\nSTATUS: answered")])
+    ask(world, answers, personal(k, "prince", "email Praga the H1 spend from Lena's mail"))
+    assert "send_email refused" in seen["evidence"] and "not everyone on it may see" in seen["evidence"]
+
+
 def test_numbers_nothing_showed_are_refused(world, tmp_path, meter):
     k = world["k"]
     answers, brain = make(world, tmp_path, meter, email_steps(body="Hi Praga,\n\nThe launch is on 97 March.\n\nPrince"))

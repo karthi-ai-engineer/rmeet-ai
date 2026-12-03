@@ -446,16 +446,16 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                     job.steps += 1
                     if notepad:
                         self._count_call(job)                       # a "Post it" step did its work
-                    return await self._post_message(job, args, call_id)
+                    return refused(name, await self._post_message(job, args, call_id))
                 if name in plan_tools.ACTIONS:                     # decisions, tasks, plans (max/agent/plan_cards.py)
                     job.steps += 1
-                    return await self._plan_action(job, name, args, call_id)
+                    return refused(name, await self._plan_action(job, name, args, call_id))
                 if name in mail_tools.ACTIONS:                     # Step 9c: email (max/agent/mail_cards.py)
                     job.steps += 1
-                    return await self._mail_action(job, name, args, call_id)
+                    return refused(name, await self._mail_action(job, name, args, call_id))
                 if name in meeting_tools.ACTIONS:                  # Step 9d: meetings (max/agent/meeting_cards.py)
                     job.steps += 1
-                    return await self._meeting_action(job, name, args, call_id)
+                    return refused(name, await self._meeting_action(job, name, args, call_id))
                 job.steps += 1
                 job.doing = doing_text(name, args)
                 if run.checklist is None:                           # with a checklist the card shows only its steps
@@ -466,6 +466,14 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                          ms=int((self.clock() - t0) * 1000), note=("" if result.ok else "problem: ") + result.note)
                 text = result.text if result.ok else f"Problem: {result.text}"
                 return text + self._after_tool(job) if notepad else text
+
+            def refused(name: str, text: str) -> str:
+                """An action Max's own rules refused ("private, I can't put it in") is a fact the answer may tell: the
+                answer check reads it too (found 3 Dec 2026: without it, an honest "I can't send that" was called
+                unsupported and rewritten)."""
+                if isinstance(text, str) and text.startswith(("Problem", "Not allowed")):
+                    run.evidence.append(f"{name} refused (Max's own rule; the answer may say so): {text}")
+                return text
 
             def on_model(ms: int, usage: dict) -> None:
                 rs.audit(conn, run_id, "think", ms=ms, input=usage)

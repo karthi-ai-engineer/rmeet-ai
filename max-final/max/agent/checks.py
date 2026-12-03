@@ -161,6 +161,9 @@ FACT_PROMPT = """Check an answer against its sources. For every claim with a num
 is it stated in, or worked out correctly from, the tool results? Also: does the answer really answer THIS question
 with what the sources say? Presenting something the sources don't call that as the answer (e.g. a product name as a
 "codename") is a problem, and so is a conclusion the facts don't support. Ignore style.
+A question back to the person (which one do you mean? when?) is never a problem: asking is right when the sources show
+more than one fit. Only check facts; never judge whether Max should have done something. A tool result "… refused
+(Max's own rule …)" is a fact: an answer saying Max can't do that, and why, is supported by it.
 
 The question, asked by {asker} ("I", "me", "my" in it mean {asker}; the answer speaks to them as "you"):
 {question}
@@ -233,6 +236,20 @@ async def fact_check(text: str, run, llm, situation) -> list[str]:
     return [f"A fact-check found: {p}" for p in (data.get("problems") or [])[:5] if isinstance(p, str)]
 
 
+# "I have emailed / sent / booked / cancelled …": a fixer may never add an action the answer did not take (found by the
+# email quality test, 3 Dec 2026: a "which one?" was "fixed" into "I have emailed Rachitaa", with nothing sent).
+# Actions are told by code and cards, never by a rewrite.
+ACTION_CLAIM = re.compile(
+    r"\b(?:I(?:'ve| have)?|I've just|I just)\s+(?:already\s+)?(?:e-?mailed|sent|forwarded|replied|booked|scheduled|"
+    r"set up|moved|rescheduled|cancell?ed|invited|created|logged|posted|reminded)\b"
+    r"|\b(?:e-?mail|message|invite|invitation|meeting|reminder)\s+(?:has been\s+|was\s+)?"
+    r"(?:sent|booked|scheduled|cancell?ed|moved|set)\b", re.I)
+
+
+def adds_action_claim(before: str, after: str) -> bool:
+    return bool(ACTION_CLAIM.search(after)) and not ACTION_CLAIM.search(before)
+
+
 FACT_STATUSES = ("answered", "partial", "conflict")   # answers that state facts. Planned: only numbers and decisions;
 # the answer test (30 Nov 2026) showed stand-in answers without numbers too, so all of them are checked.
 
@@ -251,7 +268,9 @@ async def review(text: str, status: str, run, llm, limits, *, situation, audit=l
                                                     evidence=evidence_for_ai(run, text)), kind="fix",
                                   max_output_tokens=1200)
             fixed, fixed_status = split_status(reply.text)
-            if fixed.strip():
+            if adds_action_claim(text, fixed):
+                audit("fix dropped: it claims an action the answer did not take")
+            elif fixed.strip():
                 text, status, fixed_ok = fixed, fixed_status, True
         except Exception as e:
             log.warning("could not fix the answer: %s", e)
