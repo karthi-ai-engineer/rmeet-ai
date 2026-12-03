@@ -1,6 +1,6 @@
 # Max final: handover
 
-Last updated: 2 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
+Last updated: 3 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
 
 ## 1. Where we are in one minute
 
@@ -16,6 +16,10 @@ Last updated: 2 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 9 email and meetings** (branch `step-9`): a simulated Outlook (mail, calendars, meeting chats); Max writes an
+  email in your name (the card is the email, only you approve, inside the company only), finds 3 free times and
+  books / moves / cancels, posts a meeting brief in the meeting chat 15 min before with a countdown, and the weekly
+  digest lists the team's meetings. `docs/plans/step-9.md`.
   **Step 8 Max keeps the work moving** (branch `step-8`): job engine + shared clock (simulator time travel),
   reminders with Later, working hours, decisions log ("Log it?"), "make a plan from this" → batch approval → living
   plan card + Plans tab (List), private chases (daily sweep, "Stop these"), weekly digest; checklist + notepad built
@@ -107,24 +111,27 @@ Notes:
 - Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
   so a new session on another machine has the same rules.
 
-## 5. Next session: start here (2 Dec 2026, evening)
+## 5. Next session: start here (3 Dec 2026)
 
 **Where we stopped:**
-- **Step 8 DONE** (branch `step-8`, pushed). Built in 3 parallel lanes + a second round while Karthi was away for 2
-  hours; Claude decided the open questions (each marked "decided while Karthi was away" in `docs/plans/step-8.md`):
-  **Karthi should review those decisions first.**
-- Results: unit and e2e pass; plan quality with the real AI 86% (target 80%); the notepad showed no gain, so it is off
-  by default (`[agent] notepad_max_tokens = 0`). Known gaps are in `step-8.md`.
-- Try it: `python run.py start`, open http://localhost:5100. In your 1:1 chat with Max: "remind me in 1 hour to …",
-  then **Time** (top bar) → +1 hour. In New model sync: "@Max make a plan from this chat" → Approve all → the plan
-  card; Time → next Monday 09:00 → chases in the owners' 1:1 chats and the weekly digest in the channel.
-- **Next: Step 9** (email and meetings: send email, book / cancel meetings, the meeting brief). Plan it in small
-  parts; parallel lanes worked well (each in its own worktree, merged one at a time, full tests after each).
+- **Step 9 DONE** (branch `step-9`, pushed). Built in 5 lanes over 2 rounds + 2 review rounds. Results: unit + e2e
+  pass; real AI: email 97%, meetings 95%, brief 100% (0 leaks everywhere), answers 98% (best so far). Details,
+  review fixes and known gaps: `docs/plans/step-9.md`.
+- **For Karthi to decide:** a logged decision stays when its message is deleted, and a wrong decision can't be removed
+  (only replaced). A stray decision from a Step 8 browser check made answers wrong and was removed by hand.
+- Try it: `python run.py start`, open http://localhost:5100. As Prince in your chat with Max: "email Praga the new
+  launch date" → the card → Approve and send → Praga's Mail. "Set up 30 minutes with Praga and Rachitaa next week" →
+  pick a time → everyone's Calendar. **Time** → just before a Teams meeting → the brief counts down in its chat.
+- **Next: Step 10** (setup page), see `12-build-plan.md`. Still open from Step 8: Karthi reviews the "decided while
+  away" items in `step-8.md`.
 - **How we work (agreed 2 Dec):** small verified parts; only one worker per area of code; real-AI tests always run
-  alone; free tests may run in parallel.
+  alone; free tests may run in parallel. Browser checks in the live simulator must not leave decisions / tasks
+  behind (use **Reset world** after, and check `decisions`).
 - `product_marketing/` has its README only; Karthi will give the order and plan.
 - Test budget: raised to $10 for this week in `data/limits.toml` (local, not in git), which also raises the daily AI
   limit to 2,000. Delete that file to go back to the defaults.
+
+**Step 8 (2 Dec):** DONE (`step-8`, pushed); plan quality 86%; the notepad is off by default (no gain).
 
 **Earlier (30 Nov):**
 - **Step 2 DONE** (`step-2`), **Step 3 DONE** (`step-3`), **Step 4 DONE** (`step-4`, pushed), **Step 5 DONE**

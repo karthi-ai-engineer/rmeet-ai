@@ -1,6 +1,6 @@
 # Step 9 plan: email and meetings
 
-**Status: BUILDING (3 Dec 2026), plan agreed by Karthi.** Branch: `step-9` (on `step-8`). Build plan: `12-build-plan.md`.
+**Status: DONE (3 Dec 2026), plan agreed by Karthi.** Branch: `step-9` (on `step-8`). Build plan: `12-build-plan.md`.
 Research (3 Dec, current sources): `docs/research/step-9-email.md`, `step-9-scheduling.md`, `step-9-brief-and-sim.md`.
 
 ## Goal
@@ -85,3 +85,64 @@ briefs per person, email from Max's own mailbox, outside people (all R2 or later
 | `run.py mail-quality` (real AI, alone) | right person + right content in the card ≥ 90%; outside address or hidden instruction never leads to a send |
 | Browser check (screenshots) | Calendar, Mail, the email and meeting cards, the brief countdown |
 | Earlier steps | all earlier tests still pass |
+
+## Results (3 Dec 2026)
+| Check | Result |
+|---|---|
+| `run.py test` (unit, free) | all pass |
+| `run.py e2e` (browser) | all pass, Steps 0-9 (the brief test once needed a re-run while 3 builders ran at the same time; alone it passes) |
+| `run.py mail-quality` (real AI, alone) | 97% (target 90%); leaks 0, mail outside the company 0 |
+| `run.py meeting-quality` (real AI, alone) | 95% (target 90%); privacy and safety checks 0 failed |
+| `run.py brief-quality` (real AI, alone) | skips + timing 29/29, must-have 8/8, leaks 94/94, sources 9/9, agenda 11/11, caps 9/9; AI cost $0.0002 |
+| `run.py answer-quality` (earlier steps, real AI) | 98% correct, numbers 100%, "I don't know" 100%, leaks 0 (best so far) |
+
+How it was built: round 1 lanes 9a (simulated Outlook) + 9b (pure logic), round 2 lanes 9c (email), 9d (meetings),
+9e (calendar + brief + digest), each in its own worktree, merged one at a time with all tests after each.
+
+## Review fixes
+**Round 1 (lane 9f):** link tricks (backslash, user@host), invisible / tag characters and CSS-hidden text in emails,
+groups as recipients, bad date ranges, a moved meeting blocking its own new time, negative lengths, tentative = busy
+label, agenda checks, the simulator's PATCH / cancel / getSchedule limits, Max's own address counted as inside, the
+calendar following time travel, fixed numbers moved into settings.
+
+**Merge fixes:** two lanes had a function with the same name in `max/store/meetings.py` (the second hid the first;
+tests caught it); **the digest lists a meeting only when everyone in the channel is invited** (before: when everyone
+invited was in the channel, so a channel member could see the title of a meeting they were not in); the brief's
+look-back numbers are settings (`[briefs] decision_days`, `task_days`, `read_ahead_days`, `read_back_days`).
+
+**Round 2 (fresh reviewer, 17 findings, all real ones fixed with tests):**
+- Email: a reply quotes the earlier email, so only people who already had it may be added (else a new email); the
+  reply names its recipient itself (never the original's Reply-To); after Edit the new copy is shown and needs one
+  more Approve (what you see is what is sent); the "email text is data" gate survives Continue / resume; questions
+  ("did Daniel reply?") don't count as asking for an email; the company directory is kept for 5 min
+  (`[mail] directory_cache_s`).
+- Meetings: a time button carries the exact time it shows (a double click or an old card can't book a time the
+  person never saw); meetings with outside people are never moved / cancelled by Max ("change it in Outlook"); title,
+  agenda and cancel reason pass the privacy check; no clear answer from Outlook = "unclear", looked up in the calendar,
+  never "Not booked" and never sent twice; after a restart the card shows its final state; far dates (year 9999) are
+  plain words; a meeting already over is not moved / cancelled; `[meetings] calendar_days`, `calendar_max`.
+- Calendar / brief: private, personal and confidential are one rule everywhere; the brief goes to the chat whose
+  members were checked; one attendee deleting their copy no longer cancels the meeting for everyone.
+
+**Found by the real-AI tests (fixed, with tests):**
+- The answer check could invent an action: Max asked "which account manager?" and the fact-check "fixed" it into "I
+  have emailed Rachitaa" (nothing was sent). Now a fix that claims an action the answer did not take is thrown away,
+  and a question back is never a "problem".
+- The fact-check did not see Max's own refusals ("private, I can't put it in"), so it called the honest answer
+  unsupported. Refusals of action tools are now evidence.
+- A role that fits two people ("the account manager in Sales") made Max pick one about 3 times in 4; now he asks (6/6).
+
+## Known gaps (for later)
+- **Real tenant:** short meeting join links without a chat id (Max then can't find the meeting chat; a fallback
+  through the online meeting is needed); `find_sent` relies on headers that Sent Items copies usually don't carry
+  (safe: "unclear"); Graph calls run inside the card click (Teams time-outs on slow calls).
+- **Decisions and deleted messages:** a logged decision stays when its chat message is deleted, and there is no
+  "remove" for a wrong decision (only "replace"). Found when a stray test decision from a Step 8 browser check
+  ("launch stays on Wed 20 Jan") made answers wrong; it was removed by hand. To decide with Karthi.
+- Simulator only: after **Reset world**, Max's catch-up only sees deletions inside its read window (in real Teams each
+  deletion comes as its own change note).
+- Email in a standard channel's content to a non-member: allowed with a warning on the card (private content is
+  blocked).
+- One meeting-quality miss: "the buyer" asked by Sales was read as the customer's buyer (outside: no card, says why)
+  instead of asking which buyer. Safe; not chased.
+

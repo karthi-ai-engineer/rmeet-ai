@@ -15,7 +15,7 @@ settings, measured by the answer test; privacy, approvals, Stop and memory are c
 | Pause and continue a run (saved conversation + sources; survives restarts) | `runner.py`, `service.py`, `store/runs.py` | ✅ Step 6 |
 | Intake: who asked, where, who will see the answer (audience), the conversation | `max/agent/intake.py` | ✅ Step 5 |
 | Tool registry with levels L1-L4 checked by code; reading tools | `max/agent/tools.py` | ✅ Step 5 (action tools: Steps 6b, 8, 9) |
-| Answer checks: sources, numbers, fact-check | `max/agent/checks.py` | ✅ Step 5 |
+| Answer checks: sources, numbers, fact-check (a fix may never add an action the answer did not take; refusals are evidence) | `max/agent/checks.py` | ✅ Step 5 (Step 9) |
 | Runs + audit trail; one run per thread; restart handling | `max/store/runs.py` | ✅ Step 5 |
 | Cards with buttons: per-person views, first click wins, expiry (Stop, Continue) | `max/teams/cards.py`, `store/cards.py` | ✅ Step 6a |
 | Approvals (L3 actions wait for the right person; checked again at Approve) | `service.py`, `tools.py` (`post_message`) | ✅ Step 6b |
@@ -24,8 +24,11 @@ settings, measured by the answer test; privacy, approvals, Stop and memory are c
 | Memory: thread summaries, people facts, "what do you know about me?", lessons from 👎, forgetting | `max/memory/`, `store/memory.py` | ✅ Step 7 (notepad: Step 8) |
 | Max starts work himself: the job engine (timers, reminders, the daily chase sweep, the weekly digest), the shared clock | `max/agent/jobs.py`, `sweeps.py`, `max/clock.py`, `max/plans/` | ✅ Step 8 |
 | Long tasks: the checklist + notes (the notepad) in the same loop: `update_checklist` (checked by code), `Loop.notes()` adds it to every model call outside the history, free reminders, early Continue + the `long` budget, the checklist on the Working / Continue cards, `run.py long-quality` | `tools.py`, `runner.py`, `service.py`, `store/runs.py` (`checklist` column) | ✅ Step 8, **off by default** (no gain in the on/off test) |
-| Workflow mode (`04-agent-design.md` §12): fixed steps in code, texts from templates (reminders, chases, digest) | `max/plans/chases.py`, `digest.py` | ✅ Step 8 (meeting brief: Step 9) |
+| Workflow mode (`04-agent-design.md` §12): fixed steps in code, texts from templates (reminders, chases, digest, meeting brief) | `max/plans/chases.py`, `digest.py`, `max/meetings/briefs.py` | ✅ Steps 8, 9 |
 | Decisions log, tasks, living plan card, Plans tab | `max/plans/`, `plan_tools.py`, `plan_cards.py`, `store/plans.py` | ✅ Step 8 |
+| Email in the asker's name: the card is the email (frozen copy), only the asker approves, inside the company only, sent once; reading your own mail only in your 1:1 chat, as untrusted data | `max/agent/mail_tools.py`, `mail_cards.py`, `max/mail/`, `max/teams/mail_cards.py`, `store/mail.py` | ✅ Step 9c |
+| Meetings: slots found by code (3 times), book / move (same meeting) / cancel, checked again at the click, done-once keys | `max/agent/meeting_tools.py`, `meeting_cards.py`, `max/meetings/{slots,times,booking}.py`, `max/teams/meeting_cards.py` | ✅ Step 9d |
+| Calendar reading + the meeting brief (one card in the meeting chat, countdown, content by code) + meetings in the digest | `max/meetings/{calendar,briefs,brief_rules}.py`, `max/teams/brief_cards.py`, `store/meetings.py` | ✅ Step 9e |
 
 ## The floors (features on the frame)
 Step 4 knowledge · Step 5 answers with sources · Step 6 cards, Stop, Continue, approvals, follow-ups · Step 7 memory ·

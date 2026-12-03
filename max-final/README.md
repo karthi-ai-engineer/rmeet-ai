@@ -41,6 +41,9 @@ Plans tab, private chases, the weekly digest; the simulator's time travel) built
 | `python run.py memory-quality` | With `start` running: Max learns the planted memory scenarios (facts, changes, summaries, forgetting, lessons) with the real AI, 3 runs, the worst counts (~$0.20 from the weekly test budget, ~15 min) |
 | `python run.py plan-quality` | With `start` running: decisions and plans with the real AI (right tasks, owners, dates, reversals, privacy), scored by code |
 | `python run.py long-quality both` | With `start` running: long tasks with the notepad on vs off, scored by code |
+| `python run.py mail-quality` | With `start` running: ~15 email requests with the real AI (right people and facts on the card, outside / hidden instruction / private never sent), scored by code (target 90%, 0 leaks) |
+| `python run.py meeting-quality` | With `start` running: book / move / cancel requests with the real AI (times from code only, privacy), scored by code (target 90%) |
+| `python run.py brief-quality` | With `start` running: the meeting brief for every world meeting (skips + timing, must-have items, leaks, sources), scored by code |
 | `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |
