@@ -95,9 +95,9 @@ chat Max is done. Chat R1 keeps only **M-1 (brief, from the calendar)**; M-2…M
 ### 4.5 Email and meetings (moved from R2 to R1 by Karthi, 26 Nov 2026)
 | ID | Requirement | Use cases | Acceptance |
 |---|---|---|---|
-| E-1 | "Email Sarah the pricing summary": Max writes the email, the approval card shows exactly what will be sent, sent from Max's mailbox only after approval | U11 | Nothing is sent without approval; the sent email matches the card exactly |
+| E-1 | "Email Sarah the pricing summary": Max writes the email, the approval card shows exactly what will be sent, sent **from the asker's own mailbox** (on their behalf; Max's own mailbox is R2, Karthi 3 Dec 2026) only after the asker approves | U11 | Nothing is sent without approval; the sent email matches the card exactly |
 | E-2 | Follow-up email to attendees after a meeting, as a draft for approval | U26 | Draft lists decisions + action items with sources; sent only after approval |
-| E-3 | Book or cancel a meeting: Max finds free time, proposes slots, books after approval | U12 | Booked meeting has the right people, time (with time zone) and agenda; cancel needs approval |
+| E-3 | Book, move or cancel a meeting: Max finds free time (in code), proposes 3 times, books in the asker's name after the asker approves; moving changes the same meeting (Karthi 3 Dec 2026) | U12 | Booked meeting has the right people, time (with time zone) and agenda; cancel needs approval |
 
 Needs extra Microsoft permissions in a real tenant (send mail, read/write calendars): asked for **in the one-time
 install**, together with everything else. In the simulated Teams they work from day one.

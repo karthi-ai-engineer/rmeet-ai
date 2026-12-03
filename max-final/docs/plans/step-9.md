@@ -1,6 +1,6 @@
 # Step 9 plan: email and meetings
 
-**Status: PLANNED (3 Dec 2026).** Branch: `step-9` (on `step-8`). Build plan: `12-build-plan.md`.
+**Status: BUILDING (3 Dec 2026), plan agreed by Karthi.** Branch: `step-9` (on `step-8`). Build plan: `12-build-plan.md`.
 Research (3 Dec, current sources): `docs/research/step-9-email.md`, `step-9-scheduling.md`, `step-9-brief-and-sim.md`.
 
 ## Goal
@@ -27,7 +27,7 @@ Built in parallel lanes (each in its own copy of the code, merged one at a time 
 
 Round 2 lanes each own different files; shared files (`service.py`, `db.py`, `limits.toml`) are merged by Claude.
 
-## Decisions (Claude's recommendations from the research; ✅ = Karthi agreed)
+## Decisions (Claude's recommendations from the research; **all agreed by Karthi, 3 Dec 2026**, incl. 4 and 14)
 **Permissions and approval**
 4. **One permission model for mail and calendar: app permissions limited to the company's mailboxes** (Exchange "RBAC
    for Applications"), granted by IT once at install, no personal sign-in. Max's code allows a send / booking only

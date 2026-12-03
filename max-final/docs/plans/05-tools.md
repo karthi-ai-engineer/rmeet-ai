@@ -65,12 +65,12 @@ Stubs (return "not available yet"): `make_document`, `ask_agent`. Not in R1 (R2)
 | Tool | Inputs | Returns | Level + guard |
 |---|---|---|---|
 | `find_free_time` | `people`, `duration`, `from`, `to` | 3 best slots (working hours, time zone shown) | **L1** (reading tool) |
-| `send_email` | `to`, `cc?`, `subject`, `body`, `sources` | sent email id | **L3**: the approval card shows the exact email; sent from Max's mailbox |
+| `send_email` | `to`, `cc?`, `subject`, `body`, `sources` | sent email id | **L3**: the approval card shows the exact email; sent from the asker's mailbox, only the asker approves (3 Dec 2026, `step-9.md`) |
 | `create_meeting` | `title`, `attendees`, `start`, `end`, `agenda`, `online` (yes) | meeting id + link | **L3**: the card shows people, time + time zone, agenda |
 | `cancel_meeting` | `meeting`, `reason` | done | **L3**; attendees get the reason |
 
 Guards (agreed 26 Nov): **email only to people inside the company in R1** (outside addresses blocked); max emails
-per day = a setting. Moving a meeting = cancel + create (one approval card for both).
+per day = a setting. ~~Moving a meeting = cancel + create~~ **Moving changes the same meeting** (same Teams link and chat; Karthi 3 Dec 2026). Outside people blocked entirely in R1 (R2).
 
 **Agreed 26 Nov 2026**, with Claude's review additions (Karthi: "you have all the rights to add them to make it
 work"). Checked against every R1 requirement and the agreed memory design; these gaps were found and added:

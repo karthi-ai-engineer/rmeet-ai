@@ -35,7 +35,8 @@ Picture (mock-up, before → after each click): `pictures/cards-2-run.png` (gene
 2. **Approval (L3):** title says exactly what will happen ("Send this email?", "Book this meeting?"); shows the exact
    email / meeting (who, when + time zone, agenda); buttons: do it / Edit (or Other time) / Deny. Edit opens the same
    card with fields. Footer: who can approve, expiry, sources. After: "✅ Email sent · Approved by Prince, 10:42".
-   Approver = the setup setting; default: the person who asked, for their own requests.
+   Approver = the setup setting; default: the person who asked, for their own requests. **Email and meetings: always
+   and only the asker** (it goes out in their name; Karthi 3 Dec 2026).
 3. **Continue?:** what is done so far + what is left (steps, time, cost) → Continue / "Stop here, post what you have".
 4. **Expired:** "Expired, nothing was sent". **Wrong person:** private "Only Prince can approve this."
 
