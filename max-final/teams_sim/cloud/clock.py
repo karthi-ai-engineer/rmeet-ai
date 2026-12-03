@@ -7,6 +7,7 @@ simulated Microsoft cloud and Max always agree what time it is.
   jump("hour" | "tomorrow_9" | "monday_9" | "back")   move forward (or back to the real time); returns the offset
   jump(at="2026-11-30T00:44:00Z")                      move forward to an exact moment (e.g. 16 min before a meeting)
   working_hours()                                      everyone's working hours (the [time] settings)
+  brief_lead_min()                                     how long before a meeting Max posts its brief ([briefs])
 """
 
 from __future__ import annotations
@@ -21,11 +22,21 @@ ROOT = Path(__file__).resolve().parents[2]
 _cache: dict = {"stamp": None, "offset": 0.0, "limits": None}
 
 
-def _time_settings():
+def _settings():
+    """Max's settings (the same limits files Max reads; re-read when they change)."""
     if _cache["limits"] is None:
         from limits import LimitsStore
         _cache["limits"] = LimitsStore()
-    return _cache["limits"].get().time
+    return _cache["limits"].get()
+
+
+def _time_settings():
+    return _settings().time
+
+
+def brief_lead_min() -> float:
+    """How long before a meeting Max posts its brief ([briefs] lead_min): "Jump to N min before" uses it + 1."""
+    return _settings().briefs.lead_min
 
 
 def team_time() -> tuple[ZoneInfo, time]:

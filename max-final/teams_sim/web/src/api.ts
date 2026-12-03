@@ -91,8 +91,9 @@ export type LiveEvent =
   | { type: "mail" } // new mail in my mailbox
   | { type: "chats" } // a meeting chat I'm in was made or renamed
   | { type: "outbound" } // something was sent (the "Mail sent outside" counter)
-  | { type: "connected" };
-export interface SimClock { now: string; offset_s: number; tz: string; start: string } // made here: the connection is (again) open, so reload: anything sent before it opened was missed
+  | { type: "connected" }; // made here: the connection is (again) open, so reload: anything sent before it opened was missed
+/** The simulated time. team_timezone and brief_lead_min come from Max's settings ([time], [briefs] lead_min). */
+export interface SimClock { now: string; offset_s: number; tz: string; team_timezone: string; brief_lead_min: number; start: string }
 
 // ---------------- Max's knowledge (the simulator passes these through to Max: /api/max/*)
 
@@ -171,13 +172,13 @@ export const api = {
   clock: () => call<SimClock>("/api/clock"),
   travel: (to: "hour" | "tomorrow_9" | "monday_9" | "back") =>
     call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) }),
-  /** Time travel to 16 min before `me`'s next meeting (404 = none coming up). */
+  /** Time travel to just before Max's brief for `me`'s next meeting: brief lead + 1 min before it (404 = none). */
   beforeMeeting: (me: string) =>
     call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: "before_meeting", as: me }) }),
   /** Time travel to an exact moment (forward only). */
   travelTo: (at: string) =>
     call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) }),
-  /** My meetings between two days (YYYY-MM-DD, Tokyo days; `to` not included). */
+  /** My meetings between two days (YYYY-MM-DD, days in the team's time zone; `to` not included). */
   calendar: (me: string, from: string, to: string) =>
     call<ApiMeeting[]>(`/api/calendar?${as(me)}&from=${from}&to=${to}`),
   respond: (me: string, id: string, response: "accepted" | "tentativelyAccepted" | "declined") =>

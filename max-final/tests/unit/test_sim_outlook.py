@@ -250,12 +250,13 @@ def test_only_the_organizer_cancels(sim):
     assert sim.post(f"{G}/users/{PRAGA}/events/{praga_copy['id']}/cancel", json={"comment": "no"}).status_code == 400
     r = sim.post(f"{G}/users/{PRINCE}/events/{ev['id']}/cancel", json={"comment": "Praga is travelling."})
     assert r.status_code == 202
-    for user, eid in ((PRINCE, ev["id"]), (PRAGA, praga_copy["id"])):
-        assert sim.get(f"{G}/users/{user}/events/{eid}").json()["isCancelled"] is True
+    # like real Graph: the organizer's copy is deleted, the attendees' copies stay, cancelled (review fix, round 1)
+    assert sim.get(f"{G}/users/{PRINCE}/events/{ev['id']}").status_code == 404
+    assert sim.get(f"{G}/users/{PRAGA}/events/{praga_copy['id']}").json()["isCancelled"] is True
     mail = next(m for m in sim.get(f"{G}/users/{RACHITAA}/mailFolders/inbox/messages").json()["value"]
                 if m["subject"] == "Canceled: Launch sync")
     assert "Praga is travelling." in mail["body"]["content"] and mail["meetingMessageType"] == "meetingCancelled"
-    assert sim.post(f"{G}/users/{PRINCE}/events/{ev['id']}/cancel", json={}).status_code == 400   # already cancelled
+    assert sim.post(f"{G}/users/{PRINCE}/events/{ev['id']}/cancel", json={}).status_code == 404   # already gone
 
 
 # ---------------------------------------------------------------- mail

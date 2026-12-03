@@ -6,10 +6,14 @@ their mail address ({person}@thirdwave.example), like Graph accepts the userPrin
   GET   /users/{id}/calendarView?startDateTime=&endDateTime=     meetings overlapping the range (paged: $top, $skiptoken)
   GET   /users/{id}/events/{event}                               one meeting (this person's copy)
   POST  /users/{id}/calendar/getSchedule                         free/busy: scheduleItems, availabilityView, workingHours
+                                                                 (at most 20 schedules, a window under 62 days: else 400)
   POST  /users/{id}/events                                       book: copies for every attendee, invitations,
                                                                  a Teams meeting chat; same transactionId = same meeting
-  PATCH /users/{id}/events/{event}                               the organizer changes it ("Updated:" mail)
-  POST  /users/{id}/events/{event}/cancel  {comment}             organizer only (400 otherwise) -> 202
+  PATCH /users/{id}/events/{event}                               the organizer changes it ("Updated:" mail); a new body
+                                                                 is kept exactly as sent
+  POST  /users/{id}/events/{event}/cancel  {comment}             organizer only (400 otherwise) -> 202; the organizer's
+                                                                 copy is deleted (404, change note "deleted"), the
+                                                                 attendees' copies stay with isCancelled ("updated")
   GET   /users/{id}/mailFolders/{inbox|sentitems}/messages       newest first ($top, $skiptoken, a few $filter forms)
   GET   /users/{id}/messages/{message}
   POST  /users/{id}/sendMail  {message, saveToSentItems}         -> 202
@@ -19,7 +23,8 @@ Every attendee has their own copy of a meeting (own id, same iCalUId). Times: UT
 `Prefer: outlook.timezone="Tokyo Standard Time"` (or an IANA name). A Teams meeting's joinUrl holds its meeting
 chat id, URL-encoded: unquote(joinUrl) contains "19:meeting_…@thread.v2" (the chat Max posts the brief in).
 Mail to an address that isn't a company person is never delivered: it lands in the simulator-only outbound log
-(GET /api/outbound). Mail and meetings Max wrote carry the category "Max" (the screens mark them).
+(GET /api/outbound). Max's own address (max@…) is inside the company: never in that log, never a "Guest", no inbox.
+Mail and meetings Max wrote carry the category "Max" (the screens mark them).
 Not simulated (not needed in Step 9): recurrence rules (each occurrence is its own event with seriesMasterId),
 accept/decline through Graph (people answer in the simulator's Calendar), attachments, drafts, rooms, mail change
 notes, findMeetingTimes (delegated only in real Graph).
@@ -39,10 +44,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from teams_sim.cloud import clock, store
+from teams_sim.cloud import clock, mail_view, store
 from teams_sim.cloud.bot_connector import TENANT_ID, guid
 
 MAX_TOP = 50
+MAX_SCHEDULES, MAX_SCHEDULE_DAYS = 20, 62      # getSchedule: Graph's own limits (more people / a longer window: 400)
 # Windows time zone names Outlook uses <-> IANA names
 WINDOWS_ZONES = {"Tokyo Standard Time": "Asia/Tokyo", "UTC": "UTC", "W. Europe Standard Time": "Europe/Berlin",
                  "GMT Standard Time": "Europe/London", "India Standard Time": "Asia/Kolkata",
@@ -153,15 +159,16 @@ class Outlook:
         return pid
 
     # ---------------------------------------------------------------- telling people
-    async def announce_event(self, ev: dict, change: str) -> None:
-        """A meeting changed: an id-only note for each person's copy (Max), a live update to their screens."""
+    async def announce_event(self, ev: dict, change: str, renamed: bool = False) -> None:
+        """A meeting changed: an id-only note for each person's copy (Max; a deleted copy: "deleted"), a live update
+        to their screens. The chat list only changes when a meeting chat appears (created) or is renamed."""
         people = [p for p in ev["people"] if p["person"]]
         if self.notifier is not None:
             for p in people:
-                await self.notifier.event_changed(p["person"], p["copy_id"], change)
+                await self.notifier.event_changed(p["person"], p["copy_id"], "deleted" if p["deleted"] else change)
         if self.live is not None:
             await self.live.send_to([p["person"] for p in people], {"type": "calendar"})
-            if ev["chat_id"]:
+            if ev["chat_id"] and (change == "created" or renamed):
                 await self.live.send_to([p["person"] for p in people], {"type": "chats"})
 
     async def announce_mail(self, mids: list[str]) -> None:
@@ -225,9 +232,11 @@ class Outlook:
                               body=extra + ev["body"], to=to, meeting_type=kind, event_id=ev["id"],
                               categories=ev["categories"])
 
-    def own_copy(self, pid: str, copy_id: str) -> dict:
+    def own_copy(self, pid: str, copy_id: str, include_deleted: bool = False) -> dict:
+        """This person's copy of a meeting (404 if it isn't theirs, or was deleted: Graph never shows a deleted
+        copy; the simulator's own screens pass include_deleted)."""
         try:
-            ev, owner = store.event_copy(self.conn, copy_id)
+            ev, owner = store.event_copy(self.conn, copy_id, include_deleted)
         except store.NotFound:
             owner = None
         if owner != pid:
@@ -246,8 +255,7 @@ class Outlook:
         if "body" in body:
             b = body["body"] or {}
             content = str(b.get("content") or "")
-            content = content if (b.get("contentType") or "text").lower() == "html" else text_html(content)
-            changes["body"] = content + (teams_block(ev["join_url"]) if ev["join_url"] and TEAMS_LINE not in content else "")
+            changes["body"] = content if (b.get("contentType") or "text").lower() == "html" else text_html(content)
         for key, col in (("start", "start_at"), ("end", "end_at")):
             if key in body:
                 changes[col] = store.iso_utc(parse_time((body[key] or {}).get("dateTime"), (body[key] or {}).get("timeZone")))
@@ -266,10 +274,11 @@ class Outlook:
             mids = [self._invite(ev, "meetingRequest", f"Updated: {ev['subject']}")] if others else []
         return ev, mids
 
-    def cancel_event(self, pid: str, copy_id: str, comment: str) -> tuple[dict, list[str]]:
-        """Only the organizer can cancel (400 otherwise, like Graph): every copy is cancelled, everyone invited
-        gets "Canceled: …" with the comment."""
-        ev = self.own_copy(pid, copy_id)
+    def cancel_event(self, pid: str, copy_id: str, comment: str, include_deleted: bool = False) -> tuple[dict, list[str]]:
+        """Only the organizer can cancel (400 otherwise, like Graph). Like Outlook, the organizer's copy is then
+        deleted (Graph: 404) and every attendee's copy stays with isCancelled; everyone invited gets "Canceled: …"
+        with the comment."""
+        ev = self.own_copy(pid, copy_id, include_deleted)
         if ev["organizer"] != pid:
             raise HTTPException(400, "only the organizer can cancel a meeting")
         if ev["cancelled"]:
@@ -281,8 +290,8 @@ class Outlook:
                                  text_html(comment) if comment else "")] if others else []
         return ev, mids
 
-    def respond(self, pid: str, copy_id: str, answer: str) -> dict:
-        ev = self.own_copy(pid, copy_id)
+    def respond(self, pid: str, copy_id: str, answer: str, include_deleted: bool = False) -> dict:
+        ev = self.own_copy(pid, copy_id, include_deleted)
         if ev["cancelled"]:
             raise HTTPException(400, "this meeting was cancelled")
         try:
@@ -488,6 +497,10 @@ class Outlook:
             end = parse_time(body["endTime"].get("dateTime"), body["endTime"].get("timeZone") or tz_name)
             if end <= start:
                 raise HTTPException(400, "endTime must be after startTime")
+            if not isinstance(body["schedules"], list) or len(body["schedules"]) > MAX_SCHEDULES:
+                raise HTTPException(400, f"at most {MAX_SCHEDULES} schedules in one request")
+            if end - start >= timedelta(days=MAX_SCHEDULE_DAYS):
+                raise HTTPException(400, f"the time window must be shorter than {MAX_SCHEDULE_DAYS} days")
             tz = zone(tz_name)
             return {"value": [self.schedule(str(a), start, end, interval, tz, tz_name) for a in body["schedules"]]}
 
@@ -504,8 +517,9 @@ class Outlook:
         @router.patch("/users/{uid}/events/{copy_id}")
         async def update_event(uid: str, copy_id: str, request: Request):
             pid = self.user(uid)
-            ev, mids = self.change_event(pid, copy_id, await json_body(request))
-            await self.announce_event(ev, "updated")
+            body = await json_body(request)
+            ev, mids = self.change_event(pid, copy_id, body)
+            await self.announce_event(ev, "updated", renamed="subject" in body)
             await self.announce_mail(mids)
             tz, name = prefer_zone(request)
             return self.event_json(ev, pid, tz, name)
@@ -577,7 +591,8 @@ class Outlook:
         return {"id": me["copy_id"], "subject": ev["subject"], "start": ev["start_at"], "end": ev["end_at"],
                 "organizer": ev["organizer"], "is_organizer": me["kind"] == "organizer",
                 "people": [{"id": p["person"], "name": p["name"], "address": p["address"], "response": p["response"],
-                            "outside": p["person"] is None} for p in ev["people"]],
+                            "outside": p["person"] is None and not store.bot_by_address(self.conn, p["address"])}
+                           for p in ev["people"]],
                 "my_response": me["response"], "show_as": self.my_show_as(ev, pid), "online": bool(ev["online"]),
                 "join_url": ev["join_url"], "chat_id": ev["chat_id"], "cancelled": bool(ev["cancelled"]),
                 "by_max": "Max" in ev["categories"], "location": ev["location"],
@@ -591,7 +606,7 @@ class Outlook:
         approved_at = next((h["value"] for h in m["headers"] if h["name"].lower() == "x-max-approved-at"), None)
         return {"id": m["copy_id"], "subject": m["subject"], "from": {"name": m["sender_name"], "address": m["sender"]},
                 "to": m["to"], "cc": m["cc"], "at": m["sent_at"], "body": m["body"],
-                "preview": html_text(re.sub(r'<div style="display:none">.*?</div>', "", m["body"], flags=re.S))[:140],
+                "preview": re.sub(r"\s+", " ", mail_view.html_to_text(m["body"]))[:140],   # what a person sees
                 "is_read": m["is_read"], "folder": m["folder"], "meeting_type": m["meeting_type"],
                 "written_with_max": by_max, "approved_by": m["sender_name"] if by_max else None,
                 "approved_at": approved_at}

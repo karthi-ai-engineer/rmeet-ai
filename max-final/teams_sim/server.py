@@ -86,7 +86,8 @@ class TimeTravel(BaseModel):
     to: Literal["hour", "tomorrow_9", "monday_9", "back", "before_meeting"] | None = None
     at: str | None = None              # an exact moment (ISO); time only moves forward
     as_: str | None = Field(None, alias="as")   # before_meeting: whose next meeting
-    lead_min: int = Field(16, ge=0, le=24 * 60)  # before_meeting: how many minutes before it starts
+    lead_min: int | None = Field(None, ge=0, le=24 * 60)  # before_meeting: minutes before it starts
+                                                          # (none: Max's [briefs] lead_min + 1, just before the brief)
 
 
 class Respond(BaseModel):
@@ -399,9 +400,11 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         return r.json()
 
     def clock_state() -> dict:
+        """The simulated time, plus the settings the screens need: the team's time zone ([time]) and how long
+        before a meeting Max posts its brief ([briefs] lead_min)."""
         tz, start = clock.team_time()                  # the [time] settings: the label and "Tomorrow 09:00"
         return {"now": clock.now().isoformat(timespec="seconds"), "offset_s": clock.offset_s(), "tz": tz.key,
-                "start": f"{start:%H:%M}"}
+                "team_timezone": tz.key, "brief_lead_min": clock.brief_lead_min(), "start": f"{start:%H:%M}"}
 
     @app.get("/api/clock")
     async def get_clock():
@@ -411,14 +414,14 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     @app.post("/api/clock")
     async def time_travel(body: TimeTravel):
         """Time travel (simulator only): +1 hour, tomorrow 9:00, Monday 9:00, back to now, an exact moment
-        {"at": iso}, or {"to": "before_meeting", "as": person} = 16 min (lead_min) before that person's next meeting.
-        Max shares the offset and is asked to look for due jobs at once."""
+        {"at": iso}, or {"to": "before_meeting", "as": person} = lead_min (default: [briefs] lead_min + 1) minutes
+        before that person's next meeting. Max shares the offset and is asked to look for due jobs at once."""
         if (body.to is None) == (body.at is None):
             raise HTTPException(400, "send either to or at")
         target = body.at
         if body.to == "before_meeting":
             need_person(body.as_ or "")
-            lead = timedelta(minutes=body.lead_min)
+            lead = timedelta(minutes=body.lead_min if body.lead_min is not None else clock.brief_lead_min() + 1)
             ev = store.next_meeting(conn, body.as_, store.iso_utc(clock.now() + lead))
             if ev is None:
                 raise HTTPException(404, "no meeting coming up")
@@ -454,17 +457,18 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     @app.get("/api/calendar")
     async def calendar(as_: str = Query(alias="as"), from_: str | None = Query(None, alias="from"),
                        to: str | None = None):
-        """The person's meetings between from and to (default: the next 2 weeks), with everyone's answers."""
+        """The person's meetings between from and to (default: the next 2 weeks), with everyone's answers. A meeting
+        the person cancelled as its organizer is still listed (struck through), though Graph no longer has it."""
         need_person(as_)
         now = clock.now()
         start, end = day_start(from_, now - timedelta(days=7)), day_start(to, now + timedelta(days=14))
-        return [outlook.screen_event(e, as_) for e in store.events_for(conn, as_, start, end)]
+        return [outlook.screen_event(e, as_) for e in store.events_for(conn, as_, start, end, include_deleted=True)]
 
     @app.post("/api/calendar/{copy_id}/respond")
     async def respond(copy_id: str, body: Respond):
         """Accept or decline as the person playing (people answer in Outlook / Teams, not through Max)."""
         need_person(body.as_)
-        ev = outlook.respond(body.as_, copy_id, body.response)
+        ev = outlook.respond(body.as_, copy_id, body.response, include_deleted=True)
         await outlook.announce_event(ev, "updated")
         return outlook.screen_event(ev, body.as_)
 
@@ -472,7 +476,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     async def cancel(copy_id: str, body: Cancel):
         """The organizer cancels their meeting (a person's own action in Outlook)."""
         need_person(body.as_)
-        ev, mids = outlook.cancel_event(body.as_, copy_id, body.comment)
+        ev, mids = outlook.cancel_event(body.as_, copy_id, body.comment, include_deleted=True)
         await outlook.announce_event(ev, "updated")
         await outlook.announce_mail(mids)
         return outlook.screen_event(ev, body.as_)
