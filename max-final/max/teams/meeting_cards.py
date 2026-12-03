@@ -21,7 +21,8 @@ def ask(card_id: str, *, head: str, why: str, facts: list[tuple[str, str]], agen
         foot: str, pick_title: str = "Book", other: bool = True, other_day: str = "", other_time: str = "",
         confirm_title: str = "", deny_title: str = "Deny", personal: bool = False,
         mris: list[str] | None = None) -> dict:
-    """The approval card. options: the times code found (a button each, "Book Thu 10 Dec 10:00"); other: a field for
+    """The approval card. options: the times code found (a button each, "Book Thu 10 Dec 10:00", carrying the slot's
+    number and its exact start, ISO UTC, so a click can only book the time it showed); other: a field for
     another day + time (code checks it); confirm_title: one button instead of times (cancel)."""
     body = [_text(head, weight="Bolder", size="Medium"),
             _text(why, isSubtle=True, spacing="None", size="Small"),
@@ -42,6 +43,7 @@ def ask(card_id: str, *, head: str, why: str, facts: list[tuple[str, str]], agen
         for n, o in enumerate(options):
             b = _button(f"{pick_title} {o['label']}", "pick", card_id, primary=n == 0)
             b["data"]["slot"] = n
+            b["data"]["start"] = o.get("start", "")     # the exact time shown: checked at the click (an old card)
             times.append(b)
         body.append({"type": "ActionSet", "actions": times})
     for n in notes or []:

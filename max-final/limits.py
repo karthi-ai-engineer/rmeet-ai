@@ -204,6 +204,8 @@ class Meetings(_Section):
     max_people: int = Field(ge=2, le=20)
     tentative_is_busy: bool
     max_days_ahead: int = Field(ge=1, le=3650)
+    calendar_days: int = Field(ge=1, le=60)          # get_calendar with no range: today and the next days
+    calendar_max: int = Field(ge=1, le=200)          # meetings listed at most in one calendar answer
 
     @field_validator("lunch")
     @classmethod
