@@ -1,11 +1,14 @@
-// UI design mock-up: Calendar (work week) + meeting details with Max's brief. Static data.
-import { useState } from "react";
+// Calendar (work week) + meeting details. Real mode: the person's calendar from the simulated Outlook (live, the now
+// line and countdowns follow the simulator's clock). Showcase mode: the agreed design mock-up on static data.
+import { useEffect, useMemo, useState } from "react";
 import {
   Avatar,
   Badge,
   Button,
   Divider,
+  Input,
   Text,
+  Tooltip,
   makeStyles,
   mergeClasses,
   tokens,
@@ -13,13 +16,20 @@ import {
 import {
   Add20Regular,
   CalendarToday20Regular,
+  Checkmark16Regular,
   ChevronLeft20Regular,
   ChevronRight20Regular,
+  Clock16Regular,
+  Dismiss16Regular,
   Dismiss20Regular,
+  Location16Regular,
+  LockClosed12Regular,
   Video20Filled,
 } from "@fluentui/react-icons";
 import { PEOPLE, type PersonId } from "./mock";
 import { MAX_ORANGE, MaxAvatar, RichText, Sources, personName } from "./ui";
+import { api, useLive, type Answer, type ApiMeeting } from "./api";
+import type { NavTarget } from "./ChatScreen";
 
 interface Meeting {
   id: string;
@@ -102,9 +112,273 @@ const useStyles = makeStyles({
     display: "inline-flex", alignItems: "baseline", gap: "6px", padding: "6px 12px", borderRadius: tokens.borderRadiusCircular,
     backgroundColor: tokens.colorNeutralBackground3, fontWeight: tokens.fontWeightSemibold,
   },
+  // live calendar
+  eventCancelled: { textDecorationLine: "line-through", opacity: 0.6, backgroundColor: tokens.colorNeutralBackground3, borderLeftColor: tokens.colorNeutralStroke1 },
+  eventDeclined: { opacity: 0.45 },
+  eventTentative: {
+    backgroundImage: `repeating-linear-gradient(135deg, transparent 0 6px, ${tokens.colorNeutralBackground1} 6px 9px)`,
+  },
+  eventSolo: { backgroundColor: tokens.colorNeutralBackground3, borderLeftColor: tokens.colorNeutralStroke1 },
+  eventOof: { backgroundColor: tokens.colorPaletteBerryBackground1, borderLeftColor: tokens.colorPaletteBerryBorderActive },
+  tag: { color: "#fff", borderRadius: "8px", padding: "0 6px", fontSize: "10px", fontWeight: 600, flexShrink: 0 },
+  answer: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 },
+  cancelledBox: { padding: "8px 12px", borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorPaletteRedBackground1, color: tokens.colorPaletteRedForeground1 },
+  row: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" },
+  error: { color: tokens.colorPaletteRedForeground1, fontSize: tokens.fontSizeBase200 },
 });
 
-export function CalendarScreen({ me, initialMeeting }: { me: PersonId; initialMeeting?: string }) {
+// ------------------------------------------------------------------ live calendar (the simulated Outlook)
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const TOKYO_MS = 9 * HOUR_MS; // the team's time zone (no daylight saving): times on screen are JST like everywhere else
+const ms = (iso: string) => new Date(iso).getTime();
+/** A UTC time as Tokyo calendar parts: day key "2026-11-30", weekday (0 = Sun), hours as a number (10.5 = 10:30). */
+function tokyo(t: number) {
+  const d = new Date(t + TOKYO_MS);
+  return { key: d.toISOString().slice(0, 10), dow: d.getUTCDay(), h: d.getUTCHours() + d.getUTCMinutes() / 60 };
+}
+const addDays = (key: string, n: number) => new Date(Date.parse(key + "T00:00:00Z") + n * DAY_MS).toISOString().slice(0, 10);
+/** The work week to show for a moment: its Monday (on a weekend: the coming Monday). */
+function mondayOf(t: number): string {
+  const { key, dow } = tokyo(t);
+  return addDays(key, dow === 0 ? 1 : dow === 6 ? 2 : 1 - dow);
+}
+const hm = (t: number) => new Date(t + TOKYO_MS).toISOString().slice(11, 16);
+const dayLabel = (key: string, long = false) =>
+  new Date(key + "T00:00:00Z").toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", ...(long ? { month: "short" } : {}) });
+const ANSWER: Record<Answer, string> = { organizer: "Organizer", accepted: "Accepted", declined: "Declined", tentativelyAccepted: "Tentative", none: "No answer" };
+
+/** "Starts in 15 min" … "In progress" … "Ended": the meeting's state at the simulated now. */
+function countdown(m: ApiMeeting, now: number): string {
+  if (m.cancelled) return "Cancelled";
+  const start = ms(m.start), end = ms(m.end);
+  if (now >= end) return "Ended";
+  if (now >= start) return `In progress · ends in ${Math.max(1, Math.ceil((end - now) / 60_000))} min`;
+  const min = Math.ceil((start - now) / 60_000);
+  if (min < 60) return `Starts in ${min} min`;
+  if (min < 24 * 60) return `Starts in ${Math.floor(min / 60)} h ${min % 60} min`;
+  const days = Math.round((Date.parse(tokyo(start).key) - Date.parse(tokyo(now).key)) / DAY_MS);
+  return days === 1 ? "Starts tomorrow" : `Starts in ${days} days`;
+}
+
+/** Meetings of one day side by side when they overlap: each gets its lane and how many lanes its group has. */
+function lanes(day: ApiMeeting[]): Map<string, { lane: number; of: number }> {
+  const out = new Map<string, { lane: number; of: number }>();
+  const sorted = [...day].sort((a, b) => ms(a.start) - ms(b.start) || ms(b.end) - ms(a.end));
+  let group: ApiMeeting[] = [], ends: number[] = [], groupEnd = 0;
+  const close = () => { group.forEach((m) => { out.set(m.id, { ...out.get(m.id)!, of: ends.length }); }); group = []; ends = []; };
+  for (const m of sorted) {
+    if (group.length && ms(m.start) >= groupEnd) close();
+    let lane = ends.findIndex((e) => e <= ms(m.start));
+    if (lane < 0) { lane = ends.length; ends.push(0); }
+    ends[lane] = ms(m.end);
+    groupEnd = Math.max(groupEnd, ms(m.end));
+    group.push(m);
+    out.set(m.id, { lane, of: 1 });
+  }
+  close();
+  return out;
+}
+
+function CalendarLive({ me, initialMeeting, onOpen }: { me: PersonId; initialMeeting?: string; onOpen?: (to: NavTarget) => void }) {
+  const s = useStyles();
+  const [offset, setOffset] = useState<number | null>(null); // simulated time - real time (ms)
+  const [tick, setTick] = useState(Date.now());
+  const now = tick + (offset ?? 0);
+  const [monday, setMonday] = useState<string | null>(null);
+  const [meetings, setMeetings] = useState<ApiMeeting[]>([]);
+  const [reload, setReload] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(initialMeeting ?? null);
+  const loadClock = () => api.clock().then((c) => setOffset(c.offset_s * 1000)).catch(() => setOffset(0));
+  useEffect(() => { loadClock(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const t = window.setInterval(() => setTick(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+  useEffect(() => { if (offset !== null && monday === null) setMonday(mondayOf(Date.now() + offset)); }, [offset, monday]);
+  useEffect(() => {
+    if (!monday) return;
+    let gone = false;
+    api.calendar(me, monday, addDays(monday, 5)).then((ms_) => { if (!gone) setMeetings(ms_); }).catch(() => {});
+    return () => { gone = true; };
+  }, [me, monday, reload]);
+  useLive((e) => {
+    if (e.type === "clock" || e.type === "reset") loadClock();
+    if (e.type === "calendar" || e.type === "reset" || e.type === "connected" || e.type === "chats") setReload((r) => r + 1);
+  });
+
+  const days = monday ? [0, 1, 2, 3, 4].map((i) => addDays(monday, i)) : [];
+  const today = tokyo(now).key;
+  const byDay = useMemo(() => days.map((d) => meetings.filter((m) => tokyo(ms(m.start)).key === d)), [meetings, monday]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placed = useMemo(() => byDay.map(lanes), [byDay]);
+  const open = meetings.find((m) => m.id === openId);
+  const hours = Array.from({ length: END_H - START_H }, (_, i) => START_H + i);
+  const top = (h: number) => (Math.min(Math.max(h, START_H), END_H) - START_H) * HOUR_PX;
+  const range = monday ? `${dayLabel(days[0], true)} – ${dayLabel(days[4], true)} ${days[4].slice(0, 4)}` : "";
+  const nowPos = tokyo(now);
+
+  return (
+    <div className={s.wrap} data-testid="calendar">
+      <div className={s.main}>
+        <div className={s.top}>
+          <span className={s.title}>Calendar</span>
+          <Button icon={<CalendarToday20Regular />} onClick={() => setMonday(mondayOf(now))}>Today</Button>
+          <Button appearance="subtle" icon={<ChevronLeft20Regular />} aria-label="Previous week" data-testid="cal-prev"
+            onClick={() => monday && setMonday(addDays(monday, -7))} />
+          <Button appearance="subtle" icon={<ChevronRight20Regular />} aria-label="Next week" data-testid="cal-next"
+            onClick={() => monday && setMonday(addDays(monday, 7))} />
+          <Text weight="semibold">{range}</Text>
+          <div style={{ flex: 1 }} />
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Work week · JST</Text>
+          <Tooltip content="In the simulator, ask Max to set up a meeting" relationship="description">
+            <Button appearance="primary" icon={<Add20Regular />} disabled>New meeting</Button>
+          </Tooltip>
+        </div>
+        <div className={s.head}>
+          {days.map((d) => <div key={d} className={mergeClasses(s.dayHead, d === today && s.dayToday)}>{dayLabel(d)}{d === today ? " · Today" : ""}</div>)}
+        </div>
+        <div className={s.grid}>
+          <div className={s.hours}>{hours.map((h) => <div key={h} className={s.hour}>{h > START_H ? fmt(h) : ""}</div>)}</div>
+          {days.map((d, i) => (
+            <div key={d} className={mergeClasses(s.col, d === today && s.colToday)}>
+              {hours.map((h) => <div key={h} className={s.line} />)}
+              {d === nowPos.key && nowPos.h >= START_H && nowPos.h <= END_H && (
+                <div className={s.now} style={{ top: top(nowPos.h) }} data-testid="now-line"><span className={s.nowDot} /></div>
+              )}
+              {byDay[i].map((m) => {
+                const a = tokyo(ms(m.start)).h, b = a + (ms(m.end) - ms(m.start)) / HOUR_MS;
+                const { lane, of } = placed[i].get(m.id) ?? { lane: 0, of: 1 };
+                const solo = m.people.length < 2;
+                return (
+                  <div key={m.id} data-testid="cal-event" data-subject={m.subject}
+                    className={mergeClasses(s.event, solo && s.eventSolo, m.show_as === "oof" && s.eventOof,
+                      m.by_max && s.eventMax, (m.my_response === "none" || m.my_response === "tentativelyAccepted") && !m.cancelled && s.eventTentative,
+                      m.my_response === "declined" && s.eventDeclined, m.cancelled && s.eventCancelled, m.id === openId && s.eventActive)}
+                    style={{ top: top(a) + 1, height: Math.max(top(b) - top(a) - 3, 18), boxSizing: "border-box",
+                      left: `calc(${(lane / of) * 100}% + 4px)`, width: `calc(${100 / of}% - 10px)`, right: "auto" }}
+                    onClick={() => setOpenId(m.id)} title={`${m.subject} · ${hm(ms(m.start))} – ${hm(ms(m.end))}`}>
+                    <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                      <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.subject}</span>
+                      {m.private && <LockClosed12Regular aria-label="Private" />}
+                      {m.brief && !m.cancelled && <span className={s.tag} style={{ background: MAX_ORANGE }} title="Max posted a brief in the meeting chat">Brief</span>}
+                    </div>
+                    {b - a >= 0.75 && <div>{hm(ms(m.start))} – {hm(ms(m.end))}{solo ? "" : ` · ${personName(m.organizer)}`}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+      {open && <MeetingPanel key={open.id} m={open} me={me} now={now} onClose={() => setOpenId(null)} onOpen={onOpen}
+        onChanged={(next) => setMeetings((list) => list.map((x) => (x.id === next.id ? next : x)))} />}
+    </div>
+  );
+}
+
+function MeetingPanel({ m, me, now, onClose, onOpen, onChanged }: {
+  m: ApiMeeting; me: PersonId; now: number; onClose: () => void; onOpen?: (to: NavTarget) => void; onChanged: (m: ApiMeeting) => void;
+}) {
+  const s = useStyles();
+  const [error, setError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [reason, setReason] = useState("");
+  const start = ms(m.start), end = ms(m.end);
+  const live = !m.cancelled && now < end;
+  const jumpAt = start - 16 * 60_000;
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const answer = (r: "accepted" | "declined") => api.respond(me, m.id, r).then(onChanged, fail);
+  const cancel = () => api.cancelMeeting(me, m.id, reason.trim()).then((x) => { setCancelling(false); onChanged(x); }, fail);
+  const organizer = m.people.find((p) => p.response === "organizer");
+  return (
+    <aside className={s.panel} data-testid="meeting-panel">
+      <div className={s.pHead}>
+        <div style={{ flex: 1 }}>
+          <Text size={500} weight="bold" block style={m.cancelled ? { textDecorationLine: "line-through" } : undefined}>{m.subject}</Text>
+          <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+            {dayLabel(tokyo(start).key, true)} · {hm(start)} – {hm(end)} JST
+          </Text>
+        </div>
+        <Button appearance="subtle" icon={<Dismiss20Regular />} onClick={onClose} aria-label="Close" />
+      </div>
+      <div className={s.pBody}>
+        {m.cancelled && <div className={s.cancelledBox}>Cancelled by {organizer?.name ?? personName(m.organizer)}</div>}
+        <div className={s.row}>
+          {m.online && m.chat_id && !m.cancelled && (
+            <Button appearance="primary" icon={<Video20Filled />} data-testid="join" onClick={() => onOpen?.({ view: "chat", chat: m.chat_id! })}>Join</Button>
+          )}
+          <span className={s.countdown} data-testid="countdown"><Clock16Regular style={{ alignSelf: "center" }} />{countdown(m, now)}</span>
+          {live && jumpAt > now && (
+            <Button size="small" appearance="subtle" data-testid="jump-before" onClick={() => api.travelTo(new Date(jumpAt).toISOString()).catch(fail)}>
+              Jump to 16 min before
+            </Button>
+          )}
+        </div>
+        {m.by_max && (
+          <Badge appearance="tint" color="warning" icon={<MaxAvatar size={14} />}>Booked by Max for {personName(m.organizer)} (approved)</Badge>
+        )}
+        {m.brief && !m.cancelled && (
+          <div className={s.brief}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <MaxAvatar size={20} />
+              <Text weight="semibold" style={{ color: MAX_ORANGE, flex: 1 }}>Max's brief is in the meeting chat</Text>
+              {m.chat_id && <Button size="small" onClick={() => onOpen?.({ view: "chat", chat: m.chat_id! })}>Open</Button>}
+            </div>
+          </div>
+        )}
+        {!m.is_organizer && live && (
+          <div className={s.row}>
+            <Text size={200} className={s.answer}>Your answer:</Text>
+            <Button size="small" icon={<Checkmark16Regular />} appearance={m.my_response === "accepted" ? "primary" : "secondary"}
+              data-testid="accept" onClick={() => answer("accepted")}>Accept</Button>
+            <Button size="small" icon={<Dismiss16Regular />} appearance={m.my_response === "declined" ? "primary" : "secondary"}
+              data-testid="decline" onClick={() => answer("declined")}>Decline</Button>
+          </div>
+        )}
+        {m.is_organizer && live && m.people.length > 1 && (cancelling ? (
+          <div className={s.row}>
+            <Input size="small" style={{ flex: 1, minWidth: 180 }} placeholder="Reason (sent to everyone)" value={reason}
+              onChange={(_, d) => setReason(d.value)} data-testid="cancel-reason" />
+            <Button size="small" appearance="primary" onClick={cancel} data-testid="cancel-send">Cancel meeting</Button>
+            <Button size="small" appearance="subtle" onClick={() => setCancelling(false)}>Keep it</Button>
+          </div>
+        ) : (
+          <div><Button size="small" onClick={() => setCancelling(true)} data-testid="cancel-meeting">Cancel meeting…</Button></div>
+        ))}
+        {error && <Text className={s.error}>{error}</Text>}
+        {m.location && <div className={s.row}><Location16Regular /><Text>{m.location}</Text></div>}
+        {m.people.length > 1 && (
+          <div>
+            <div className={s.label}>Agenda</div>
+            {m.agenda.length ? m.agenda.map((a, i) => <Text key={i} block>{i + 1}. {a}</Text>)
+              : <Text style={{ color: tokens.colorNeutralForeground3 }}>No agenda in the invite</Text>}
+            {m.notes && <Text block style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{m.notes}</Text>}
+          </div>
+        )}
+        <Divider />
+        <div>
+          <div className={s.label}>People · {m.people.length}</div>
+          {m.people.map((p) => {
+            const person = PEOPLE.find((x) => x.id === p.id);
+            return (
+              <div key={p.address} className={s.person} data-testid="meeting-person" data-answer={p.response}>
+                <Avatar size={28} name={p.name} color={person?.color ?? "neutral"} />
+                <Text style={{ flex: 1, opacity: p.response === "declined" ? 0.55 : 1 }}>
+                  {p.name}{p.outside && <Badge appearance="outline" size="small" style={{ marginLeft: 6 }}>Guest</Badge>}
+                </Text>
+                <Text className={s.answer}>{ANSWER[p.response]}</Text>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function CalendarScreen({ me, initialMeeting, real, onOpen }: { me: PersonId; initialMeeting?: string; real?: boolean; onOpen?: (to: NavTarget) => void }) {
+  return real ? <CalendarLive me={me} initialMeeting={initialMeeting} onOpen={onOpen} /> : <CalendarMock me={me} initialMeeting={initialMeeting} />;
+}
+
+function CalendarMock({ me, initialMeeting }: { me: PersonId; initialMeeting?: string }) {
   const s = useStyles();
   const mine = MEETINGS.filter((m) => m.people.includes(me));
   const [openId, setOpenId] = useState<string | null>(initialMeeting && mine.some((m) => m.id === initialMeeting) ? initialMeeting : null);

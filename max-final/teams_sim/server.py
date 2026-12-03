@@ -12,9 +12,17 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
                                              (or a card refreshing for this person) -> Max; returns Max's answer
   GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
   POST /api/reset                            back to the start set
-  WS   /api/live?as=prince                   every new/changed message this person can see
+  GET  /api/clock | POST /api/clock          time travel: {to: hour|tomorrow_9|monday_9|back|before_meeting, as?}
+                                             or {at: iso} (forward only)
+  GET  /api/calendar?as=&from=&to=           the person's meetings (Calendar screen)
+  POST /api/calendar/{id}/respond            {as, response: accepted|tentativelyAccepted|declined}
+  POST /api/calendar/{id}/cancel             {as, comment}: the organizer cancels
+  GET  /api/mail?as=&folder=inbox|sent       the person's mail (Mail screen); POST /api/mail/{id}/read {as, read}
+  GET  /api/outbound                         mail addressed outside the company (never delivered; should be 0)
+  WS   /api/live?as=prince                   every new/changed message this person can see; "calendar", "mail",
+                                             "chats", "outbound" when those change
   /v3/...                                    the fake Bot Framework service (bot_connector.py)
-  /graph/v1.0/...                            the fake Microsoft Graph Max reads with (graph.py)
+  /graph/v1.0/...                            the fake Microsoft Graph Max reads with (graph.py, outlook.py)
   /                                          the screens (teams_sim/web/dist)
 """
 
@@ -23,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -34,6 +43,7 @@ from pydantic import BaseModel, Field
 
 from teams_sim.cloud import bot_connector, clock, graph, links, store
 from teams_sim.cloud.notify import Notifier
+from teams_sim.cloud.outlook import Outlook
 
 # All handlers are async on purpose: they all run on the one event loop, so the single SQLite connection is
 # never used by two threads at once (sync handlers would run in a thread pool).
@@ -73,7 +83,25 @@ class FeedbackForm(BaseModel):
 
 
 class TimeTravel(BaseModel):
-    to: Literal["hour", "tomorrow_9", "monday_9", "back"]
+    to: Literal["hour", "tomorrow_9", "monday_9", "back", "before_meeting"] | None = None
+    at: str | None = None              # an exact moment (ISO); time only moves forward
+    as_: str | None = Field(None, alias="as")   # before_meeting: whose next meeting
+    lead_min: int = Field(16, ge=0, le=24 * 60)  # before_meeting: how many minutes before it starts
+
+
+class Respond(BaseModel):
+    as_: str = Field(alias="as")
+    response: Literal["accepted", "tentativelyAccepted", "declined"]
+
+
+class Cancel(BaseModel):
+    as_: str = Field(alias="as")
+    comment: str = Field("", max_length=2000)
+
+
+class MailRead(BaseModel):
+    as_: str = Field(alias="as")
+    read: bool = True
 
 
 class CardAction(BaseModel):
@@ -99,6 +127,10 @@ class Live:
 
     async def send_all(self, event: dict) -> None:
         await self._send(list(self.sockets), event)
+
+    async def send_to(self, people: list[str], event: dict) -> None:
+        """Only these people's tabs (their calendar or mailbox changed)."""
+        await self._send([e for e in list(self.sockets) if e[0] in people], event)
 
     async def _send(self, entries: list, event: dict) -> None:
         async def one(entry):
@@ -137,6 +169,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     store.drop_unfinished(conn)
     live = Live(conn)
     notifier = Notifier(conn)  # Graph change notes to Max
+    outlook = Outlook(conn, live, notifier)  # calendars and mailboxes
     deliveries: set = set()
 
     @asynccontextmanager
@@ -377,9 +410,23 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
 
     @app.post("/api/clock")
     async def time_travel(body: TimeTravel):
-        """Time travel (simulator only): +1 hour, tomorrow 9:00, Monday 9:00, or back to now. Max shares the offset
-        and is asked to look for due jobs at once."""
-        clock.jump(body.to)
+        """Time travel (simulator only): +1 hour, tomorrow 9:00, Monday 9:00, back to now, an exact moment
+        {"at": iso}, or {"to": "before_meeting", "as": person} = 16 min (lead_min) before that person's next meeting.
+        Max shares the offset and is asked to look for due jobs at once."""
+        if (body.to is None) == (body.at is None):
+            raise HTTPException(400, "send either to or at")
+        target = body.at
+        if body.to == "before_meeting":
+            need_person(body.as_ or "")
+            lead = timedelta(minutes=body.lead_min)
+            ev = store.next_meeting(conn, body.as_, store.iso_utc(clock.now() + lead))
+            if ev is None:
+                raise HTTPException(404, "no meeting coming up")
+            target = (datetime.fromisoformat(ev["start_at"].replace("Z", "+00:00")) - lead).isoformat()
+        try:
+            clock.jump(None if target else body.to, at=target)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
         async def tell_max():                    # in the background: Max's sends come back through this server
             try:
@@ -392,6 +439,62 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
             task.add_done_callback(deliveries.discard)
         await live.send_all({"type": "clock"})
         return clock_state()
+
+    # ---------------------------------------------------------------- Calendar and Mail screens
+    def day_start(value: str | None, default: datetime) -> str:
+        """A date (2026-11-30, a Tokyo day) or a full time from the screen -> stored UTC time."""
+        if not value:
+            return store.iso_utc(default)
+        try:
+            t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(400, f"bad date {value!r}")
+        return store.iso_utc(t if t.tzinfo else t.replace(tzinfo=clock.team_time()[0]))
+
+    @app.get("/api/calendar")
+    async def calendar(as_: str = Query(alias="as"), from_: str | None = Query(None, alias="from"),
+                       to: str | None = None):
+        """The person's meetings between from and to (default: the next 2 weeks), with everyone's answers."""
+        need_person(as_)
+        now = clock.now()
+        start, end = day_start(from_, now - timedelta(days=7)), day_start(to, now + timedelta(days=14))
+        return [outlook.screen_event(e, as_) for e in store.events_for(conn, as_, start, end)]
+
+    @app.post("/api/calendar/{copy_id}/respond")
+    async def respond(copy_id: str, body: Respond):
+        """Accept or decline as the person playing (people answer in Outlook / Teams, not through Max)."""
+        need_person(body.as_)
+        ev = outlook.respond(body.as_, copy_id, body.response)
+        await outlook.announce_event(ev, "updated")
+        return outlook.screen_event(ev, body.as_)
+
+    @app.post("/api/calendar/{copy_id}/cancel")
+    async def cancel(copy_id: str, body: Cancel):
+        """The organizer cancels their meeting (a person's own action in Outlook)."""
+        need_person(body.as_)
+        ev, mids = outlook.cancel_event(body.as_, copy_id, body.comment)
+        await outlook.announce_event(ev, "updated")
+        await outlook.announce_mail(mids)
+        return outlook.screen_event(ev, body.as_)
+
+    @app.get("/api/mail")
+    async def mail(as_: str = Query(alias="as"), folder: Literal["inbox", "sent"] = "inbox"):
+        need_person(as_)
+        box = store.mailbox(conn, as_, "sentitems" if folder == "sent" else "inbox")
+        return [outlook.screen_mail(m) for m in box]
+
+    @app.post("/api/mail/{copy_id}/read")
+    async def mail_read(copy_id: str, body: MailRead):
+        need_person(body.as_)
+        outlook.own_mail(body.as_, copy_id)
+        store.mark_read(conn, copy_id, body.read)
+        return {"ok": True}
+
+    @app.get("/api/outbound")
+    async def outbound():
+        """Mail (or invites) addressed outside the company: never delivered, only counted (should stay 0)."""
+        items = store.outbound(conn)
+        return {"count": len(items), "items": items}
 
     @app.get("/api/max/status")
     async def max_status(as_: str | None = Query(None, alias="as")):
@@ -435,6 +538,7 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     app.include_router(bot_connector.make_router(conn, live, notifier))
     app.include_router(notifier.router())
     app.include_router(graph.make_router(conn))
+    app.include_router(outlook.router())
 
     if WEB_DIST.is_dir():
         app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")

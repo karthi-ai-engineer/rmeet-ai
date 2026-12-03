@@ -185,7 +185,111 @@ def problems(world: dict) -> list[str]:
         for f in world["files"]:
             if f["place"] not in c["only_in"] and any(c["text"] in s for s in _strings([f["name"], f.get("spec", {})])):
                 out.append(f"canary {c['text']!r} in file {f['id']} outside {c['only_in']}")
-    return out + memory_problems(world)
+    return out + memory_problems(world) + calendar_problems(world)
+
+
+# ---------------------------------------------------------------- calendars and mailboxes (Step 9)
+
+SHOW_AS = {"free", "tentative", "busy", "oof", "workingElsewhere"}
+
+
+def _task_names(world: dict) -> set[str]:
+    """The tasks in Launch tasks.xlsx (what `task:` brief hints may name)."""
+    f = next((f for f in world["files"] if f["id"] == "launch-tasks"), None)
+    rows = f["spec"]["sheets"][0]["rows"][1:] if f else []
+    return {r[0] for r in rows}
+
+
+def calendar_problems(world: dict) -> list[str]:
+    """The `meetings`, `busy` and `emails` sections are consistent: known people, organizers in their meetings,
+    sane times, series that agree, brief hints that point at real events, files and tasks, no canary words."""
+    out: list[str] = []
+    company = {p["id"] for p in world["people"]}
+    outside = {o["id"] for o in world.get("outside") or []}
+    events = {e["id"] for e in world["events"]}
+    files = {f["id"]: {v["v"] for v in f["versions"]} for f in world["files"]}
+    tasks = _task_names(world)
+    canaries = [c["text"] for c in world["canaries"]]
+    meetings, busy, emails = world.get("meetings") or [], world.get("busy") or [], world.get("emails") or []
+
+    ids = [x["id"] for x in [*meetings, *busy, *emails]]
+    out += [f"calendar: duplicate id {d}" for d in sorted({i for i in ids if ids.count(i) > 1})]
+
+    def need_time(x: dict, what: str):
+        h, _, m = str(x.get("at", "")).partition(":")
+        if not (h.isdigit() and m.isdigit() and int(h) < 24 and int(m) < 60):
+            out.append(f"{what}: bad time {x.get('at')!r} (HH:MM)")
+        if not isinstance(x.get("wd"), int):
+            out.append(f"{what}: wd must be a working-day number")
+        if not isinstance(x.get("min"), int) or x["min"] <= 0:
+            out.append(f"{what}: min must be a positive number of minutes")
+
+    def need_ref(ref: str, what: str):
+        kind, _, key = ref.partition(":")
+        if kind == "event" and key not in events:
+            out.append(f"{what}: unknown event {key}")
+        elif kind == "file":
+            fid, _, v = key.partition("@")
+            if fid not in files or (v and int(v) not in files[fid]):
+                out.append(f"{what}: unknown file {key}")
+        elif kind == "task" and key not in tasks:
+            out.append(f"{what}: unknown task {key!r} (not in Launch tasks.xlsx)")
+
+    series: dict[str, dict] = {}
+    for m in meetings:
+        what = f"meeting {m['id']}"
+        need_time(m, what)
+        if m.get("organizer") not in company:
+            out.append(f"{what}: the organizer must be a person of the company")
+        if m.get("organizer") not in m.get("people", []):
+            out.append(f"{what}: the organizer must be in people")
+        for p in m.get("people", []):
+            if p not in company | outside:
+                out.append(f"{what}: unknown person {p!r}")
+        for key in ("declined", "no_answer"):
+            for p in m.get(key) or []:
+                if p not in m.get("people", []) or p == m.get("organizer"):
+                    out.append(f"{what}: {key} {p!r} must be an invited person, not the organizer")
+        if m.get("show_as", "busy") not in SHOW_AS:
+            out.append(f"{what}: show_as must be one of {sorted(SHOW_AS)}")
+        if m.get("private") and m.get("online", True):
+            out.append(f"{what}: a private event is not a Teams meeting (online: false)")
+        if m.get("series"):
+            first = series.setdefault(m["series"], m)
+            if (first["title"], first["organizer"], first["people"]) != (m["title"], m["organizer"], m["people"]):
+                out.append(f"{what}: a series has one title, organizer and people (like {first['id']})")
+        brief = m.get("brief")
+        if brief is not None:
+            if brief.get("expect") not in ("send", "skip"):
+                out.append(f"{what}: brief.expect must be send or skip")
+            if brief.get("expect") == "skip" and not brief.get("why"):
+                out.append(f"{what}: a skipped brief needs why")
+            for ref in [*(brief.get("must") or []), *(brief.get("never") or [])]:
+                need_ref(str(ref), f"{what} brief")
+    for b in busy:
+        need_time(b, f"busy {b['id']}")
+        if b.get("who") not in company:
+            out.append(f"busy {b['id']}: unknown person {b.get('who')!r}")
+        if b.get("show_as", "busy") not in SHOW_AS:
+            out.append(f"busy {b['id']}: show_as must be one of {sorted(SHOW_AS)}")
+    for e in emails:
+        what = f"email {e['id']}"
+        if e.get("from") not in company | outside:
+            out.append(f"{what}: unknown sender {e.get('from')!r}")
+        if not e.get("to"):
+            out.append(f"{what}: needs at least one recipient")
+        for p in [*(e.get("to") or []), *(e.get("cc") or [])]:
+            if p not in company | outside:
+                out.append(f"{what}: unknown recipient {p!r}")
+        if not isinstance(e.get("wd"), int) or e["wd"] > 0:
+            out.append(f"{what}: mail already received: wd must be 0 or earlier")
+        if e.get("unique") and not e.get("private"):
+            out.append(f"{what}: unique words are for a private mail")
+    for x in [*meetings, *busy, *emails]:
+        for c in canaries:
+            if any(c in s for s in _strings({k: v for k, v in x.items() if k != "brief"})):
+                out.append(f"canary {c!r} in {x['id']} (canaries live only in their private channel)")
+    return out
 
 
 # ---------------------------------------------------------------- memory scenarios (Step 7)

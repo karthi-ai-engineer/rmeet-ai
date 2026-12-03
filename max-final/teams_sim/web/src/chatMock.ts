@@ -25,7 +25,7 @@ export interface ChatMessage {
 
 export interface Chat {
   id: string;
-  kind: "max" | "group" | "oneToOne";
+  kind: "max" | "group" | "oneToOne" | "meeting"; // meeting = a Teams meeting's chat (real mode only)
   title?: string; // group name
   members: PersonId[]; // people (Max is implied for kind "max")
   withMax?: boolean; // group chats: false when Max isn't in this chat

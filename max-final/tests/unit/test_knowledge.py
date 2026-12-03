@@ -66,7 +66,7 @@ def texts(hits):
 
 def test_first_read_takes_everything_in_the_window(world):
     r = world["report"]
-    assert r["places"] == 13                                     # 8 channels + group chat + 4 chats with Max
+    assert r["places"] == 22                                     # 8 channels + group chat + 4 chats with Max + 9 meeting chats
     assert r["files"] >= 35 and r["messages"] > 600             # ~1,280 in all, about a third older than 30 days
     assert r["skipped_old"] > 0                                  # the oldest history is outside the 30 days
     assert kn.stats(world["conn"])["pieces"] > 500

@@ -58,7 +58,7 @@ def make_router(conn) -> APIRouter:
         return t, c
 
     def chat_id(c: dict) -> str:
-        return f"19:{c['id']}@thread.v2" if c["kind"] == "group" else f"19:{c['id']}@unq.gbl.spaces"
+        return f"19:{c['id']}@thread.v2" if c["kind"] in ("group", "meeting") else f"19:{c['id']}@unq.gbl.spaces"
 
     def need_chat(chat: str) -> dict:
         c = next((c for c in store.chats_for(conn, "max") if chat_id(c) == chat), None)
@@ -218,7 +218,8 @@ def make_router(conn) -> APIRouter:
     # ---------------------------------------------------------------- chats
     @router.get("/chats")
     async def list_chats():
-        return {"value": [{"id": chat_id(c), "chatType": "group" if c["kind"] == "group" else "oneOnOne",
+        kinds = {"group": "group", "meeting": "meeting"}  # meeting = a Teams meeting's chat; the rest are 1:1
+        return {"value": [{"id": chat_id(c), "chatType": kinds.get(c["kind"], "oneOnOne"),
                            "topic": c["title"]} for c in store.chats_for(conn, "max")]}
 
     @router.get("/chats/{chat}/messages")

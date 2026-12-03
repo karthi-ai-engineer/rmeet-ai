@@ -104,7 +104,7 @@ def found(s, question, pid):
 
 
 def test_one_subscription_per_team_and_chat(setup):
-    assert setup["k"].sync.health["subscribed"] == 3 + 5          # 3 departments, 5 chats Max is in
+    assert setup["k"].sync.health["subscribed"] == 3 + 5 + 9      # 3 departments, 5 chats Max is in, 9 meeting chats
 
 
 def test_a_new_post_becomes_searchable_through_a_note(setup):
@@ -198,7 +198,7 @@ def test_lost_subscription_is_renewed_with_a_catch_up(setup):
     setup["sim"].state.notifier.subs.clear()     # Teams forgot them (restart)
     before = sync.health["catch_ups"]
     assert run(setup, sync.renew_once()) is False
-    assert len(setup["sim"].state.notifier.subs) == 8 and sync.health["catch_ups"] == before + 1
+    assert len(setup["sim"].state.notifier.subs) == 17 and sync.health["catch_ups"] == before + 1
 
 
 def test_status_names_only_what_the_person_may_see(setup):
@@ -208,7 +208,7 @@ def test_status_names_only_what_the_person_may_see(setup):
     assert "Product Planning > Budget" in prince and "Product Planning > Budget" not in rachitaa
     assert not any(f["name"] == "GPU budget BLUEHERON.xlsx" for f in k.summary(guid("user", "rachitaa"))["files"])
     anonymous = k.summary()
-    assert anonymous["places"] == [] and anonymous["files"] == [] and anonymous["stats"]["places"] == 13
+    assert anonymous["places"] == [] and anonymous["files"] == [] and anonymous["stats"]["places"] == 22
 
 
 # ---------------------------------------------------------------- bugs found in the Step 4 review (one test each)
@@ -315,9 +315,9 @@ def test_a_new_chat_gets_notes_after_a_catch_up(setup):
     k = setup["k"]
     k.conn.execute("DELETE FROM places WHERE key = (SELECT key FROM places WHERE kind = 'chat' LIMIT 1)")
     run(setup, k.sync.subscribe())                     # as if Max wasn't in that chat when he subscribed
-    assert k.sync.health["subscribed"] == 7
+    assert k.sync.health["subscribed"] == 16
     run(setup, k.sync.catch_up("test"))                # the catch-up finds the chat again ...
-    assert k.sync.health["subscribed"] == 8            # ... and subscribes to it
+    assert k.sync.health["subscribed"] == 17           # ... and subscribes to it
 
 
 def test_a_rewritten_file_version_is_read_again(tmp_path):

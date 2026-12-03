@@ -1,5 +1,6 @@
-// UI design mock-ups: simple Mail (to check emails Max sent after approval) and Activity. Static data.
-import { useState, type JSX } from "react";
+// Mail (real mode: the person's simulated Outlook inbox and Sent Items, read only; showcase: the design mock-up)
+// and Activity (design mock-up, static data).
+import { useEffect, useState, type JSX } from "react";
 import {
   Avatar,
   Badge,
@@ -21,6 +22,7 @@ import {
 } from "@fluentui/react-icons";
 import { PEOPLE, type PersonId } from "./mock";
 import { MAX_ORANGE, MaxAvatar, RichText, personName } from "./ui";
+import { api, postTime, useLive, type ApiMail } from "./api";
 
 const useStyles = makeStyles({
   wrap: { flex: 1, display: "flex", minWidth: 0, minHeight: 0, backgroundColor: tokens.colorNeutralBackground1 },
@@ -81,7 +83,127 @@ const MAILS: Mail[] = [
   },
 ];
 
-export function MailScreen({ me }: { me: PersonId }) {
+export function MailScreen({ me, real }: { me: PersonId; real?: boolean }) {
+  return real ? <MailLive me={me} /> : <MailMock me={me} />;
+}
+
+/** The mail as the sender wrote it, in a locked frame: no scripts, no links that act, hidden text stays hidden. */
+function MailBody({ html }: { html: string }) {
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>
+    body{font-family:"Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.5;color:#242424;margin:0;padding:0 2px}
+    p{margin:0 0 10px} a{color:#115ea3} ol,ul{margin:0 0 10px;padding-left:22px}
+  </style></head><body>${html}</body></html>`;
+  const [height, setHeight] = useState(160);
+  return (
+    <iframe title="Mail" sandbox="allow-same-origin" srcDoc={doc} data-testid="mail-body"
+      style={{ width: "100%", maxWidth: 720, height, border: "none", display: "block" }}
+      onLoad={(e) => { const b = e.currentTarget.contentDocument?.body; if (b) setHeight(Math.max(120, b.scrollHeight + 24)); }} />
+  );
+}
+
+function MailLive({ me }: { me: PersonId }) {
+  const s = useStyles();
+  const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
+  const [items, setItems] = useState<ApiMail[] | null>(null);
+  const [unread, setUnread] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let gone = false;
+    api.mail(me, folder).then((ms) => {
+      if (gone) return;
+      setItems(ms);
+      if (folder === "inbox") setUnread(ms.filter((m) => !m.is_read).length);
+    }).catch(() => setItems([]));
+    return () => { gone = true; };
+  }, [me, folder, reload]);
+  useEffect(() => { if (folder === "sent") api.mail(me, "inbox").then((ms) => setUnread(ms.filter((m) => !m.is_read).length)).catch(() => {}); }, [me, folder, reload]);
+  useLive((e) => { if (e.type === "mail" || e.type === "reset" || e.type === "connected") setReload((r) => r + 1); });
+  const open = items?.find((m) => m.id === openId) ?? null;
+  const pick = (m: ApiMail) => {
+    setOpenId(m.id);
+    if (!m.is_read && m.folder === "inbox") {
+      api.mailRead(me, m.id).catch(() => {});
+      setItems((list) => list?.map((x) => (x.id === m.id ? { ...x, is_read: true } : x)) ?? null);
+      setUnread((n) => Math.max(0, n - 1));
+    }
+  };
+  const who = (m: ApiMail) => (folder === "sent" ? `To: ${m.to.map((t) => t.name).join(", ")}` : m.from.name);
+  return (
+    <div className={s.wrap} data-testid="mail">
+      <nav className={s.folders}>
+        <div className={s.title}>Mail</div>
+        <div className={mergeClasses(s.folder, folder === "inbox" && s.folderActive)} onClick={() => { setFolder("inbox"); setOpenId(null); }} data-testid="mail-inbox">
+          <Mail20Regular /> <span style={{ flex: 1 }}>Inbox</span>
+          {unread > 0 && <Text size={200} weight="semibold">{unread}</Text>}
+        </div>
+        <div className={mergeClasses(s.folder, folder === "sent" && s.folderActive)} onClick={() => { setFolder("sent"); setOpenId(null); }} data-testid="mail-sent">
+          <Send20Regular /> <span style={{ flex: 1 }}>Sent</span>
+        </div>
+        <Text size={100} className={s.muted} block style={{ padding: "16px 10px" }}>
+          Simulated mailbox (read only). Mail Max writes is sent from your mailbox, only after you approve it in Teams.
+        </Text>
+      </nav>
+      <div className={s.list}>
+        {items === null && <div style={{ padding: 20 }} className={s.muted}>Loading…</div>}
+        {items?.length === 0 && <div style={{ padding: 20 }} className={s.muted}>Nothing here.</div>}
+        {items?.map((m) => {
+          const shown = folder === "sent" ? m.to[0]?.address : m.from.address;
+          const person = PEOPLE.find((p) => `${p.id}@thirdwave.example` === shown);
+          return (
+            <div key={m.id} data-testid="mail-item" data-subject={m.subject}
+              className={mergeClasses(s.item, !m.is_read && s.itemUnread, m.id === open?.id && s.itemActive)} onClick={() => pick(m)}>
+              <Avatar size={32} name={folder === "sent" ? m.to[0]?.name : m.from.name} color={person?.color ?? "neutral"} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+                  <Text weight={m.is_read ? "regular" : "bold"} className={s.one} style={{ flex: 1 }}>{who(m)}</Text>
+                  <Text size={100} className={s.muted} style={{ flexShrink: 0 }}>{postTime(m.at)}</Text>
+                </div>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <Text weight={m.is_read ? "regular" : "semibold"} className={s.one} style={{ flex: 1, color: m.is_read ? undefined : tokens.colorBrandForeground1 }}>{m.subject}</Text>
+                  {m.written_with_max && <MaxAvatar size={14} />}
+                </div>
+                <Text size={200} className={mergeClasses(s.one, s.muted)}>{m.preview}</Text>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {open ? (
+        <div className={s.read} data-testid="mail-read">
+          <div className={s.subject}>{open.subject}</div>
+          <div className={s.fromRow}>
+            <Avatar size={40} name={open.from.name} color={PEOPLE.find((p) => `${p.id}@thirdwave.example` === open.from.address)?.color ?? "neutral"} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Text weight="semibold">{open.from.name}</Text>{" "}
+              <Text className={s.muted}>&lt;{open.from.address}&gt;</Text>
+              <div><Text size={200} className={s.muted}>
+                To: {open.to.map((t) => t.name).join(", ")}{open.cc.length ? ` · Cc: ${open.cc.map((t) => t.name).join(", ")}` : ""} · {postTime(open.at)}
+              </Text></div>
+            </div>
+            {open.meeting_type === "meetingRequest" && <Badge appearance="tint" color="brand">Meeting invite</Badge>}
+            {open.meeting_type === "meetingCancelled" && <Badge appearance="tint" color="danger">Meeting cancelled</Badge>}
+          </div>
+          <div className={s.body}><MailBody html={open.body} key={open.id} /></div>
+          {open.written_with_max && (
+            <>
+              <Divider style={{ marginTop: 18 }} />
+              <div className={s.approved} data-testid="written-with-max">
+                <MaxAvatar size={18} />
+                <Text size={200} style={{ color: MAX_ORANGE, fontWeight: 600 }}>Written with Max</Text>
+                <Text size={200} className={s.muted}>
+                  · approved by {open.approved_by ?? open.from.name}{open.approved_at ? ` at ${open.approved_at}` : ""}
+                </Text>
+              </div>
+            </>
+          )}
+        </div>
+      ) : <div className={s.emptyBox}>{items?.length ? "Pick a mail to read it" : ""}</div>}
+    </div>
+  );
+}
+
+function MailMock({ me }: { me: PersonId }) {
   const s = useStyles();
   const [folder, setFolder] = useState<"inbox" | "sent">("inbox");
   const items = MAILS.filter((m) => (folder === "inbox" ? m.to.includes(me) : m.onBehalfOf === me));

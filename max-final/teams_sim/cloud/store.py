@@ -10,19 +10,30 @@ only through the fake Bot Framework service (bot_connector.py), the same way it 
   edit / delete / reset
   vote(conn, person, message, reaction, text) / my_votes(conn, person)   👍/👎 on a bot answer (Teams feedback loop)
 
+Outlook (calendars and mailboxes; outlook.py serves them as Microsoft Graph):
+  add_event / event / event_copy / events_for / event_by_transaction / change_event / cancel_event / respond /
+  next_meeting      ·      add_mail / mail_copy / mailbox / mark_read / outbound
+One row per meeting (events) and one per person in it (event_people: their answer and the id of their own copy; in
+Outlook every attendee has a copy with its own id). One row per mail (mail, mail_to) and one per mailbox it sits in
+(mail_box: the sender's Sent Items, each inside recipient's Inbox). Mail to anyone who isn't a person of the company
+is never delivered: it goes to the simulator-only `outbound` log (tests prove it stays empty).
+
 Message ids are numbers that grow, like Teams ids (milliseconds since 1970).
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import sqlite3
 import time
+import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 6  # simulator data can always be rebuilt: a new version simply starts from the start set
+SCHEMA_VERSION = 7  # simulator data can always be rebuilt: a new version simply starts from the start set
 
 SCHEMA = [
     """CREATE TABLE people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, is_bot INTEGER NOT NULL DEFAULT 0,
@@ -63,9 +74,36 @@ SCHEMA = [
     # what each person last sent through Teams' 👍/👎 on a bot answer (Teams shows their choice again)
     """CREATE TABLE feedback_votes (message_id TEXT NOT NULL, person_id TEXT NOT NULL, reaction TEXT NOT NULL,
         text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (message_id, person_id))""",
+    # ---- Outlook: meetings (times are UTC ISO like messages; body = the invite's HTML)
+    """CREATE TABLE events (id TEXT PRIMARY KEY, ical_uid TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,
+        start_at TEXT NOT NULL, end_at TEXT NOT NULL, organizer TEXT NOT NULL,
+        online INTEGER NOT NULL DEFAULT 0, chat_id TEXT, join_url TEXT,  -- a Teams meeting: its meeting chat + link
+        location TEXT NOT NULL DEFAULT '', show_as TEXT NOT NULL DEFAULT 'busy',
+        sensitivity TEXT NOT NULL DEFAULT 'normal', all_day INTEGER NOT NULL DEFAULT 0,
+        cancelled INTEGER NOT NULL DEFAULT 0,
+        series TEXT,                    -- the occurrences of one weekly meeting share it (Graph's seriesMasterId)
+        transaction_id TEXT,            -- the creator's key: the same key again gives the same meeting
+        categories TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, modified_at TEXT NOT NULL)""",
+    # everyone in a meeting, the organizer too. person = the company person (NULL: an outside guest); copy_id = the
+    # id of this person's own copy; response: organizer | none | accepted | tentativelyAccepted | declined
+    """CREATE TABLE event_people (event_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, person TEXT,
+        kind TEXT NOT NULL, response TEXT NOT NULL, response_at TEXT, copy_id TEXT UNIQUE,
+        PRIMARY KEY (event_id, address))""",
+    "CREATE INDEX events_by_time ON events (start_at)",
+    # ---- Outlook: mail
+    """CREATE TABLE mail (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, internet_id TEXT NOT NULL,
+        subject TEXT NOT NULL, body TEXT NOT NULL, sender TEXT NOT NULL, sender_name TEXT NOT NULL,
+        sent_at TEXT NOT NULL, categories TEXT NOT NULL DEFAULT '[]', headers TEXT NOT NULL DEFAULT '[]',
+        meeting_type TEXT, event_id TEXT)""",  # meeting_type: meetingRequest | meetingCancelled (invites)
+    "CREATE TABLE mail_to (mail_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL)",  # to | cc | bcc
+    """CREATE TABLE mail_box (copy_id TEXT PRIMARY KEY, mail_id TEXT NOT NULL, owner TEXT NOT NULL,
+        folder TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0)""",  # folder: inbox | sentitems
+    # simulator only: mail or an invite to someone outside the company. Never delivered anywhere.
+    "CREATE TABLE outbound (mail_id TEXT NOT NULL, address TEXT NOT NULL, at TEXT NOT NULL)",
 ]
 TABLES = ["people", "teams", "team_members", "channels", "channel_members", "chats", "chat_members", "messages",
-          "files", "file_versions", "feedback_votes", "meta"]
+          "files", "file_versions", "feedback_votes", "events", "event_people", "mail", "mail_to", "mail_box",
+          "outbound", "meta"]
 
 
 class NotAllowed(Exception):
@@ -546,3 +584,230 @@ def _iso(ms: int) -> str:
 
 def _ms(iso: str) -> int:
     return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def iso_utc(dt: datetime) -> str:
+    """Any aware time in the one stored format (2026-11-27T05:32:00.000Z)."""
+    return _iso(int(dt.timestamp() * 1000))
+
+
+# ---------------------------------------------------------------- Outlook: calendars and mailboxes
+
+DOMAIN = "thirdwave.example"            # everyone in the company is {person id}@thirdwave.example
+_OUTLOOK_NS = uuid.UUID("0b6f3f0e-5d1c-4c6e-9a0e-7f2d1b3c4a5e")
+ANSWERS = ("accepted", "tentativelyAccepted", "declined")   # what an attendee can answer (no answer = "none")
+
+
+@contextmanager
+def transaction(conn):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def address_of(pid: str) -> str:
+    return f"{pid}@{DOMAIN}"
+
+
+def person_by_address(conn, address: str) -> str | None:
+    """The company person with this mail address (None: outside the company, or nobody by that name)."""
+    a = (address or "").strip().lower()
+    if not a.endswith("@" + DOMAIN):
+        return None
+    row = conn.execute("SELECT id FROM people WHERE id = ? AND is_bot = 0", (a.rsplit("@", 1)[0],)).fetchone()
+    return row[0] if row else None
+
+
+def outlook_id(*parts: str) -> str:
+    """A stable Outlook-looking id ("AAMk…") for one person's copy of a meeting or mail, or a series."""
+    raw = uuid.uuid5(_OUTLOOK_NS, ":".join(parts)).bytes
+    return "AAMk" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def add_event(conn, *, eid: str, subject: str, body: str, start: str, end: str, organizer: str,
+              attendees: list[dict], online: bool = False, chat_id: str | None = None, join_url: str | None = None,
+              location: str = "", show_as: str = "busy", sensitivity: str = "normal", series: str | None = None,
+              transaction_id: str | None = None, categories: list[str] = (), created_at: str | None = None,
+              cancelled: bool = False) -> str:
+    """A meeting in the organizer's calendar and a copy in each attendee's (no transaction of its own: the world
+    loader and outlook.py wrap it). attendees (not the organizer): [{address, name?, kind?, response?}]."""
+    at = created_at or _now()
+    ical = "040000008200E00074C5B7101A82E00800000000" + uuid.uuid5(_OUTLOOK_NS, f"ical:{eid}").hex.upper()
+    conn.execute(
+        """INSERT INTO events (id, ical_uid, subject, body, start_at, end_at, organizer, online, chat_id, join_url,
+                               location, show_as, sensitivity, cancelled, series, transaction_id, categories,
+                               created_at, modified_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (eid, ical, subject, body, start, end, organizer, int(online), chat_id, join_url, location, show_as,
+         sensitivity, int(cancelled), series, transaction_id, json.dumps(list(categories)), at, at))
+    rows = [{"address": address_of(organizer), "kind": "organizer", "response": "organizer"},
+            *[{"kind": "required", "response": "none", **a} for a in attendees]]
+    for a in rows:
+        address = a["address"].strip().lower()
+        pid = person_by_address(conn, address)
+        name = person(conn, pid)["name"] if pid else (a.get("name") or address)
+        conn.execute("INSERT OR IGNORE INTO event_people VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (eid, address, name, pid, a["kind"], a["response"], at if a["response"] != "none" else None,
+                      outlook_id("event", eid, pid) if pid else None))
+    return eid
+
+
+def event(conn, eid: str) -> dict:
+    row = conn.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone()
+    if not row:
+        raise NotFound(f"no meeting {eid!r}")
+    d = dict(row)
+    d["categories"] = json.loads(d["categories"])
+    d["people"] = [dict(r) for r in conn.execute("SELECT * FROM event_people WHERE event_id = ? ORDER BY rowid", (eid,))]
+    return d
+
+
+def event_copy(conn, copy_id: str) -> tuple[dict, str]:
+    """(the meeting, whose copy it is) for the id of one person's copy."""
+    row = conn.execute("SELECT event_id, person FROM event_people WHERE copy_id = ?", (copy_id,)).fetchone()
+    if not row:
+        raise NotFound(f"no meeting {copy_id!r}")
+    return event(conn, row[0]), row[1]
+
+
+def events_for(conn, pid: str, start: str, end: str) -> list[dict]:
+    """The meetings in this person's calendar that overlap [start, end) (UTC ISO), earliest first."""
+    ids = [r[0] for r in conn.execute(
+        """SELECT e.id FROM events e JOIN event_people p ON p.event_id = e.id
+           WHERE p.person = ? AND e.start_at < ? AND e.end_at > ? ORDER BY e.start_at, e.id""", (pid, end, start))]
+    return [event(conn, i) for i in ids]
+
+
+def event_by_transaction(conn, organizer: str, transaction_id: str) -> str | None:
+    row = conn.execute("SELECT id FROM events WHERE organizer = ? AND transaction_id = ?",
+                       (organizer, transaction_id)).fetchone()
+    return row[0] if row else None
+
+
+def change_event(conn, eid: str, **changes) -> dict:
+    """The organizer changed the meeting (subject, body, start_at, end_at, location). A new time asks everyone
+    again: their answers go back to "none", like Outlook."""
+    allowed = {"subject", "body", "start_at", "end_at", "location"}
+    if set(changes) - allowed:
+        raise NotAllowed(f"can't change {sorted(set(changes) - allowed)}")
+    old = event(conn, eid)
+    for key, value in changes.items():
+        conn.execute(f"UPDATE events SET {key} = ? WHERE id = ?", (value, eid))
+    conn.execute("UPDATE events SET modified_at = ? WHERE id = ?", (_now(), eid))
+    if any(changes.get(k, old[k]) != old[k] for k in ("start_at", "end_at")):
+        conn.execute("UPDATE event_people SET response = 'none', response_at = NULL "
+                     "WHERE event_id = ? AND kind != 'organizer'", (eid,))
+    return event(conn, eid)
+
+
+def cancel_event(conn, eid: str) -> dict:
+    conn.execute("UPDATE events SET cancelled = 1, modified_at = ? WHERE id = ?", (_now(), eid))
+    return event(conn, eid)
+
+
+def respond(conn, eid: str, pid: str, answer: str) -> dict:
+    """An attendee accepts, tentatively accepts or declines."""
+    if answer not in ANSWERS:
+        raise NotAllowed(f"answer must be one of {ANSWERS}")
+    row = conn.execute("SELECT kind FROM event_people WHERE event_id = ? AND person = ?", (eid, pid)).fetchone()
+    if not row:
+        raise NotFound(f"{pid} is not invited to {eid}")
+    if row[0] == "organizer":
+        raise NotAllowed("the organizer doesn't answer their own meeting")
+    conn.execute("UPDATE event_people SET response = ?, response_at = ? WHERE event_id = ? AND person = ?",
+                 (answer, _now(), eid, pid))
+    return event(conn, eid)
+
+
+def next_meeting(conn, pid: str, after: str) -> dict | None:
+    """This person's next meeting with someone else that starts after `after` (not cancelled, not declined)."""
+    row = conn.execute(
+        """SELECT e.id FROM events e JOIN event_people p ON p.event_id = e.id
+           WHERE p.person = ? AND p.response != 'declined' AND e.cancelled = 0 AND e.all_day = 0 AND e.start_at > ?
+             AND (SELECT COUNT(*) FROM event_people q WHERE q.event_id = e.id) >= 2
+           ORDER BY e.start_at LIMIT 1""", (pid, after)).fetchone()
+    return event(conn, row[0]) if row else None
+
+
+def add_mail(conn, *, sender: str, sender_name: str, subject: str, body: str, to: list[dict],
+             cc: list[dict] = (), bcc: list[dict] = (), sent_at: str | None = None, mid: str | None = None,
+             conversation_id: str | None = None, categories: list[str] = (), headers: list[dict] = (),
+             meeting_type: str | None = None, event_id: str | None = None, save_sent: bool = True) -> str:
+    """One mail as sent (no transaction of its own): a copy in a company sender's Sent Items, one in each company
+    recipient's Inbox. Any other address goes to the outbound log and is never delivered. Recipients: [{address,
+    name?}]. Returns the mail id."""
+    mid = mid or "mail-" + uuid.uuid4().hex
+    at = sent_at or _now()
+    conn.execute("INSERT INTO mail VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (mid, conversation_id or outlook_id("conversation", mid), f"<{uuid.uuid5(_OUTLOOK_NS, mid).hex}@{DOMAIN}>",
+                  subject, body, sender.strip().lower(), sender_name, at, json.dumps(list(categories)),
+                  json.dumps(list(headers)), meeting_type, event_id))
+    everyone_to: list[str] = []
+    for kind, rows in (("to", to), ("cc", cc), ("bcc", bcc)):
+        for r in rows:
+            address = r["address"].strip().lower()
+            pid = person_by_address(conn, address)
+            conn.execute("INSERT INTO mail_to VALUES (?, ?, ?, ?)",
+                         (mid, address, person(conn, pid)["name"] if pid else (r.get("name") or address), kind))
+            if address not in everyone_to:
+                everyone_to.append(address)
+    sender_pid = person_by_address(conn, sender)
+    if sender_pid and save_sent:
+        conn.execute("INSERT INTO mail_box VALUES (?, ?, ?, 'sentitems', 1)",
+                     (outlook_id("mail", mid, sender_pid, "sent"), mid, sender_pid))
+    for address in everyone_to:
+        pid = person_by_address(conn, address)
+        if pid:
+            conn.execute("INSERT OR IGNORE INTO mail_box VALUES (?, ?, ?, 'inbox', 0)",
+                         (outlook_id("mail", mid, pid, "inbox"), mid, pid))
+        else:
+            conn.execute("INSERT INTO outbound VALUES (?, ?, ?)", (mid, address, at))
+    return mid
+
+
+def mail_copy(conn, copy_id: str) -> dict:
+    """One mailbox's copy of a mail: the mail, its recipients, owner, folder, is_read (bcc only in the sender's)."""
+    row = conn.execute("SELECT * FROM mail_box WHERE copy_id = ?", (copy_id,)).fetchone()
+    if not row:
+        raise NotFound(f"no message {copy_id!r}")
+    m = dict(conn.execute("SELECT * FROM mail WHERE id = ?", (row["mail_id"],)).fetchone())
+    m["categories"], m["headers"] = json.loads(m["categories"]), json.loads(m["headers"])
+    rec = [dict(r) for r in conn.execute("SELECT address, name, kind FROM mail_to WHERE mail_id = ? ORDER BY rowid",
+                                         (m["id"],))]
+    for kind in ("to", "cc", "bcc"):
+        m[kind] = [{"address": r["address"], "name": r["name"]} for r in rec if r["kind"] == kind]
+    if row["folder"] != "sentitems":
+        m["bcc"] = []
+    return {**m, "copy_id": copy_id, "owner": row["owner"], "folder": row["folder"], "is_read": bool(row["is_read"])}
+
+
+def mailbox(conn, pid: str, folder: str) -> list[dict]:
+    """A folder (inbox | sentitems) of this person's mailbox, newest first."""
+    ids = [r[0] for r in conn.execute(
+        """SELECT b.copy_id FROM mail_box b JOIN mail m ON m.id = b.mail_id WHERE b.owner = ? AND b.folder = ?
+           ORDER BY m.sent_at DESC, b.copy_id""", (pid, folder))]
+    return [mail_copy(conn, i) for i in ids]
+
+
+def mail_owners(conn, mid: str) -> list[str]:
+    """Whose mailboxes hold this mail."""
+    return [r[0] for r in conn.execute("SELECT DISTINCT owner FROM mail_box WHERE mail_id = ?", (mid,))]
+
+
+def mark_read(conn, copy_id: str, read: bool = True) -> None:
+    conn.execute("UPDATE mail_box SET is_read = ? WHERE copy_id = ?", (int(read), copy_id))
+
+
+def mark_mail_read(conn, mid: str) -> None:
+    """Every copy of this mail has been read (the world's older mail)."""
+    conn.execute("UPDATE mail_box SET is_read = 1 WHERE mail_id = ?", (mid,))
+
+
+def outbound(conn) -> list[dict]:
+    """Every address outside the company something was sent to (simulator only; it should stay empty)."""
+    return [dict(r) for r in conn.execute(
+        "SELECT o.mail_id, o.address, o.at, m.subject FROM outbound o JOIN mail m ON m.id = o.mail_id ORDER BY o.at")]

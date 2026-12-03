@@ -1,5 +1,7 @@
-// UI design mock-ups: developer tools (Karthi only): Search tester and Run viewer. Static data.
-import { useState } from "react";
+// Developer tools. Mock-ups (Karthi only): Search tester and Run viewer, static data.
+// Live: the simulator bar's "Mail sent outside: N" counter (mail the simulator held back because it was addressed
+// outside the company; it should stay 0).
+import { useEffect, useState } from "react";
 import {
   Badge,
   Button,
@@ -26,6 +28,23 @@ import {
   Search20Regular,
 } from "@fluentui/react-icons";
 import { personName } from "./ui";
+import { api, useLive } from "./api";
+
+/** Simulator bar: how many mails went to addresses outside the company (never delivered). Red when not 0. */
+export function OutboundCounter({ real, className }: { real: boolean; className?: string }) {
+  const [out, setOut] = useState<{ count: number; items: { address: string; subject: string; at: string }[] } | null>(null);
+  const load = () => { if (real) api.outbound().then(setOut).catch(() => setOut(null)); };
+  useEffect(load, [real]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLive((e) => { if (e.type === "outbound" || e.type === "reset" || e.type === "connected") load(); }, real);
+  if (!real || !out) return null;
+  const list = out.items.slice(-5).map((i) => `${i.address}: ${i.subject}`).join("\n");
+  return (
+    <span className={className} data-testid="outbound-count" title={out.count ? `Held back (never delivered):\n${list}` : "No mail was addressed outside the company"}
+      style={{ padding: "0 8px", fontWeight: out.count ? 700 : undefined, color: out.count ? "#ffb4b4" : undefined }}>
+      Mail sent outside: {out.count}
+    </span>
+  );
+}
 
 const useStyles = makeStyles({
   card: { backgroundColor: tokens.colorNeutralBackground1, borderRadius: tokens.borderRadiusXLarge, boxShadow: tokens.shadow4, padding: "20px 22px", marginBottom: "18px" },
