@@ -82,6 +82,19 @@ def _plans(text: str, results: list[dict], body: dict) -> dict | None:
     return None
 
 
+def _mail(name: str, text: str, results: list[dict], body: dict) -> dict | None:
+    """Step 9c: "email <Name> <what>" -> send_email (the approval card); after the click: say what happened."""
+    m = re.search(r"^(?:@max\s*)?email (\w+) (.+?)[.?!]?$", text, re.I)
+    if not m or body.get("tool_choice") == "none":
+        return None
+    if results:
+        last = results[-1]["content"]
+        return {"content": f"{last.split(' Tell')[0].split(' Say')[0].split(' Acknowledge')[0]}\nSTATUS: answered"}
+    who, what = m.group(1).capitalize(), m.group(2)
+    return _call("send_email", {"to": [who], "subject": what[:60].capitalize(),
+                                "body": f"Hi {who},\n\nJust so you know: {what}.\n\nBest,\n{name}"})
+
+
 def reply(body: dict) -> dict:
     messages, tools = body.get("messages", []), body.get("tools") or []
     if not tools:                                            # a helper step
@@ -134,6 +147,9 @@ def reply(body: dict) -> dict:
         return {"content": None, "tool_calls": [{"id": f"call_{int(time.time() * 1000)}", "type": "function",
                                                  "function": {"name": "post_message", "arguments": json.dumps(
                                                      {"text": note, "place": place})}}]}
+    mail = _mail(name, text, results, body)                   # Step 9c: an email in the asker's name
+    if mail is not None:
+        return mail
     plans = _plans(text, results, body)                       # Step 8: decisions and plans
     if plans is not None:
         return plans

@@ -304,6 +304,50 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
         _drop_decisions(knowledge.conn, ids)
         return {"removed": len(ids)}
 
+    @web.post("/mail/try")
+    async def mail_try(request: Request):
+        """Step 9c, the mail test (tests/mail_quality.py): a request to Max as a person, in their 1:1 chat (place
+        "personal") or in a channel thread / group chat (a place key), paid from the weekly test budget; nothing is
+        posted and nothing is ever sent (an email card is never approved here). Returns the answer, the email card's
+        frozen copy if one was made (pending), the tools used (trail)."""
+        body = await request.json()
+        conn = knowledge.conn
+        user, text = str(body.get("user") or ""), str(body.get("text") or "").strip()
+        where = str(body.get("place") or "personal")
+        mid = f"mail-test-{uuid.uuid4().hex}"
+        name = str(body.get("name") or "")
+        if not user or not text:
+            return JSONResponse({"error": "user and text are required"}, status_code=400)
+        if where == "personal":
+            inc = Incoming(id=mid, text=text, conversation_id=f"test:{mid}", conversation_type="personal",
+                           asker_id=user, asker_name=name)
+        else:
+            p = kn.place(conn, where)
+            if p is None:
+                return JSONResponse({"error": f"unknown place {where}"}, status_code=400)
+            if p["kind"] == "channel":
+                words = str(body.get("thread_with") or "").lower()
+                root = next((m["id"] for m in kn.messages_in(conn, p["key"]) if not m.get("replyToId") and words and
+                             words in str((m.get("body") or {}).get("content", "")).lower()), mid)
+                inc = Incoming(id=mid, text=text, conversation_id=f"{p['graph_id']};messageid={root}",
+                               conversation_type="channel", asker_id=user, asker_name=name, team_id=p["team_id"],
+                               channel_id=p["graph_id"], thread_root=root)
+            else:
+                inc = Incoming(id=mid, text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
+                               asker_id=user, asker_name=name)
+        rid = await answers.take(inc, CaptureOut(), test=True)
+        run = await answers.finished(rid)
+        paused = rs.paused(conn, rid) or {}
+        pending = paused.get("pending") if (paused.get("pending") or {}).get("card_kind") == "email" else None
+        out = {"answer": run["answer"], "state": run["state"], "pending": pending, "trail": rs.trail(conn, rid),
+               "cost_usd": run["cost_usd"]}
+        if run["state"] == "waiting_approval":                    # never approved here: the card ends, the run too
+            from max.store import cards as cs
+            for c in cs.for_run(conn, rid, "email"):
+                cs.expire(conn, c["id"])
+            rs.finish(conn, rid, state="done", status="answered", answer="(mail test: not sent)")
+        return out
+
     @web.post("/agent/ask")
     async def agent_ask(request: Request):
         """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an
