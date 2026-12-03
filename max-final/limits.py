@@ -228,6 +228,8 @@ class Mail(_Section):
     company_domains: list[str] = Field(min_length=1)
     allowed_link_hosts: list[str]
     footer: str = Field(max_length=200)
+    read_max_messages: int = Field(ge=1, le=50)      # Step 9c: reading your own mail
+    read_body_chars: int = Field(ge=200, le=20000)
 
     @field_validator("company_domains", "allowed_link_hosts")
     @classmethod

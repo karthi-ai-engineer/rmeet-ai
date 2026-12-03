@@ -130,6 +130,8 @@ max_body_chars = 5000            # longest email text
 company_domains = ["thirdwave.example"]   # addresses must be on one of these (exactly) and in the company directory
 allowed_link_hosts = ["thirdwave.sharepoint.com", "teams.microsoft.com"]   # links in an email may only go here
 footer = "Written with Max"      # the small last line of every email, after the asker's name
+read_max_messages = 5            # reading your own mail ("what did Daniel send me?"): newest this many emails
+read_body_chars = 2000           # ... and at most this much of each email's text
 
 [briefs]
 # The short brief card in the meeting chat before a Teams meeting (Step 9)

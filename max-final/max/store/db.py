@@ -430,6 +430,27 @@ MIGRATIONS: list[list[str]] = [
             PRIMARY KEY (person, kind)
         )""",
     ],
+    # Step 9c: emails sent in the asker's name (max/store/mail.py): the daily limits and the "done once" key.
+    # No email text is kept, only a hash of the body.
+    [
+        """CREATE TABLE sent_mail (
+            key        TEXT PRIMARY KEY,             -- the done-once key (also the email's X-Max-Id header)
+            run_id     TEXT,
+            card_id    TEXT,
+            asker      TEXT NOT NULL,                -- AAD id: the email went out in their name
+            asker_name TEXT NOT NULL DEFAULT '',
+            to_addrs   TEXT NOT NULL,                -- JSON lists of addresses
+            cc_addrs   TEXT NOT NULL DEFAULT '[]',
+            subject    TEXT NOT NULL,
+            body_hash  TEXT NOT NULL,
+            reply_to   TEXT,                         -- a reply: the message id in the asker's mailbox
+            state      TEXT NOT NULL,                -- sending | sent | failed | unclear
+            error      TEXT NOT NULL DEFAULT '',
+            day        TEXT NOT NULL,                -- team-time day, YYYY-MM-DD (the per-day limits)
+            at         TEXT NOT NULL
+        )""",
+        "CREATE INDEX sent_mail_day ON sent_mail (day, asker)",
+    ],
 ]
 
 
