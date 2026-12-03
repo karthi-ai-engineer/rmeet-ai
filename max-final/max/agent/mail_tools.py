@@ -50,21 +50,37 @@ def _ctx(run: Run) -> MailContext:
 
 # ---------------------------------------------------------------- "did the person ask for an email?"
 
+# a sentence that starts like this is a question about mail, never a request for one
+_QUESTION = re.compile(
+    r"^(?:did|does|do|has|have|had|is|are|was|were|any|anything|who|whom|whose|what|whats|which|when|where|why|"
+    r"how)\b", re.I)
+# polite openings before the request itself ("can you email…?" is a request, not a question)
+_POLITE = re.compile(r"^(?:(?:please|pls|kindly|ok|okay|hey|hi|max|can you|could you|would you|will you|can u)"
+                     r"\b[\s,:]*)+", re.I)
+# the request: at the start of a sentence, or after "and" / "then" / "also" ("check it and then email Omar")
 _ASKS = re.compile(
-    r"\b(?:reply|replies|respond|forward|write back)\b"
-    r"|\banswer (?:him|her|them|it)\b"
-    r"|\b(?:send|write|draft|answer)\b[^.?!\n]{0,40}?\b(?:e-?mail|mail|reply)\b"
-    r"|\bby e-?mail\b"
-    r"|(?:^|[.!?;]\s*|\b(?:please|pls|can you|could you|would you|will you|to|and|then|also)\s+)e-?mail\b",
+    r"(?:^|\b(?:and|then|also|so)\s+)(?:please\s+)?(?:"
+    r"e-?mail\b(?!s)"                                                    # email Praga …
+    r"|(?:reply|respond|write back)\b"                                   # reply to Daniel …
+    r"|write to\b"                                                       # write to Lena …
+    r"|forward\b[^.?!\n]{0,60}?\bto\b"                                   # forward it to Rachitaa
+    r"|answer\b(?:\s+(?:him|her|them|it)\b|[^.?!\n]{0,40}?\be-?mail\b)"  # answer Daniel's email: …
+    r"|(?:send|write|draft)\b[^.?!\n]{0,40}?\b(?:e-?mail|mail|reply)\b"  # send Praga an email …
+    r"|[^.?!\n]{0,60}?\bby e-?mail\b)",                                  # let Praga know by email
     re.I)
 
 
 def asks_for_email(text: str) -> bool:
-    """The person's OWN message asks Max to write an email ("email Praga…", "reply to Daniel", "send Rachitaa an
-    email…", "forward it to…"). A question about mail ("what did Daniel email me?", "what did Lisa send me?") does
-    not. Used after read_my_mail in the same run: a read email can never start a send by itself."""
+    """The person's OWN message asks Max to write an email: a request ("email Praga…", "send Rachitaa an email…",
+    "reply to Daniel…", "write to Lena", "forward it to…"), also a polite one ("can you email…?"). A question about
+    mail never does ("did Daniel reply to me?", "any replies from Lisa?", "show me emails to forward", "what did Lisa
+    send me?"). Used after read_my_mail in the same run: a read email can never start a send by itself."""
     t = re.sub(r"^\s*@?max\b[\s,:]*", "", text or "", flags=re.I).strip()
-    return bool(_ASKS.search(t))
+    for sentence in re.split(r"[.!?;\n]+", t):
+        s = _POLITE.sub("", sentence.strip()).replace("’", "'").strip()
+        if s and not _QUESTION.match(s.replace("'", "")) and _ASKS.search(s):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- the email's text

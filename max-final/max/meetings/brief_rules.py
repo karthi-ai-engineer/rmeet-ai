@@ -24,6 +24,10 @@ from urllib.parse import unquote
 from max.clock import utc
 from max.meetings.times import graph_time
 
+# Outlook sensitivities that make an event private: Max keeps only its busy time, never briefs or lists it, never
+# shows its title (the one place this is decided; calendar.py, digest.py and the meeting cards use it)
+PRIVATE = frozenset({"private", "personal", "confidential"})
+
 REASONS = {
     "ok": "the brief goes out now",
     "off": "meeting briefs are turned off",
@@ -77,7 +81,7 @@ def should_brief(event_json: dict, now: datetime, settings, company_domains, opt
     if not (e.get("isOnlineMeeting") and e.get("onlineMeetingProvider") == "teamsForBusiness"
             and meeting_chat_id(online.get("joinUrl"))):
         return False, "not_teams"
-    if (e.get("sensitivity") or "normal").lower() in ("private", "personal"):
+    if (e.get("sensitivity") or "normal").lower() in PRIVATE:
         return False, "private"
     if e.get("isAllDay"):
         return False, "all_day"

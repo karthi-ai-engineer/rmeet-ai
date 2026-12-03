@@ -71,6 +71,11 @@ def set_cancelled(conn, ical_uid: str) -> None:
     conn.execute("UPDATE meetings SET cancelled = 1, updated_at = ? WHERE ical_uid = ?", (_now(), ical_uid))
 
 
+def set_chat(conn, key: str, chat_id: str) -> None:
+    """The meeting chat as the event read just now names it (the brief goes where its audience was checked)."""
+    conn.execute("UPDATE meetings SET chat_id = ?, updated_at = ? WHERE key = ?", (chat_id, _now(), key))
+
+
 def starting(conn, after: str, until: str) -> list[dict]:
     """Meetings that start after `after` and at or before `until`, not gone, earliest first."""
     return [_row(r) for r in conn.execute(

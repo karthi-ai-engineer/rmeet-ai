@@ -4,7 +4,9 @@ email"). Plain Adaptive Card JSON like max/teams/cards.py. The card IS the email
 text (with the sign-off and the "Written with Max" line) are what "Approve and send" sends.
 
 - email: "Send this email?" + Approve and send / Edit / Deny (only the asker sees the buttons). Edit: the same card
-  with fields (to, cc, subject, the text); every check runs again on the new copy.
+  with fields (to, cc, subject, the text) and "Check the new copy": every check runs again and the new copy is shown
+  frozen; only Approve and send on that copy (its number is on the button) sends it. A reply says the earlier email is
+  quoted below it.
 - after: "✅ Handed to Outlook" (never "Delivered": Outlook still delivers it), "Not sent" (denied, or approved but
   refused), "Not sure it was sent" (no clear answer from Outlook: never retried by itself).
 """
@@ -12,6 +14,8 @@ text (with the sign-off and the "Written with Max" line) are what "Approve and s
 from __future__ import annotations
 
 from max.teams.cards import _button, _card, _text
+
+QUOTED = "The earlier email is quoted below your reply (Outlook adds it)."
 
 
 def _people(people: list[dict]) -> str:
@@ -61,12 +65,16 @@ def email(card_id: str, d: dict, *, personal: bool = False, editing: bool = Fals
                      "isMultiline": True, "maxLength": 20000})
         body.append(_text(f"Max adds at the end: {d['footer_text'].strip().replace(chr(10), ' ')}", isSubtle=True,
                           size="Small"))
+        if reply:
+            body.append(_text(QUOTED, isSubtle=True, size="Small", spacing="None"))
     else:
         body.append(_facts(d))
         if reply:
             body.append(_text(f"In reply to: {d.get('reply_subject', '')}", isSubtle=True, size="Small",
                               spacing="None"))
         body.append({"type": "Container", "style": "emphasis", "items": [_text(d["body"] + d["footer_text"])]})
+        if reply:
+            body.append(_text(QUOTED, isSubtle=True, size="Small", spacing="None"))
     src = _sources(d)
     if src:
         body.append(_text(f"Sources: {src}", isSubtle=True, size="Small"))
@@ -74,11 +82,12 @@ def email(card_id: str, d: dict, *, personal: bool = False, editing: bool = Fals
                       isSubtle=True, size="Small"))
     if not personal:
         actions = None
-    elif editing:
-        actions = [_button("Approve and send", "approve", card_id, primary=True), _button("Cancel", "view", card_id)]
+    elif editing:     # an edit is never sent at once: the new copy is shown first, then Approve and send
+        actions = [_button("Check the new copy", "save", card_id, primary=True), _button("Cancel", "view", card_id)]
     else:
-        actions = [_button("Approve and send", "approve", card_id, primary=True), _button("Edit", "edit", card_id),
-                   _button("Deny", "deny", card_id)]
+        approve = _button("Approve and send", "approve", card_id, primary=True)
+        approve["data"]["copy"] = str(d.get("copy", 0))     # which copy was approved (an older one never sends)
+        actions = [approve, _button("Edit", "edit", card_id), _button("Deny", "deny", card_id)]
     return _card(body, actions, card_id=card_id, mris=mris)
 
 

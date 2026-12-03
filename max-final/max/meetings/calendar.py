@@ -4,15 +4,18 @@ kept up to date the way Step 4 keeps messages:
 
   - Graph change notes on each team member's calendar (/users/{id}/events: created, updated, deleted; ids only),
     each note answered by reading that one event again;
-  - a full catch-up with calendarView (the last 30 days and the next 14) at start, after a "missed" note, nightly,
-    and when Max's clock (time travel) moves past the window read last.
+  - a full catch-up with calendarView (the last 30 days and the next [briefs] read_ahead_days, at least the digest's
+    coming week + 1) at start, after a "missed" note, nightly, and when Max's clock (time travel) moves past the
+    window read last.
 
 Whose copy: every attendee has their own copy of a meeting (own id, own showAs and seriesMasterId). Max keeps ONE
-copy per meeting, the ORGANIZER's when the organizer is in one of Max's teams (else the first such attendee's), so the
-meeting looks the same on every read. A copy that is deleted (real Graph deletes the organizer's copy when they
-cancel) or says isCancelled marks the meeting gone: it is never briefed or listed.
+copy per meeting, the ORGANIZER's when the organizer is in one of Max's teams (else the first such attendee's who
+still has a copy), so the meeting looks the same on every read. The organizer's copy deleted (real Graph deletes it
+when they cancel) or a copy that says isCancelled marks the meeting cancelled: it is never briefed or listed. An
+attendee deleting their OWN copy only drops that copy: another attendee's copy is kept instead (none left: gone).
 
-Private events: only the busy time is kept, never the title, the invite or the people.
+Private events (sensitivity private, personal or confidential: brief_rules.PRIVATE): only the busy time is kept, never
+the title, the invite or the people.
 
   cal = Calendar(knowledge, notify_url="http://127.0.0.1:3978/graph/notify/calendar", clock=jobs.clock)
   await cal.run()                      # catch up, subscribe, then work off notes, renew, nightly (background task)
@@ -23,24 +26,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote
 
 from max import clock as mclock
-from max.clock import Clock, iso
+from max.clock import Clock, iso, parse
 from max.graph.client import GraphError, path
 from max.mail.text import html_to_text
-from max.meetings.brief_rules import meeting_chat_id
+from max.meetings.brief_rules import PRIVATE, meeting_chat_id
 from max.meetings.times import graph_time
 from max.store import knowledge as kn
 from max.store import meetings as ms
 
 log = logging.getLogger("max.calendar")
 
-READ_BACK_DAYS = 30      # the catch-up reads this far back (the previous meeting of a series)
-READ_AHEAD_DAYS = 14     # ... and this far ahead (briefs, the digest's coming week)
+READ_BACK_DAYS = 30      # the catch-up reads this far back (the previous meeting of a series); ahead: read_ahead()
 SUB_MINUTES = 24 * 60    # how long a calendar subscription is asked for (Outlook allows just under 3 days)
 RENEW_EVERY_S = 6 * 3600
 BATCH_PAUSE_S = 0.5
@@ -83,7 +86,7 @@ def row_from_event(event: dict, owner: str, by_address: dict[str, str]) -> dict:
     """A Graph event (one person's copy) -> a `meetings` row. Private events keep only their busy time."""
     e = event
     start, end = iso(graph_time(e["start"])), iso(graph_time(e["end"]))
-    private = (e.get("sensitivity") or "normal").lower() in ("private", "personal")
+    private = (e.get("sensitivity") or "normal").lower() in PRIVATE
     org = address(e.get("organizer"))
     row = {"key": key_of(e), "ical_uid": e.get("iCalUId") or e["id"], "owner": owner, "copy_id": e["id"],
            "start_at": start, "end_at": end, "cancelled": bool(e.get("isCancelled")),
@@ -146,18 +149,27 @@ class Calendar:
                     out[a.strip().lower()] = u["id"]
         return out
 
+    def read_ahead(self) -> int:
+        """Days the catch-up reads ahead: [briefs] read_ahead_days, at least the digest's coming week + 1 and the
+        brief's lead time (all settings)."""
+        lim = self.k.limits.get()
+        return max(lim.briefs.read_ahead_days, lim.digest.coming_up_days + 1, math.ceil(lim.briefs.lead_min / 1440) + 1)
+
     def _keep(self, event: dict, user: str, by_address: dict, people: set[str], *, from_note: bool) -> str | None:
         """Store this copy if it is the one Max keeps (or, from a note, the first copy Max hears of: the owner's own
-        note follows). Returns the meeting key when stored."""
+        note follows; or the copy Max already keeps). `people`: who may own it (the catch-up passes only those who
+        still have a copy). Returns the meeting key when stored."""
         if event.get("isCancelled") and event.get("iCalUId"):
             ms.set_cancelled(self.conn, event["iCalUId"])
         owner = owner_of(event, by_address, people) or user
         key = key_of(event)
+        before = ms.get(self.conn, key)
         if owner != user:
-            if not from_note or ms.get(self.conn, key) is not None:
+            kept_here = from_note and before is not None and before["owner"] == user and not before["deleted"]
+            if not kept_here and (not from_note or before is not None):
                 return None
         row = row_from_event(event, user, by_address)
-        if ms.get(self.conn, key) and ms.get(self.conn, key)["cancelled"]:
+        if before and before["cancelled"]:
             row["cancelled"] = True                       # an attendee's copy already said so
         self.conn.execute("UPDATE meetings SET deleted = 1 WHERE owner = ? AND copy_id = ? AND key != ?",
                           (user, event["id"], key))       # the same copy at a new time (moved): one row only
@@ -171,22 +183,35 @@ class Calendar:
         async with self.lock:
             log.info("calendar catch-up: %s", why)
             now = self.clock.now()
-            start, end = now - timedelta(days=READ_BACK_DAYS), now + timedelta(days=READ_AHEAD_DAYS)
+            start, end = now - timedelta(days=READ_BACK_DAYS), now + timedelta(days=self.read_ahead())
             people = self.people()
             by_address = await self.by_address() if people else {}
             kept = 0
             q = f"?startDateTime={quote(iso(start))}&endDateTime={quote(iso(end))}&$top=50"
+            calendars: dict[str, list[dict]] = {}
             for user in sorted(people):
                 try:
-                    events = [e async for e in self.graph.all(path("users", user, "calendarView") + q)]
+                    calendars[user] = [e async for e in self.graph.all(path("users", user, "calendarView") + q)]
                 except GraphError as e:
                     log.warning("calendar of %s not read: %s", user, e)
                     self.health["problem"] = f"a calendar could not be read: {e}"
-                    continue
-                keys = {k for e in events if (k := self._keep(e, user, by_address, people, from_note=False))}
-                for gone in ms.keys_of_owner_between(self.conn, user, iso(start), iso(end)) - keys:
+            holders: dict[str, set[str]] = {}            # meeting -> who still has a copy (only they may own it)
+            for user, events in calendars.items():
+                for e in events:
+                    holders.setdefault(key_of(e), set()).add(user)
+            stored: dict[str, set[str]] = {}
+            for user, events in calendars.items():
+                stored[user] = set()
+                for e in events:
+                    org = by_address.get(address(e.get("organizer")))
+                    if org != user and org in calendars and org not in holders[key_of(e)]:
+                        continue                         # the organizer's own copy is gone (they cancelled it)
+                    if k := self._keep(e, user, by_address, holders[key_of(e)], from_note=False):
+                        stored[user].add(k)
+            for user in calendars:                       # after every copy is stored: an owner may have changed
+                for gone in ms.keys_of_owner_between(self.conn, user, iso(start), iso(end)) - stored[user]:
                     ms.set_gone(self.conn, gone)
-                kept += len(keys)
+                kept += len(stored[user])
             ms.purge(self.conn, iso(start))
             self.window = (start, end)
             self.health.update(catch_ups=self.health["catch_ups"] + 1, last_catch_up=iso(now))
@@ -258,8 +283,32 @@ class Calendar:
                 self._keep(event, user, by_address, people, from_note=True)
                 return
         row = ms.by_copy(self.conn, user, copy)          # deleted (the organizer cancelled it, or it was removed)
-        if row is not None:
+        if row is None or row["deleted"]:
+            return
+        if (row.get("raw") or {}).get("isOrganizer"):    # the organizer's copy: cancelled for everyone
             ms.set_gone(self.conn, row["key"], cancelled=True)
+            return
+        if not await self._other_copy(row, user, people, by_address):   # an attendee removed only their own copy
+            ms.set_gone(self.conn, row["key"])           # nobody in Max's teams has it any more (not cancelled)
+
+    async def _other_copy(self, row: dict, user: str, people: set[str], by_address: dict) -> bool:
+        """Keep another attendee's copy of this meeting instead of `user`'s (deleted). True when one was found."""
+        others = sorted(p["aad"] for p in row.get("people") or [] if p.get("aad") in people and p["aad"] != user)
+        start, end = parse(row["start_at"]), parse(row["end_at"])
+        q = f"?startDateTime={quote(iso(start))}&endDateTime={quote(iso(end))}&$top=50"
+        for other in others:
+            try:
+                events = [e async for e in self.graph.all(path("users", other, "calendarView") + q)]
+            except GraphError as e:
+                log.warning("calendar of %s not read: %s", other, e)
+                continue
+            for e in events:
+                if key_of(e) == row["key"]:
+                    new = row_from_event(e, other, by_address)
+                    new["cancelled"] = new["cancelled"] or bool(row["cancelled"])
+                    ms.upsert(self.conn, new)
+                    return True
+        return False
 
     async def worker(self) -> None:
         while True:

@@ -133,6 +133,7 @@ allowed_link_hosts = ["thirdwave.sharepoint.com", "teams.microsoft.com"]   # lin
 footer = "Written with Max"      # the small last line of every email, after the asker's name
 read_max_messages = 5            # reading your own mail ("what did Daniel send me?"): newest this many emails
 read_body_chars = 2000           # ... and at most this much of each email's text
+directory_cache_s = 300          # the company directory is kept this long for the email checks (a name not found: read again)
 
 [briefs]
 # The short brief card in the meeting chat before a Teams meeting (Step 9)
@@ -145,6 +146,7 @@ max_files = 3                    # related files
 agenda_lines = 3                 # the invite's agenda, shortened to at most this many lines
 decision_days = 14               # "decided lately": at least this many days back (and to the series' last meeting)
 task_days = 7                    # open items due up to this many days after the meeting (late / blocked: always)
+read_ahead_days = 14             # Max reads the calendars this far ahead (at least the digest's coming_up_days + 1)
 
 [quality]
 # the memory test's pass marks (python run.py memory-quality); any model must reach them

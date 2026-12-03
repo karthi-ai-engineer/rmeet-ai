@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
+from limits import LimitsStore
 from max.meetings.brief_rules import agenda_ok
 from teams_sim.cloud.bot_connector import guid
 from world import model
@@ -36,8 +37,6 @@ from world.dates import Clock
 SIM = "http://127.0.0.1:5100"
 MAX = "http://127.0.0.1:3978"
 MUST_MARK = 0.9
-DECISION_DAYS = 14                     # max/meetings/briefs.py: the agreed look-back for "decided lately"
-LEAD_MIN, MIN_LEAD_MIN = 15, 5         # [briefs] defaults (the test reads the live settings when it can)
 
 # the decisions the hints name, logged as Max would log them: (event, place name, words in the message, topic, what)
 DECISIONS = [
@@ -123,7 +122,8 @@ def score_brief(s: Score, name: str, res: dict, hint: dict, ids: dict, world: di
     names = {f["id"]: f["name"] for f in world["files"]}
     places = {f["id"]: f["place"] for f in world["files"]}
     events = {e["id"]: e for e in world["events"]}
-    since = min(start - timedelta(minutes=LEAD_MIN) - timedelta(days=DECISION_DAYS), prev_start or start)
+    since = min(start - timedelta(minutes=caps["lead_min"]) - timedelta(days=caps["decision_days"]),
+                prev_start or start)
 
     def shown(item: str) -> bool:
         kind, _, ref = item.partition(":")
@@ -144,7 +144,8 @@ def score_brief(s: Score, name: str, res: dict, hint: dict, ids: dict, world: di
         if place and not people <= model.members(world, place):
             return f"{item} is in {place}, which not every attendee may see"
         if kind == "event" and parse(clock.at(events[ref]["wd"], events[ref]["at"])) < since:
-            return f"{item} was decided before the agreed look-back ({DECISION_DAYS} days / the previous meeting)"
+            return (f"{item} was decided before the agreed look-back ({caps['decision_days']} days / the previous "
+                    "meeting)")
         return ""
 
     for item in hint.get("must") or []:
@@ -171,16 +172,11 @@ def score_brief(s: Score, name: str, res: dict, hint: dict, ids: dict, world: di
 def main() -> None:
     world = model.load()
     clock = Clock(date.today())
-    caps = {"agenda_lines": 3, "max_tasks": 5, "max_decisions": 3, "max_files": 3, "card_max_kb": 20}
-    try:
-        from limits import LimitsStore
-        lim = LimitsStore().get()
-        caps.update(agenda_lines=lim.briefs.agenda_lines, max_tasks=lim.briefs.max_tasks,
-                    max_decisions=lim.briefs.max_decisions, max_files=lim.briefs.max_files,
-                    card_max_kb=lim.plans.card_max_kb)
-        globals().update(LEAD_MIN=lim.briefs.lead_min, MIN_LEAD_MIN=lim.briefs.min_lead_min)
-    except Exception as e:
-        print(f"(settings not read, defaults used: {e})")
+    lim = LimitsStore().get()             # every number from the settings Max runs with (limits.toml + own edits)
+    caps = {"agenda_lines": lim.briefs.agenda_lines, "max_tasks": lim.briefs.max_tasks,
+            "max_decisions": lim.briefs.max_decisions, "max_files": lim.briefs.max_files,
+            "card_max_kb": lim.plans.card_max_kb, "lead_min": lim.briefs.lead_min,
+            "min_lead_min": lim.briefs.min_lead_min, "decision_days": lim.briefs.decision_days}
     s = Score()
     booked: list[str] = []
     cost = 0.0
@@ -209,12 +205,12 @@ def main() -> None:
                             f"expected {hint['expect']}{' (' + hint['why'] + ')' if hint.get('why') else ''}")
                     if hint["expect"] != "send":
                         continue
-                    early = brief_try(c, m["title"], after, iso(start - timedelta(minutes=LEAD_MIN + 1)))
-                    late = brief_try(c, m["title"], after, iso(start - timedelta(minutes=MIN_LEAD_MIN - 2)))
-                    s.check("skips+timing", early.get("skip") == "too_early", f"{name}: nothing {LEAD_MIN + 1} min "
-                            f"before ({early.get('skip')})")
-                    s.check("skips+timing", late.get("skip") == "too_late", f"{name}: nothing {MIN_LEAD_MIN - 2} min "
-                            f"before ({late.get('skip')})")
+                    early = brief_try(c, m["title"], after, iso(start - timedelta(minutes=caps["lead_min"] + 1)))
+                    late = brief_try(c, m["title"], after, iso(start - timedelta(minutes=caps["min_lead_min"] - 2)))
+                    s.check("skips+timing", early.get("skip") == "too_early",
+                            f"{name}: nothing {caps['lead_min'] + 1:g} min before ({early.get('skip')})")
+                    s.check("skips+timing", late.get("skip") == "too_late",
+                            f"{name}: nothing {caps['min_lead_min'] - 2:g} min before ({late.get('skip')})")
                     if sent:
                         people = set(m["people"]) - set(m.get("declined") or [])
                         score_brief(s, name, res, hint, ids, world, people, clock, start, prev_start, caps)

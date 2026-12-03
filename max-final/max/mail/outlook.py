@@ -5,7 +5,7 @@ asked), so app permissions limited to the company's mailboxes and delegated sign
   people = await directory(graph)                                   who an email may go to (max/mail/recipients.py)
   mails = await read(graph, user, folder="inbox", top=5)            the person's own mailbox, newest first
   await send(graph, user, message, key=..., approved_at=...)        ONE try, never retried (SendUnclear: maybe sent)
-  await reply(graph, user, message_id, comment, cc, key=..., approved_at=...)
+  await reply(graph, user, message_id, to=..., comment=..., cc=..., key=..., approved_at=...)   To: always given
   await find_sent(graph, user, key)                                 after an unclear send: is it in Sent Items?
 
 Every email Max sends carries the category "Max" and two headers: X-Max-Id (the done-once key) and
@@ -111,10 +111,12 @@ async def send(graph, user: str, *, to: list[dict], cc: list[dict], subject: str
     await _once(graph, path("users", user, "sendMail"), {"message": message, "saveToSentItems": True})
 
 
-async def reply(graph, user: str, message_id: str, *, comment: str, cc: list[dict], key: str,
+async def reply(graph, user: str, message_id: str, *, to: list[dict], comment: str, cc: list[dict], key: str,
                 approved_at: str) -> None:
-    """A reply to the sender of a message in the person's own mailbox, in its thread (Outlook adds the quote)."""
-    message = {**_marks(key, approved_at), **({"ccRecipients": _recipients(cc)} if cc else {})}
+    """A reply in the thread of a message in the person's own mailbox (Outlook adds the quote). `to` is always sent
+    (the checked sender): never left to the original's Reply-To, which could point anywhere."""
+    message = {**_marks(key, approved_at), "toRecipients": _recipients(to),
+               **({"ccRecipients": _recipients(cc)} if cc else {})}
     await _once(graph, path("users", user, "messages", message_id, "reply"), {"comment": comment, "message": message})
 
 

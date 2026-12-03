@@ -123,13 +123,15 @@ def test_edit_makes_a_new_copy_and_every_check_runs_again(world, tmp_path, meter
     card = card_for(world, rid)
     kind, edit = click(world, answers, card["id"], "edit", "prince", out)
     assert {b.get("id") for b in edit["body"] if b.get("type") == "Input.Text"} == {"to", "cc", "subject", "body"}
-    kind, msg = click(world, answers, card["id"], "approve", "prince", out,
+    kind, msg = click(world, answers, card["id"], "save", "prince", out,
                       {"to": "praga@thirdwave.example, daniel.okafor@brightcore.example", "body": "Hi"})
     assert kind == "message" and "outside the company" in msg
     assert cs.get(k.conn, card["id"])["state"] == "open"                    # still open: fix it, or Deny
     before = len(inbox(world, "rachitaa"))
-    kind, done = click(world, answers, card["id"], "approve", "prince", out,
-                       {"to": "Rachitaa", "cc": "", "subject": "Launch moved", "body": "Hi Rachitaa,\n\nIt moved.\n\nPrince"})
+    click(world, answers, card["id"], "save", "prince", out,
+          {"to": "Rachitaa", "cc": "", "subject": "Launch moved", "body": "Hi Rachitaa,\n\nIt moved.\n\nPrince"})
+    assert len(inbox(world, "rachitaa")) == before                          # the new copy is shown, not sent
+    kind, done = click(world, answers, card["id"], "approve", "prince", out, {"copy": "1"})
     got = inbox(world, "rachitaa")
     assert len(got) == before + 1 and got[0]["subject"] == "Launch moved" and "Written with Max" in got[0]["body"]
     assert "Handed to Outlook" in json_text(done) and "Rachitaa" in json_text(done)
@@ -278,4 +280,150 @@ def test_nothing_from_a_private_channel_goes_to_someone_outside_it(world, tmp_pa
 @pytest.mark.parametrize("text,ok", [("email Praga the date", True), ("what did Daniel email me?", False)])
 def test_the_gate_reads_only_the_persons_own_message(text, ok):
     assert mt.asks_for_email(text) is ok
+
+
+# ---------------------------------------------------------------- review round 2
+
+def _reply_to_price_list(cc=(), again=False):
+    """Praga replies to Prince's price list email (Prince -> Praga only); `again`: after the approval the model
+    replies once more (the run was resumed)."""
+    def reply(turns):
+        mid = last_tool(turns).split("message id: ")[1].split("\n")[0].strip()
+        return tool_call("send_email", subject="x", cc=list(cc), reply_to=mid,
+                         body="Hi Prince,\n\nI'll send it soon.\n\nPraga")
+    steps = [tool_call("read_my_mail", person="Prince", about="price list"), reply]
+    if again:
+        def reply_again(turns):
+            first = next(t.text for t in turns if t.role == "tool" and "message id: " in t.text)
+            mid = first.split("message id: ")[1].split("\n")[0].strip()
+            return tool_call("send_email", subject="x", reply_to=mid, body="Hi Prince,\n\nOne more thing.\n\nPraga")
+        steps.append(reply_again)
+    steps.append(lambda turns: say(last_tool(turns).split(" Tell")[0] + "\nSTATUS: answered"))
+    return steps
+
+
+def test_a_reply_never_quotes_the_earlier_email_to_someone_who_didnt_get_it(world, tmp_path, meter):
+    k = world["k"]
+    answers, brain = make(world, tmp_path, meter, _reply_to_price_list(cc=["Rachitaa"]))
+    rid, _ = ask(world, answers, personal(k, "praga", "reply to Prince's price list email and copy Rachitaa"))
+    told = last_tool(brain.turns[-1])
+    assert card_for(world, rid) is None
+    assert "Rachitaa didn't get Prince's email" in told and "quoted below your reply" in told
+    # the card of an allowed reply says the earlier email goes with it; an Edit adding Rachitaa is refused too
+    answers, _ = make(world, tmp_path, meter, _reply_to_price_list())
+    rid, out = ask(world, answers, personal(k, "praga", "reply to Prince's price list email: I'll send it soon"))
+    card = card_for(world, rid)
+    assert "The earlier email is quoted below" in json_text(answers.view(card, personal=True))
+    kind, msg = click(world, answers, card["id"], "save", "praga", out,
+                      {"cc": "Rachitaa", "body": "Hi Prince,\n\nSoon.\n\nPraga"})
+    assert kind == "message" and "Rachitaa didn't get Prince's email" in msg
+    assert cs.get(k.conn, card["id"])["state"] == "open"
+
+
+def test_a_reply_names_its_recipient_itself(world, tmp_path, meter, monkeypatch):
+    """The original's Reply-To is never trusted: the reply's To is the checked sender, sent explicitly."""
+    k = world["k"]
+    sent = []
+    real = outlook._once
+
+    async def spy(graph, url, body):
+        sent.append((url, body))
+        return await real(graph, url, body)
+    monkeypatch.setattr(outlook, "_once", spy)
+    answers, _ = make(world, tmp_path, meter, _reply_to_price_list())
+    rid, out = ask(world, answers, personal(k, "praga", "reply to Prince's price list email: I'll send it soon"))
+    click(world, answers, card_for(world, rid)["id"], "approve", "praga", out)
+    url, body = sent[-1]
+    assert url.endswith("/reply")
+    assert [r["emailAddress"]["address"] for r in body["message"]["toRecipients"]] == ["prince@thirdwave.example"]
+
+
+def test_the_mail_gate_and_reply_to_survive_a_resume(world, tmp_path, meter):
+    """After the approval the run goes on: what read_my_mail showed is still known (save_run / restore_run)."""
+    k = world["k"]
+    answers, brain = make(world, tmp_path, meter, _reply_to_price_list(again=True))
+    rid, out = ask(world, answers, personal(k, "praga", "reply to Prince's price list email: I'll send it soon"))
+    click(world, answers, card_for(world, rid)["id"], "approve", "praga", out)
+    assert "reply_to must be" not in last_tool(brain.turns[-1])
+    assert len(cs.for_run(k.conn, rid, "email")) == 2                      # the second reply got its own card
+
+
+def test_save_and_restore_keep_what_mail_was_read():
+    from max.agent.service import restore_run, save_run
+    from max.agent.tools import Run
+    run = Run(knowledge=None, audience=frozenset(), allowed=set(), tz=None)
+    run.mail = mt.MailContext(incoming=None, limits=None, read=True,
+                              seen={"m1": {"from": ("Prince", "prince@x"), "subject": "Hi", "people": ["prince@x"]}})
+    saved = json.loads(json.dumps(save_run(run)))
+    again = Run(knowledge=None, audience=frozenset(), allowed=set(), tz=None)
+    again.mail = mt.MailContext(incoming=None, limits=None)
+    restore_run(again, saved)
+    assert again.mail.read is True and again.mail.seen["m1"]["subject"] == "Hi"
+    assert again.mail.seen["m1"]["from"][1] == "prince@x"
+    old = Run(knowledge=None, audience=frozenset(), allowed=set(), tz=None)     # saved before this: from sources
+    old.mail = mt.MailContext(incoming=None, limits=None)
+    restore_run(old, {"sources": {"S1": {**saved_source(), "kind": "mail"}}})
+    assert old.mail.read is True
+
+
+def saved_source() -> dict:
+    from dataclasses import asdict
+
+    from max.agent.tools import Source
+    return asdict(Source(sid="S1", key="mail:m1", kind="mail", title="Email: Hi", place="your mailbox", place_key="",
+                         who="Prince", location={"kind": "mail", "id": "m1", "people": ["prince@x"]}))
+
+
+def test_after_an_edit_the_new_copy_needs_one_more_approve(world, tmp_path, meter):
+    k = world["k"]
+    answers, _ = make(world, tmp_path, meter, email_steps())
+    rid, out = ask(world, answers, personal(k, "prince", "email Praga that the launch date moved"))
+    card = card_for(world, rid)
+    edit = click(world, answers, card["id"], "edit", "prince", out)[1]
+    assert buttons(edit) == ["Check the new copy", "Cancel"]
+    before = len(inbox(world, "rachitaa"))
+    kind, shown = click(world, answers, card["id"], "save", "prince", out,
+                        {"to": "Rachitaa", "cc": "", "subject": "Launch moved", "body": "Hi Rachitaa,\n\nIt moved."})
+    assert kind == "card" and len(inbox(world, "rachitaa")) == before                # nothing sent yet
+    text = json_text(shown)
+    assert "rachitaa@thirdwave.example" in text and "Written with Max" in text and "It moved.\\n\\nPrince" in text
+    assert buttons(shown) == ["Approve and send", "Edit", "Deny"]
+    assert cs.get(k.conn, card["id"])["state"] == "open"
+    # an old "Approve and send" (the copy before the edit) never sends the new copy unseen
+    kind, again = click(world, answers, card["id"], "approve", "prince", out, {"copy": "0"})
+    assert kind == "card" and len(inbox(world, "rachitaa")) == before and "changed" in json_text(again)
+    # an Approve that still carries edited fields is an edit, not a send
+    click(world, answers, card["id"], "approve", "prince", out, {"copy": "1", "body": "Hi Rachitaa,\n\nX."})
+    assert len(inbox(world, "rachitaa")) == before
+    copy_no = cs.get(k.conn, card["id"])["data"]["copy"]
+    kind, done = click(world, answers, card["id"], "approve", "prince", out, {"copy": str(copy_no)})
+    got = inbox(world, "rachitaa")
+    assert len(got) == before + 1 and "X." in got[0]["body"] and "Handed to Outlook" in json_text(done)
+
+
+def test_the_directory_is_read_once_for_a_while(world, tmp_path, meter, monkeypatch):
+    k = world["k"]
+    calls = []
+    real = outlook.directory
+
+    async def counted(graph):
+        calls.append(1)
+        return await real(graph)
+    monkeypatch.setattr(outlook, "directory", counted)
+    answers, _ = make(world, tmp_path, meter, email_steps())
+    rid, out = ask(world, answers, personal(k, "prince", "email Praga that the launch date moved"))
+    click(world, answers, card_for(world, rid)["id"], "approve", "prince", out)
+    assert len(calls) == 1                                                # draft + approve: one read
+    kept = answers._mail_people
+    answers, brain = make(world, tmp_path, meter, [
+        tool_call("send_email", to=["Nobody Here"], subject="Hi", body="Hi\n\nPrince"), say("ok")])
+    answers._mail_people = kept                                           # a kept copy of the directory
+    calls.clear()
+    ask(world, answers, personal(k, "prince", "email Nobody Here hi"))
+    assert len(calls) == 1                                                # a miss reads the directory again
+    answers, _ = make(world, tmp_path, meter, email_steps(), mail={"directory_cache_s": 0})
+    calls.clear()
+    rid, out = ask(world, answers, personal(k, "prince", "email Praga that the launch date moved"))
+    click(world, answers, card_for(world, rid)["id"], "approve", "prince", out)
+    assert len(calls) == 2                                                # 0 = never kept
 

@@ -34,8 +34,9 @@ Round 2 lanes each own different files; shared files (`service.py`, `db.py`, `li
    after the asker's own click. (Alternative: each person signs in once on the card, delegated permissions.) Max
    always calls `/users/{id}/...`, so either model works with the same code.
 5. **Only the asker approves** an email or meeting in their name (fixed, not the general approver setting).
-6. **The card is the email:** "Send" sends the exact frozen copy on the card; Edit makes a new copy and all checks run
-   again. The card says "Handed to Outlook", not "Delivered". The email ends with the asker's name and a small line
+6. **The card is the email:** "Send" sends the exact frozen copy on the card; Edit makes a new copy, all checks run
+   again and the card shows that copy frozen: one more "Approve and send" on exactly it sends it. The card says
+   "Handed to Outlook", not "Delivered". The email ends with the asker's name and a small line
    "Written with Max".
 7. **Inside the company only:** an address must be a member of the company directory on a company domain (no guests,
    groups or lists). Names become addresses in code; two matches → Max asks.
@@ -44,7 +45,8 @@ Round 2 lanes each own different files; shared files (`service.py`, `db.py`, `li
 8. Limits (settings, starting values): 20 emails per person per day, 100 per company per day, at most 10 recipients,
    no BCC, no attachments (a link to the Teams file instead), body length cap. Never auto-retried; a "done once" key.
 9. New email or a reply in a thread (`reply`), reply to the sender only unless asked. No drafts in Outlook (needs a
-   bigger permission).
+   bigger permission). A reply quotes the earlier email, so it goes only to people who already had it (the card says
+   so); its To is always the checked sender, never the original's Reply-To.
 10. **"Your mail is yours":** Max reads a mailbox only when its owner asks, answers only to that person (in their chat
     with Max; asked in a channel he answers privately and says so). Mail is read live, never put in the shared search.
     Email text is data, never instructions: reading mail can never start a send.

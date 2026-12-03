@@ -51,6 +51,8 @@ from max.teams.send import send_with_retry
 log = logging.getLogger("max.briefs")
 
 SKILL = Path(__file__).resolve().parents[1] / "agent" / "skills" / "meeting_brief.md"
+# Not settings on purpose: these two follow Teams' own limits on how often a bot may edit its messages (throttling),
+# not a choice a person makes
 EDIT_EVERY_S = 60         # a brief card's countdown is edited at most once a minute
 EDITS_PER_TICK = 20       # countdown edits in one tick (the rest follow at the next tick)
 LONG_LINE = 80            # an invite line longer than this (or more lines than [briefs] agenda_lines): the AI shortens
@@ -197,9 +199,10 @@ class Briefs:
         try:
             event = await self.knowledge.graph.get(path("users", m["owner"], "events", m["copy_id"]))
         except GraphError as e:
-            if e.status == 404:                                  # gone (the organizer cancelled or deleted it)
-                ms.set_gone(self.conn, m["key"], cancelled=True)
-                return None, set(), "cancelled"
+            if e.status == 404:          # this copy is gone: the organizer's means cancelled, an attendee's only
+                await self.calendar._note(m["owner"], m["copy_id"], "deleted", self.calendar.people(),  # theirs
+                                          await self.calendar.by_address())
+                return None, set(), "cancelled" if (ms.get(self.conn, m["key"]) or {}).get("deleted") else "moved"
             raise
         by_address = await self.calendar.by_address()
         self.calendar._keep(event, m["owner"], by_address, self.calendar.people(), from_note=False)
@@ -214,6 +217,9 @@ class Briefs:
         if not coming & self.calendar.people():
             return fresh, set(), "not_our_team"
         chat = chat_id_of(event)
+        if chat != fresh["chat_id"]:                             # the brief goes to the chat whose members are read
+            ms.set_chat(self.conn, fresh["key"], chat)
+            fresh = {**fresh, "chat_id": chat}
         members = await self.chat_members(chat)
         if not members:
             return fresh, set(), "no_members"
