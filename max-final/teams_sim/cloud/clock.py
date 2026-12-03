@@ -5,6 +5,8 @@ simulated Microsoft cloud and Max always agree what time it is.
 
   now()                      aware UTC time, offset included
   jump("hour" | "tomorrow_9" | "monday_9" | "back")   move forward (or back to the real time); returns the offset
+  jump(at="2026-11-30T00:44:00Z")                      move forward to an exact moment (e.g. 16 min before a meeting)
+  working_hours()                                      everyone's working hours (the [time] settings)
 """
 
 from __future__ import annotations
@@ -19,13 +21,26 @@ ROOT = Path(__file__).resolve().parents[2]
 _cache: dict = {"stamp": None, "offset": 0.0, "limits": None}
 
 
-def team_time() -> tuple[ZoneInfo, time]:
-    """The team's time zone and the start of working hours, from Max's [time] settings (the same limits files)."""
+def _time_settings():
     if _cache["limits"] is None:
         from limits import LimitsStore
         _cache["limits"] = LimitsStore()
-    t = _cache["limits"].get().time
+    return _cache["limits"].get().time
+
+
+def team_time() -> tuple[ZoneInfo, time]:
+    """The team's time zone and the start of working hours, from Max's [time] settings (the same limits files)."""
+    t = _time_settings()
     return ZoneInfo(t.team_timezone), time(*(int(x) for x in t.work_start.split(":")))
+
+
+def working_hours() -> dict:
+    """Everyone's working hours in the simulated Outlook (Graph getSchedule's workingHours), from the same [time]
+    settings: {"tz": ZoneInfo, "start": time, "end": time, "days": ["Mon", ...]}."""
+    t = _time_settings()
+    hm = lambda s: time(*(int(x) for x in s.split(":")))  # noqa: E731
+    return {"tz": ZoneInfo(t.team_timezone), "start": hm(t.work_start), "end": hm(t.work_end),
+            "days": t.work_days.split(",")}
 
 
 def path() -> Path:
@@ -62,11 +77,19 @@ def set_offset(seconds: float) -> float:
     return offset_s()
 
 
-def jump(to: str) -> float:
+def jump(to: str | None = None, at: str | datetime | None = None) -> float:
     """Move the simulated time: +1 hour, to tomorrow or the next Monday at the start of working hours (team time,
-    both from the [time] settings), or back to now."""
+    both from the [time] settings), back to now, or to an exact moment `at` (ISO; no zone = UTC). Time only moves
+    forward (Back to now is the one way back): ValueError for a moment already past."""
     real = datetime.now(timezone.utc)
     current = real + timedelta(seconds=offset_s())
+    if at is not None:
+        target = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        if target < current - timedelta(seconds=1):
+            raise ValueError("that moment has already passed (use Back to now to return)")
+        return set_offset((target - real).total_seconds())
     if to == "back":
         return set_offset(0)
     if to == "hour":

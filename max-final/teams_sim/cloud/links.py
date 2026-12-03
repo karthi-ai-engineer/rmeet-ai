@@ -10,6 +10,7 @@ Links understood:
   https://teams.microsoft.com/l/message/{channel or chat graph id}/{message id}?groupId=...&parentMessageId=...
   https://{tenant}.sharepoint.com/sites/{team}/Shared%20Documents/{channel}/{file name}   (private channel: own site)
   https://teams.microsoft.com/l/file/{drive item id}?name=...
+  https://teams.microsoft.com/l/meetup-join/{meeting chat id}/0?context=...   -> {"type": "meeting", kind, where}
 """
 
 from __future__ import annotations
@@ -54,6 +55,11 @@ def resolve(conn, url: str) -> dict:
                 raise store.NotFound("no such message in that place")
             return {"type": "message", "kind": kind, "where": where, "thread_id": msg["thread_id"],
                     "message_id": msg["id"], "deleted": bool(msg["deleted"])}
+        m = re.fullmatch(r"/l/meetup-join/([^/]+)(?:/.*)?", path)
+        if m:  # a Teams meeting's join link: the simulator opens its meeting chat
+            kind, where = _place_of(unquote(m.group(1)))
+            store.chat(conn, where)
+            return {"type": "meeting", "kind": kind, "where": where}
         m = re.fullmatch(r"/l/file/([^/]+)", path)
         if m:
             f = next((f for f in store.all_files(conn) if guid("file", f["id"]) == m.group(1)), None)

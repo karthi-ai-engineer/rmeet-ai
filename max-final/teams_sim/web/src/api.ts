@@ -11,7 +11,7 @@ export const SHOWCASE = ["demo", "fresh", "step"].some((p) => new URLSearchParam
 export interface ApiPerson { id: string; name: string; role: string; is_bot: number; teams_id?: string } // teams_id: "29:…" (only `me`)
 export interface ApiChannel { id: string; team_id: string; name: string; private: number; pos: number }
 export interface ApiTeam { id: string; name: string; members: string[]; owners: string[]; channels: ApiChannel[] }
-export interface ApiChat { id: string; kind: "max" | "group" | "oneToOne"; title: string | null; members: string[] }
+export interface ApiChat { id: string; kind: "max" | "group" | "oneToOne" | "meeting"; title: string | null; members: string[] } // meeting = a Teams meeting's chat
 export interface World { me: ApiPerson; people: ApiPerson[]; directory: Record<string, string>; teams: ApiTeam[]; chats: ApiChat[] }
 
 /** A file in a channel's Files tab (newest change first). `version` = latest; `versions` = every version, oldest first. */
@@ -57,7 +57,27 @@ export const FEEDBACK_CUSTOM = 2;
 /** Where a Teams / SharePoint link points (GET /api/links). */
 export type LinkTarget =
   | { type: "message"; kind: "channel" | "chat"; where: string; thread_id: string | null; message_id: string; deleted: boolean }
-  | { type: "file"; channel: string; file_id: string };
+  | { type: "file"; channel: string; file_id: string }
+  | { type: "meeting"; kind: "chat"; where: string }; // a Teams meeting's join link: its meeting chat
+
+/** A meeting as the Calendar screen shows it to one person (GET /api/calendar). Times UTC ISO. */
+export type Answer = "organizer" | "none" | "accepted" | "tentativelyAccepted" | "declined";
+export interface ApiMeeting {
+  id: string; subject: string; start: string; end: string; organizer: string; is_organizer: boolean;
+  people: { id: string | null; name: string; address: string; response: Answer; outside: boolean }[];
+  my_response: Answer; show_as: "free" | "tentative" | "busy" | "oof" | "workingElsewhere";
+  online: boolean; join_url: string | null; chat_id: string | null; cancelled: boolean; by_max: boolean;
+  location: string; private: boolean; series: string | null; agenda: string[]; notes: string;
+  brief: boolean; // Max posted in the meeting chat (the brief)
+}
+/** A mail as the Mail screen shows it (GET /api/mail). body = the mail's HTML. */
+export interface ApiMail {
+  id: string; subject: string; from: { name: string; address: string };
+  to: { name: string; address: string }[]; cc: { name: string; address: string }[];
+  at: string; body: string; preview: string; is_read: boolean; folder: "inbox" | "sentitems";
+  meeting_type: "meetingRequest" | "meetingCancelled" | null;
+  written_with_max: boolean; approved_by: string | null; approved_at: string | null;
+}
 export interface ApiThread extends ApiMessage { replies: ApiMessage[] }
 
 export type LiveEvent =
@@ -67,6 +87,10 @@ export type LiveEvent =
   | { type: "stream"; kind: string; where: string; thread_id: string | null; stream_id: string; text: string }
   | { type: "reset" }
   | { type: "clock" } // time travel: the simulated time moved
+  | { type: "calendar" } // a meeting in my calendar changed
+  | { type: "mail" } // new mail in my mailbox
+  | { type: "chats" } // a meeting chat I'm in was made or renamed
+  | { type: "outbound" } // something was sent (the "Mail sent outside" counter)
   | { type: "connected" };
 export interface SimClock { now: string; offset_s: number; tz: string; start: string } // made here: the connection is (again) open, so reload: anything sent before it opened was missed
 
@@ -147,6 +171,24 @@ export const api = {
   clock: () => call<SimClock>("/api/clock"),
   travel: (to: "hour" | "tomorrow_9" | "monday_9" | "back") =>
     call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) }),
+  /** Time travel to 16 min before `me`'s next meeting (404 = none coming up). */
+  beforeMeeting: (me: string) =>
+    call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: "before_meeting", as: me }) }),
+  /** Time travel to an exact moment (forward only). */
+  travelTo: (at: string) =>
+    call<SimClock>("/api/clock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) }),
+  /** My meetings between two days (YYYY-MM-DD, Tokyo days; `to` not included). */
+  calendar: (me: string, from: string, to: string) =>
+    call<ApiMeeting[]>(`/api/calendar?${as(me)}&from=${from}&to=${to}`),
+  respond: (me: string, id: string, response: "accepted" | "tentativelyAccepted" | "declined") =>
+    call<ApiMeeting>(`/api/calendar/${encodeURIComponent(id)}/respond`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ as: me, response }) }),
+  cancelMeeting: (me: string, id: string, comment: string) =>
+    call<ApiMeeting>(`/api/calendar/${encodeURIComponent(id)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ as: me, comment }) }),
+  mail: (me: string, folder: "inbox" | "sent") => call<ApiMail[]>(`/api/mail?${as(me)}&folder=${folder}`),
+  mailRead: (me: string, id: string) =>
+    call<{ ok: boolean }>(`/api/mail/${encodeURIComponent(id)}/read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ as: me, read: true }) }),
+  /** Mail addressed outside the company (simulator only: never delivered, should stay 0). */
+  outbound: () => call<{ count: number; items: { mail_id: string; address: string; at: string; subject: string }[] }>("/api/outbound"),
   /** What Max has read and how far it is (503 = Max is not running). */
   maxStatus: (me?: string) => call<KnowledgeStatus>(`/api/max/status${me ? `?${as(me)}` : ""}`), // names: only what `me` may see
   /** Search Max's knowledge as a person: only what that person may see. */

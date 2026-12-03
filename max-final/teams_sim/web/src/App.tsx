@@ -54,6 +54,7 @@ import { CalendarScreen } from "./CalendarScreen";
 import { ActivityScreen, MailScreen } from "./MailActivity";
 import { MaxApp } from "./MaxApp";
 import { TimeTravel } from "./TimeTravel";
+import { OutboundCounter } from "./DevTools";
 import { CardsGallery } from "./CardsGallery";
 import { EmojiCompare } from "./EmojiCompare";
 import { AvatarLab } from "./avatar/AvatarLab";
@@ -338,6 +339,8 @@ export function App() {
       if (e.kind === "channel" && e.where === current?.id) setMaxTyping({ where: e.where, thread: e.thread_id });
       return;
     }
+    if (e.type === "chats") { setReloadKey((k) => k + 1); return; } // a new meeting chat: load the chat list again
+    if (e.type !== "message" && e.type !== "update") return;
     const m = e.message;
     if (m.where_kind !== "channel" || m.where_id !== current?.id) return;
     if (m.author === "max") setMaxTyping(null);
@@ -384,6 +387,7 @@ export function App() {
         flashTarget(`[data-file-id="${CSS.escape(to.file_id)}"]`);
         return;
       }
+      if (to.type === "meeting") { open({ view: "chat", chat: to.where }); return; } // a join link opens the meeting chat
       if (to.kind === "channel") {
         const team = myTeams.find((t) => t.channels.some((c) => c.id === to.where));
         if (team) setOpenTeams((o) => ({ ...o, [team.id]: true }));
@@ -494,7 +498,8 @@ export function App() {
             </MenuPopover>
           </Menu>
           <div style={{ flex: 1 }} />
-          <TimeTravel real={real} className={s.simBtn} />
+          <OutboundCounter real={real} className={s.simBtn} />
+          <TimeTravel real={real} me={me} className={s.simBtn} />
           <Button size="small" appearance="transparent" className={s.simBtn} icon={<ArrowCounterclockwise16Regular />}
             onClick={resetWorld} data-testid="reset-world">
             Reset world
@@ -522,8 +527,8 @@ export function App() {
           {view === "chat" && real && !ready && <div className={s.empty} style={{ flex: 1 }}>Loading…</div>}
           {view === "chat" && (!real || ready) && <ChatScreen me={me} initialChat={nav.chat ?? "max"} focusChat={{ chat: nav.chat ?? "max", n: nav.n }} fresh={firstLoad && q.get("fresh") === "1"} demo={firstLoad ? q.get("demo") ?? undefined : undefined} dark={themeName !== "light"} onOpen={open}
             live={real ? world!.chats : undefined} key={real ? `${me}-${resetKey}` : me} />}
-          {view === "calendar" && <CalendarScreen me={me} initialMeeting={nav.meeting} key={me} />}
-          {view === "mail" && <MailScreen me={me} key={me} />}
+          {view === "calendar" && <CalendarScreen me={me} initialMeeting={nav.meeting} key={`${me}-${resetKey}`} real={real} onOpen={open} />}
+          {view === "mail" && <MailScreen me={me} key={`${me}-${resetKey}`} real={real} />}
           {view === "emoji" && <EmojiCompare />}
           {view === "avatar" && <AvatarLab />}
           {view === "cards" && <CardsGallery dark={themeName !== "light"} only={q.get("cards")?.split(",")} />}

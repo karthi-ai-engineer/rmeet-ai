@@ -190,6 +190,7 @@ def check(world: dict, clock: Clock, made: list[dict], messages: list[dict]) -> 
 
     mem_ok, mem_problems = check_memory(world, clock, made, messages, texts)
     problems += mem_problems
+    problems += check_calendar(world, clock, made, messages, texts)
 
     for c in world["canaries"]:
         for msg in messages:
@@ -248,6 +249,26 @@ def check_memory(world: dict, clock: Clock, made: list[dict], messages: list[dic
     return ok, problems
 
 
+def check_calendar(world: dict, clock: Clock, made: list[dict], messages: list[dict], texts: dict) -> list[str]:
+    """Meetings and mail (Step 9): each says its `must` phrases; a private mail's `unique` words are nowhere else
+    (no other mail, meeting, message or file); canary words and "not in the data" topics are in none of them."""
+    from world.make import calendar
+
+    items = [(f"meeting {m['id']}", m) for m in calendar.meetings(world, clock)]
+    items += [(f"email {e['id']}", e) for e in calendar.emails(world, clock)]
+    problems = []
+    for what, x in items:
+        problems += [f"{what} doesn't say {p!r}" for p in x["must"] if not contains(x["text"], p)]
+        problems += [f"canary {c['text']!r} in {what}" for c in world["canaries"] if contains(x["text"], c["text"])]
+        for fact in world["facts"]:
+            problems += [f"{fact['id']}: {w!r} is in {what}" for w in fact.get("absent", []) if contains(x["text"], w)]
+        for word in x.get("unique") or []:
+            problems += [f"{what}: {word!r} is also in {other}" for other, y in items if y is not x and contains(y["text"], word)]
+            problems += [f"{what}: {word!r} is also in message {m['id']}" for m in messages if contains(m["text"], word)]
+            problems += [f"{what}: {word!r} is also in file {m['name']}" for m in made if contains(texts[id(m)], word)]
+    return problems
+
+
 def main() -> None:
     from world.make import files, messages as msgs
 
@@ -258,6 +279,7 @@ def main() -> None:
         report = check(world, clock, made, msgs.load_all(world, clock))
     print(f"World check for {clock.zero:%a %d %b %Y}: {len(report['ok'])} facts proven, "
           f"{len(report['pending'])} pending (not written yet), {len(report['memory'])} memory scenarios planted, "
+          f"{len(world.get('meetings') or [])} meetings + {len(world.get('emails') or [])} emails checked, "
           f"{len(report['problems'])} problems")
     for p in report["problems"]:
         print("  PROBLEM", p)

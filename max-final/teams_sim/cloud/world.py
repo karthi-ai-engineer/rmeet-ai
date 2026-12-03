@@ -1,6 +1,7 @@
 """
 Loads Thirdwave's world (world/) into the simulated Teams: people, departments, channels, chats, 45 days of
-history and the channel files, with dates sliding so the history ends today (Tokyo).
+history and the channel files, calendars (meetings + their meeting chats) and mailboxes, with dates sliding so the
+history ends today (Tokyo).
 
   fill(conn)     called by store.connect() / store.reset() inside their transaction
 
@@ -20,7 +21,7 @@ from pathlib import Path
 from teams_sim.cloud import store
 from world import model
 from world.dates import TOKYO, Clock
-from world.make import files, messages
+from world.make import calendar, files, messages
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,3 +119,42 @@ def fill(conn) -> None:
     for f in already_happened(made_files(world, clock), _now()):
         store.add_file_version(conn, f["file"], f["place"], f["name"], f["v"], str(f["path"]), f["by"], f["at"],
                                Path(f["path"]).stat().st_size)
+    fill_outlook(conn, world, clock)
+
+
+def fill_outlook(conn, world: dict, clock: Clock) -> None:
+    """Calendars and mailboxes (Step 9). Every meeting was created in the past, so all of them are there; a Teams
+    meeting gets its meeting chat (attendees from the company + Max; one chat per weekly series). Mail arrives
+    like messages: only what has happened by now; mail older than yesterday has been read."""
+    from teams_sim.cloud import outlook    # the Graph shapes: meeting chat ids, join links, the Teams block
+
+    for m in calendar.meetings(world, clock):
+        chat = url = None
+        body = m["body"]
+        if m["chat_key"]:
+            chat = outlook.meeting_chat_id(m["chat_key"])
+            url = outlook.join_url(chat, m["organizer"])
+            body += outlook.teams_block(url)
+            if not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat,)).fetchone():
+                store.add_chat(conn, chat, "meeting", m["title"], [*[p["id"] for p in m["people"] if p["id"]], "max"])
+        attendees = [{"address": p["address"], "name": p["name"], "response": p["response"]}
+                     for p in m["people"] if p["response"] != "organizer"]
+        store.add_event(conn, eid=m["id"], subject=m["title"], body=body, start=m["start"], end=m["end"],
+                        organizer=m["organizer"], attendees=attendees, online=m["online"], chat_id=chat, join_url=url,
+                        location=m["location"], show_as=m["show_as"], series=m["series"], created_at=m["created"],
+                        sensitivity="private" if m["private"] else "normal", cancelled=bool(m["cancelled"]))
+        if m["cancelled"]:  # cancelled yesterday afternoon: everyone invited got "Canceled: ..." with the reason
+            at = clock.at(-1, "17:00")
+            conn.execute("UPDATE events SET modified_at = ? WHERE id = ?", (at, m["id"]))
+            org = next(p for p in m["people"] if p["response"] == "organizer")
+            store.add_mail(conn, sender=org["address"], sender_name=org["name"], subject=f"Canceled: {m['title']}",
+                           body=outlook.text_html(m["cancelled"]) + body, to=attendees, sent_at=at,
+                           mid=f"{m['id']}-cancel", meeting_type="meetingCancelled", event_id=m["id"])
+
+    read_before = clock.at(-1, "00:00")
+    for e in already_happened(calendar.emails(world, clock), _now()):
+        store.add_mail(conn, sender=e["sender"]["address"], sender_name=e["sender"]["name"], subject=e["subject"],
+                       body=e["body"], to=e["to"], cc=e["cc"], sent_at=e["at"], mid=e["id"],
+                       conversation_id=store.outlook_id("conversation", e["thread"]))
+        if e["at"] < read_before:
+            store.mark_mail_read(conn, e["id"])

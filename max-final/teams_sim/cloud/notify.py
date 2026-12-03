@@ -7,7 +7,7 @@ The fake of Microsoft Graph change notifications (subscriptions): how Max hears 
   DELETE /graph/v1.0/subscriptions/{id}
 
 Resources: /teams/{team}/channels/getAllMessages, /teams/{team}/channels/{channel}/messages, /chats/{chat}/messages,
-/chats/getAllMessages. Notes carry only ids (resource + resourceData.id), never the text: Max fetches the latest
+/chats/getAllMessages, /users/{id}/events (a person's calendar: created, updated, deleted). Notes carry only ids (resource + resourceData.id), never the text: Max fetches the latest
 version himself. After a reset (everything changed at once) every subscription gets the lifecycle note "missed",
 like Graph sends when notes were lost: Max then catches up.
 """
@@ -41,7 +41,7 @@ async def _post(url: str, payload: dict | None) -> tuple[int, str]:
 
 
 def chat_graph_id(c: dict) -> str:
-    return f"19:{c['id']}@thread.v2" if c["kind"] == "group" else f"19:{c['id']}@unq.gbl.spaces"
+    return f"19:{c['id']}@thread.v2" if c["kind"] in ("group", "meeting") else f"19:{c['id']}@unq.gbl.spaces"
 
 
 class Notifier:
@@ -85,6 +85,25 @@ class Notifier:
                         "resource": resource, "tenantId": TENANT_ID,
                         "subscriptionExpirationDateTime": sub["expirationDateTime"],
                         "resourceData": {"id": msg["id"], "@odata.type": "#Microsoft.Graph.chatMessage",
+                                         "@odata.id": resource}}
+                sends.append(self._deliver(sub, {"value": [note]}))
+        await asyncio.gather(*sends)
+
+    async def event_changed(self, pid: str, copy_id: str, change: str) -> None:
+        """A meeting in this person's calendar was created / updated / deleted: an id-only note to every subscription
+        on /users/{id}/events (id = the person's AAD id or mail address, like Graph accepts both)."""
+        if not self.subs:
+            return
+        user = guid("user", pid)
+        mine = {f"/users/{user}/events".lower(), f"/users/{pid}@{store.DOMAIN}/events".lower()}
+        resource = f"Users/{user}/Events/{copy_id}"
+        sends = []
+        for sub in list(self.subs.values()):
+            if change in sub["changeType"].split(",") and sub["resource"].rstrip("/").lower() in mine:
+                note = {"subscriptionId": sub["id"], "clientState": sub.get("clientState"), "changeType": change,
+                        "resource": resource, "tenantId": TENANT_ID,
+                        "subscriptionExpirationDateTime": sub["expirationDateTime"],
+                        "resourceData": {"id": copy_id, "@odata.type": "#Microsoft.Graph.Event",
                                          "@odata.id": resource}}
                 sends.append(self._deliver(sub, {"value": [note]}))
         await asyncio.gather(*sends)

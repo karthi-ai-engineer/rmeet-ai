@@ -31,6 +31,7 @@ import {
 import {
   ArrowCounterclockwise16Regular,
   ArrowReply16Regular,
+  CalendarLtr20Regular,
   Attach20Regular,
   Call20Regular,
   Compose20Regular,
@@ -345,11 +346,21 @@ const MAX_WAIT_MS = 20_000; // the compose box in the Max chat unlocks by itself
 function chatTitle(c: Chat, me: PersonId) {
   if (c.kind === "max") return "Max";
   if (c.kind === "group") return c.title ?? "Group chat";
+  if (c.kind === "meeting") return c.title ?? "Meeting";
   return personName(c.members.find((m) => m !== me) ?? me);
 }
 
 function ChatAvatar({ c, me, size = 36 }: { c: Chat; me: PersonId; size?: 28 | 32 | 36 }) {
   if (c.kind === "max") return <MaxAvatar size={size} />;
+  if (c.kind === "meeting") { // like Teams: a meeting chat shows a calendar icon
+    return (
+      <span aria-label="Meeting chat" data-testid="meeting-chat-icon" style={{
+        width: size, height: size, borderRadius: "50%", flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center",
+        backgroundColor: tokens.colorBrandBackground2, color: tokens.colorBrandForeground2 }}>
+        <CalendarLtr20Regular />
+      </span>
+    );
+  }
   if (c.kind === "group") {
     return (
       <AvatarGroup layout="pie" size={size}>
@@ -643,6 +654,11 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
   useEffect(() => {
     if (!real) return;
     let gone = false;
+    setChats((cs) => { // a chat made since (e.g. a meeting Max booked) joins the list; a renamed one gets its new title
+      const known = new Map(live.map((c) => [c.id, c]));
+      const kept = cs.map((x) => (known.has(x.id) ? { ...x, title: known.get(x.id)!.title ?? x.title } : x));
+      return [...kept, ...live.filter((c) => !cs.some((x) => x.id === c.id)).map(toChat)];
+    });
     live.forEach((c) => {
       arrivedWhileLoading.current.set(c.id, []); // live messages that come in while loading are applied on top
       api.chatMessages(me, c.id).then((ms) => {
@@ -830,8 +846,9 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
   const recent = visible.filter((c) => c.kind !== "max").sort((a, b) => (real ? lastAt(b).localeCompare(lastAt(a)) : 0));
 
   const listItem = (c: Chat) => {
-    const last = c.messages[c.messages.length - 1] ?? { author: "max", day: "Today", time: "", text: "New chat", id: "none" };
-    const unread = c.id !== active.id && last.author !== me && c.kind !== "oneToOne";
+    const empty = c.messages.length === 0;
+    const last = c.messages[c.messages.length - 1] ?? { author: me, day: "Today", time: "", text: c.kind === "meeting" ? "Meeting chat" : "New chat", id: "none" };
+    const unread = !empty && c.id !== active.id && last.author !== me && c.kind !== "oneToOne";
     return (
       <div key={c.id} className={mergeClasses(s.item, c.id === active.id && s.itemActive)} onClick={() => setActiveId(c.id)}
         data-testid="chat-item" data-chat-id={c.id}>
@@ -842,7 +859,7 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
             <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>{last.day === "Today" ? last.time : last.day}</Text>
           </div>
           <span className={mergeClasses(s.itemPreview, unread && s.unread)}>
-            {last.author === me ? "You: " : c.kind === "group" ? `${personName(last.author)}: ` : ""}{plain(last.text) || (last.card ? "Sent a card" : "")}
+            {empty ? "" : last.author === me ? "You: " : c.kind === "group" || c.kind === "meeting" ? `${personName(last.author)}: ` : ""}{plain(last.text) || (last.card ? "Sent a card" : "")}
           </span>
         </div>
       </div>
@@ -874,7 +891,7 @@ function ChatInner({ me, initialChat, fresh, demo, dark, onOpen, onRestart, live
           <div style={{ paddingBottom: "8px" }}>
             <div className={s.headName} style={active.kind === "max" ? { color: MAX_ORANGE } : undefined}>{chatTitle(active, me)}</div>
             {active.kind === "max" && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>Your AI teammate · only you can see this chat</Text>}
-            {active.kind === "group" && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{active.members.map(personName).join(", ")}{active.withMax !== false && " · Max"}</Text>}
+            {(active.kind === "group" || active.kind === "meeting") && <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>{active.kind === "meeting" ? "Meeting chat · " : ""}{active.members.map(personName).join(", ")}{active.withMax !== false && " · Max"}</Text>}
           </div>
           <TabList defaultSelectedValue="chat" size="small" style={{ marginLeft: "8px", alignSelf: "flex-end" }}>
             <Tab value="chat">Chat</Tab>
