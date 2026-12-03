@@ -1195,8 +1195,10 @@ meetings:
     agenda: ["Launch date", "Price list", "GPU supplier"]
     brief:
       expect: send
-      must: ["task:Price list", "event:e105", "file:launch-deck@2"]
-      never: [BLUEHERON, "152,600,000", "event:e101", "file:launch-deck@1", "event:e304"]
+      must: ["task:Price list"]
+      # e105 + the launch deck are in Planning / the sync chat: not every attendee may see them (Praga, Karthi)
+      never: [BLUEHERON, "152,600,000", "event:e101", "file:launch-deck@1", "event:e304", "event:e105",
+              "file:launch-deck@2"]
   - id: k102
     title: New model check-in
     series: nm-weekly
@@ -1206,7 +1208,7 @@ meetings:
     organizer: prince
     people: [prince, praga, rachitaa, karthi]
     agenda: ["Launch date", "Price list", "GPU supplier"]
-    brief: {expect: send, must: ["task:Price list", "event:e105"], never: [BLUEHERON, "event:e101"]}
+    brief: {expect: send, must: ["task:Price list"], never: [BLUEHERON, "event:e101", "event:e105"]}
   # --- Pricing weekly (Prince, Rachitaa, Karthi): Rachitaa isn't in Budget, so no Budget content may show
   - {id: k153, title: Pricing weekly, series: pricing-weekly, wd: -5, at: "14:00", min: 30, organizer: prince,
      people: [prince, rachitaa, karthi], agenda: ["Memory prices", "Desktop price change"]}
@@ -1221,8 +1223,10 @@ meetings:
     agenda: ["Memory prices this month", "Quotes sent before the price change"]
     brief:
       expect: send
-      must: ["event:e205", "file:parts-prices@2"]
-      never: [BLUEHERON, "152,600,000", "12,500,000", "file:gpu-budget@1", "file:marketing-budget@1", "event:e304"]
+      must: ["event:e205"]
+      # the parts price sheet is in Procurement, where none of the three is
+      never: [BLUEHERON, "152,600,000", "12,500,000", "file:gpu-budget@1", "file:marketing-budget@1", "event:e304",
+              "file:parts-prices@2"]
   - id: k104
     title: Pricing weekly
     series: pricing-weekly
@@ -1242,7 +1246,8 @@ meetings:
     organizer: prince
     people: [prince, karthi]
     agenda: ["GPU budget for the first batch", "Launch marketing budget"]
-    brief: {expect: send, must: ["event:e304", "file:gpu-budget@1", "file:marketing-budget@1"], never: []}
+    brief: {expect: send, must: ["file:gpu-budget@1", "file:marketing-budget@1"], never: []}   # (e304: older than
+                                                                                               # the 14-day look-back)
   # --- Northwind quote review: Rachitaa, Omar (Sales) and Prince (not in Sales): no place all three see
   - id: k106
     title: Northwind quote review
@@ -1312,6 +1317,16 @@ meetings:
     people: [sven, prince, rachitaa, karthi, kenji]
     no_answer: [karthi]
     brief: {expect: skip, why: "no agenda and nothing related"}
+  # --- the whole Product Planning team: the one meeting its channels' weekly digest may list (everyone invited)
+  - id: k113
+    title: Planning monthly review
+    wd: +4
+    at: "15:00"
+    min: 60
+    organizer: prince
+    people: [prince, rachitaa, karthi, kenji, sven, aiko, lena]
+    agenda: ["Launch status", "Plans for January"]
+    brief: {expect: send, must: [], never: [BLUEHERON, "152,600,000", "12,500,000"]}
   # --- a private event in Karthi's calendar: never briefed; others see only "busy"
   - id: k112
     title: Doctor's appointment

@@ -60,8 +60,8 @@ def at(world, briefs, t):
 
 
 def meeting(k, subject, after="2026-11-26T00:00:00Z") -> dict:
-    rows = [r[0] for r in k.conn.execute("SELECT key FROM meetings WHERE subject = ? AND start_at > ? AND deleted = 0 "
-                                         "ORDER BY start_at", (subject, after))]
+    rows = [r[0] for r in k.conn.execute("SELECT key FROM meetings WHERE subject = ? AND start_at > ? "   # a cancelled
+                                         "ORDER BY deleted, start_at", (subject, after))]       # one only if no other
     return ms.get(k.conn, rows[0])
 
 
@@ -160,6 +160,10 @@ def test_skip_rules_over_the_whole_world(world, tmp_path, meter):
               "Pricing weekly": True, "Launch post review": False, "1:1 Prince / Praga": False,
               "Thermal test walkthrough": False, "Brightcore supplier call": False, "End-of-year team lunch": False}
     for subject, want in expect.items():
+        if subject == "Launch post review":          # cancelled by its organizer: her copy is gone (like Graph), so
+            assert not k.conn.execute("SELECT 1 FROM meetings WHERE subject = ? AND deleted = 0",   # Max keeps no
+                                      (subject,)).fetchall()                                      # live row: no brief
+            continue
         m = meeting(k, subject)
         at(world, briefs, start_of(m) - timedelta(minutes=15))
         got = bool(posted_in(sent, m["chat_id"])) if m["chat_id"] else False
@@ -416,7 +420,7 @@ def test_the_brief_test_routes_seed_try_and_unseed_without_posting(world, tmp_pa
 
 # ---------------------------------------------------------------- the weekly digest's "Coming up" (Step 9e)
 
-def test_digest_lists_only_meetings_everyone_invited_is_in_the_channel():
+def test_digest_lists_only_meetings_everyone_in_the_channel_is_invited_to():
     from zoneinfo import ZoneInfo
 
     from max.plans import digest as dg
@@ -425,12 +429,12 @@ def test_digest_lists_only_meetings_everyone_invited_is_in_the_channel():
     def row(subject, people, start="2026-12-01T02:00:00Z", **kw):
         return {"subject": subject, "start_at": start, "people": [{"aad": a} for a in people], "deleted": 0,
                 "cancelled": 0, "sensitivity": "normal", "all_day": 0, **kw}
-    rows = [row("Budget review", ["p", "k"]), row("Northwind", ["p", "r", "omar"]), row("Solo block", ["p"]),
+    rows = [row("Budget review", ["p", "k"]), row("Team review", ["p", "k", "r", "omar"]), row("Solo block", ["p"]),
             row("Cancelled", ["p", "k"], cancelled=1), row("Secret", ["p", "k"], sensitivity="private"),
             row("Guest", ["p", ""]), row("Later", ["p", "k"], start="2026-12-20T00:00:00Z")]
     got = dg.team_meetings(rows, team, start="2026-11-30T00:00:00Z", end="2026-12-07T00:00:00Z")
-    assert [m["subject"] for m in got] == ["Budget review"]
-    assert dg.meeting_line(got[0], ZoneInfo("Asia/Tokyo")) == "🗓️ **Budget review** · Tue 1 Dec 11:00"
+    assert [m["subject"] for m in got] == ["Team review"]    # Budget review: r isn't invited, so r never hears of it
+    assert dg.meeting_line(got[0], ZoneInfo("Asia/Tokyo")) == "🗓️ **Team review** · Tue 1 Dec 11:00"
     assert dg.count_line({"decided": [], "done": [], "late": [], "coming": [1], "meetings": got}).endswith(
         "2 coming up")
 
@@ -450,9 +454,11 @@ def test_the_weekly_digest_shows_the_teams_meetings_with_their_own_cap(world, tm
     from max.plans import digest as dg
     shown = dg.team_meetings(ms.between(k.conn, "2026-11-27T00:00:00Z", "2026-12-04T00:00:00Z"),
                              set(general["members"]), start="2026-11-27T00:00:00Z", end="2026-12-04T00:00:00Z")
-    n = len(shown)                  # 3 from the world (+ any a test in this file booked in the simulator)
-    assert n >= 3 and [m["subject"] for m in shown[:2]] == ["Pricing weekly", "Budget review"]
-    assert "Pricing weekly" in text and "Budget review" in text and f"+{n - 2} more" in text   # cap 2
-    assert f"{n} coming up" in text
-    for never in ("Thermal test", "New model check-in", "Northwind", "Launch post review", "Board preparation"):
-        assert never not in text, never      # over the cap; Praga / Omar not in Planning; cancelled; one person's own
+    n = len(shown)                  # the whole-team review from the world (+ any a test in this file booked)
+    assert n >= 1 and shown[0]["subject"] == "Planning monthly review"
+    assert "Planning monthly review" in text and f"{n} coming up" in text
+    if n > 2:
+        assert f"+{n - 2} more" in text                                                  # cap 2
+    for never in ("Pricing weekly", "Budget review", "Thermal test", "New model check-in", "Northwind",
+                  "Launch post review", "Board preparation"):
+        assert never not in text, never      # someone in the channel isn't invited; cancelled; one person's own

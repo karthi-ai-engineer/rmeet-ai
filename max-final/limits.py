@@ -246,6 +246,8 @@ class Briefs(_Section):
     max_decisions: int = Field(ge=0)
     max_files: int = Field(ge=0)
     agenda_lines: int = Field(ge=1)
+    decision_days: int = Field(ge=1, le=365)
+    task_days: int = Field(ge=0, le=365)
 
     @model_validator(mode="after")
     def _order(self):

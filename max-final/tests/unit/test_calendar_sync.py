@@ -158,7 +158,7 @@ def test_subscribes_per_team_member_without_touching_the_knowledge_subscriptions
     assert ID("prince") in people and cal["cal"].health["subscribed"] == len(people)
     subs = cal["sim"].state.notifier.subs.values()
     assert sum(s["notificationUrl"] == NOTES for s in subs) == len(people)
-    assert sum(s["notificationUrl"] == "http://max/graph/notify" for s in subs) == 3 + 5 + 9
+    assert sum(s["notificationUrl"] == "http://max/graph/notify" for s in subs) == 3 + 5 + 10
     run(cal, cal["cal"].subscribe())                                              # again: old ones replaced
     assert sum(s["notificationUrl"] == NOTES for s in cal["sim"].state.notifier.subs.values()) == len(people)
 

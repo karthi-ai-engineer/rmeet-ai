@@ -47,7 +47,7 @@ def ready(sim):
 
 def test_max_has_read_the_world(ready):
     s = httpx.get(f"{ready}/api/max/status", params={"as": "prince"}).json()
-    assert s["stats"]["places"] == 22 and s["stats"]["files"] >= 30 and s["sync"]["subscribed"] == 17
+    assert s["stats"]["places"] == 23 and s["stats"]["files"] >= 30 and s["sync"]["subscribed"] == 18
     assert "Product Planning > Budget" in [p["name"] for p in s["places"]]
     others = httpx.get(f"{ready}/api/max/status", params={"as": "rachitaa"}).json()
     assert "Product Planning > Budget" not in [p["name"] for p in others["places"]]   # names: only what you may see

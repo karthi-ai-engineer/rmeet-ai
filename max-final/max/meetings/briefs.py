@@ -14,11 +14,11 @@ Content (all by code, each line with its source link, only from places EVERY mem
 checked live):
   - agenda: the invite's own lines; a long invite is shortened by the AI, used only if agenda_ok() finds no new name,
     number or date (else, and when the AI is unavailable or over budget, the invite's first lines);
-  - open items: open / late / blocked tasks owned by people coming, due before the meeting or within TASK_DAYS (late
+  - open items: open / late / blocked tasks owned by people coming, due before the meeting or within [briefs] task_days (late
     and blocked always), late first. Only tasks that relate to the meeting: a recurring meeting (its open items from
     last time), a plan made in the meeting chat, or a shared word with the title / invite;
   - decided lately: active decisions (a replaced one shows only its replacement) since the previous meeting of the
-    series, and at least the last DECISION_DAYS days, that share words with the title / invite, most shared first;
+    series, and at least the last [briefs] decision_days days, that share words with the title / invite, most shared first;
   - related files: search with the chat's audience for title + agenda, files only, newest version only.
 Nothing in any block -> no brief (an empty card is noise). No mail is ever used.
 """
@@ -51,8 +51,6 @@ from max.teams.send import send_with_retry
 log = logging.getLogger("max.briefs")
 
 SKILL = Path(__file__).resolve().parents[1] / "agent" / "skills" / "meeting_brief.md"
-DECISION_DAYS = 14        # "decided lately" looks back at least this far (and to the previous meeting of the series)
-TASK_DAYS = 7             # open items due up to this many days after the meeting (late and blocked ones always)
 EDIT_EVERY_S = 60         # a brief card's countdown is edited at most once a minute
 EDITS_PER_TICK = 20       # countdown edits in one tick (the rest follow at the next tick)
 LONG_LINE = 80            # an invite line longer than this (or more lines than [briefs] agenda_lines): the AI shortens
@@ -292,7 +290,7 @@ class Briefs:
         mwords = words(m["subject"] + "\n" + m["body"])
         coming = {p["aad"] for p in m["people"] if p["aad"] and p["response"] != "declined"}
         today = now.astimezone(tz).date()
-        horizon = (max(today, start.astimezone(tz).date()) + timedelta(days=TASK_DAYS)).isoformat()
+        horizon = (max(today, start.astimezone(tz).date()) + timedelta(days=b.task_days)).isoformat()
         own_chat = f"chat:{m['chat_id']}"
 
         tasks = []
@@ -308,7 +306,7 @@ class Briefs:
         tasks.sort(key=lambda t: (("late", "blocked", "open").index(task_status(t, today)), t["due"] or "9999",
                                   t["id"]))
 
-        since = now - timedelta(days=DECISION_DAYS)
+        since = now - timedelta(days=b.decision_days)
         prev = ms.previous(conn, m, iso(start - timedelta(days=30)))
         if prev is not None:
             since = min(since, parse(prev["start_at"]))

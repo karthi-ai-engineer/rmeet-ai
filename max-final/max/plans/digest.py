@@ -68,9 +68,9 @@ def task_line(kind: str, t: dict, today: date, link: str = "") -> str:
 # ---------------------------------------------------------------- the team's meetings (Step 9e)
 
 def team_meetings(meetings: list[dict], members: set[str], *, start: str, end: str) -> list[dict]:
-    """Meetings (rows of max/store/meetings.py) starting in [start, end) that everyone in this channel may hear of:
-    every person invited is a member of it. Private, cancelled and gone meetings never; nor one person's own blocks
-    (fewer than 2 people)."""
+    """Meetings (rows of max/store/meetings.py) starting in [start, end) that this channel may hear of: EVERYONE in
+    the channel is invited (Step 9 decision 12: Max never shows a meeting's title to someone who isn't in it), and at
+    least 2 people. Private, cancelled and gone meetings never."""
     out = []
     for m in meetings:
         people = m.get("people") or []
@@ -78,7 +78,8 @@ def team_meetings(meetings: list[dict], members: set[str], *, start: str, end: s
             continue
         if not (start <= m["start_at"] < end) or not m.get("subject") or len(people) < 2:
             continue
-        if all(p.get("aad") and p["aad"] in members for p in people):
+        invited = {p.get("aad") for p in people if p.get("aad")}
+        if members and members <= invited:
             out.append(m)
     return sorted(out, key=lambda m: (m["start_at"], m["subject"]))
 

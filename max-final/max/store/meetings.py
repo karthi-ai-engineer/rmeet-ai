@@ -180,7 +180,8 @@ def finish(conn, key: str, state: str, *, event_id: str = "", note: str = "") ->
                  "note = ?, updated_at = ? WHERE key = ?", (state, event_id, event_id, note[:300], _now(), key))
 
 
-def get(conn, key: str) -> dict | None:
+def action(conn, key: str) -> dict | None:
+    """One booking / move / cancel by its done-once key."""
     r = conn.execute("SELECT * FROM meeting_actions WHERE key = ?", (key,)).fetchone()
     return dict(r) if r else None
 

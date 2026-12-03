@@ -143,6 +143,8 @@ max_tasks = 5                    # open / late tasks of the people coming
 max_decisions = 3                # decisions since the last meeting
 max_files = 3                    # related files
 agenda_lines = 3                 # the invite's agenda, shortened to at most this many lines
+decision_days = 14               # "decided lately": at least this many days back (and to the series' last meeting)
+task_days = 7                    # open items due up to this many days after the meeting (late / blocked: always)
 
 [quality]
 # the memory test's pass marks (python run.py memory-quality); any model must reach them
