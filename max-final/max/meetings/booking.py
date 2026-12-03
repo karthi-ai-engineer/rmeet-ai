@@ -6,6 +6,7 @@ invites go out from their calendar (decision 1). Times go to Graph in UTC and co
   evs   = await calendar(graph, asker, start, end)                    the asker's own meetings (calendarView)
   ev    = await event(graph, asker, event_id)                         one of them, fresh
   ev    = await create(graph, asker, body)                            book (transactionId = the done-once key)
+  ev    = await find_booked(graph, asker, start, end, key, title)     no clear answer: was it booked? (or None)
   ev    = await move(graph, asker, event_id, start, end)              PATCH start/end only (the Teams link stays)
   await cancel(graph, asker, event_id, reason)                        organizer only; the reason goes to everyone
   body  = new_meeting(title, agenda, people, start, end, key, asker_name)
@@ -63,6 +64,19 @@ async def event(graph, asker: str, event_id: str) -> dict:
 
 async def create(graph, asker: str, body: dict) -> dict:
     return await graph.post(path("users", asker, "events"), body)
+
+
+async def find_booked(graph, asker: str, start: datetime, end: datetime, key: str, title: str) -> dict | None:
+    """After a booking with no clear answer: the meeting Max booked, if it is in the asker's calendar (Max's
+    category, not cancelled, and the same transactionId; when Outlook doesn't return transactionId, the same title
+    at the same time). None: not found (the asker checks; it is never sent again with a new key)."""
+    for ev in await calendar(graph, asker, start, end):
+        if CATEGORY not in (ev.get("categories") or []) or ev.get("isCancelled"):
+            continue
+        tx = ev.get("transactionId")
+        if tx == key or (not tx and ev.get("subject") == title and start_end(ev) == (start, end)):
+            return ev
+    return None
 
 
 async def move(graph, asker: str, event_id: str, start: datetime, end: datetime) -> dict:

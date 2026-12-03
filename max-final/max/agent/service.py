@@ -1187,9 +1187,12 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                 n += await self._tell(run, text, out_for, now)
                 continue
             if card["kind"] in MEETING_KINDS:              # Step 9d: done (or not) at the click itself
-                text, made = self.meeting_restart_text(card)
+                text, made = self.meeting_restart_text(card)    # (writes the card's final state too)
                 rs.finish(self.conn, run["id"], state="done" if made else "failed", status="answered" if made else
                           None, answer=text, error=None if made else "restarted during a meeting action")
+                out = out_for(run)                               # the card shows it (never stuck on "Checking…")
+                if out is not None and card.get("message_id"):
+                    await self._update(out, card["message_id"], card_activity(self.view(cs.get(self.conn, card["id"]))))
             elif card["kind"] == "task_approval":            # a plan / task change: done (or not) at the click itself
                 made = card["done_verb"] == "approve" and bool(d.get("made") or d.get("changed"))
                 text = "✅ Done (I was restarted just after, so this is my short answer)." if made else \

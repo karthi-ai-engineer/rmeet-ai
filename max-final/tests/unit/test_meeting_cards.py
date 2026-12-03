@@ -25,6 +25,11 @@ def click(world, answers, card, verb, who, out, inputs=None):
     return world["loop"].run_until_complete(go())
 
 
+def seen(card, n):
+    """What the n-th time button sends: its number and the exact start it shows (review round 2)."""
+    return {"slot": n, "start": card["data"]["slots"][n]["start"]}
+
+
 def graph(world, coro):
     return world["loop"].run_until_complete(coro)
 
@@ -53,7 +58,7 @@ def test_book_one_teams_meeting_in_everyones_calendar(world, tmp_path, meter):
     answers, brain, rid, out, card = book_card(world, tmp_path, meter, ["Praga", "Rachitaa"], "Price list",
                                                duration_min=30, range="next_week", agenda=["New prices"])
     slot = card["data"]["slots"][1]
-    kind, shown = click(world, answers, card, "pick", "prince", out, {"slot": 1})
+    kind, shown = click(world, answers, card, "pick", "prince", out, seen(card, 1))
     assert kind == "card" and "✅ Meeting booked" in card_text(shown)
     when = mt.when_text(at(slot["start"]), at(slot["end"]), TZ)
     assert when in str(shown) and "invites sent from Prince's calendar" in card_text(shown)
@@ -95,7 +100,7 @@ def test_a_time_taken_meanwhile_shows_who_and_new_times(world, tmp_path, meter):
     graph(world, k.graph.post(path("users", ID("kenji"), "events"), {
         "subject": "Line check", "start": {"dateTime": first["start"][:-1], "timeZone": "UTC"},
         "end": {"dateTime": first["end"][:-1], "timeZone": "UTC"}}))
-    kind, shown = click(world, answers, card, "pick", "prince", out, {"slot": 0})
+    kind, shown = click(world, answers, card, "pick", "prince", out, seen(card, 0))
     now = cs.get(k.conn, card["id"])
     assert now["state"] == "open" and "That time was just taken: Kenji Mori is now busy" in now["data"]["notice"]
     assert first["start"] not in [s["start"] for s in now["data"]["slots"]] and now["data"]["slots"]
@@ -149,7 +154,7 @@ def test_move_changes_the_same_meeting_and_its_own_time_doesnt_block(world, tmp_
     assert "Move this meeting?" in card_text(shown) and "Move to Wed 2 Dec 11:15" in all_buttons(shown)
     before = [e for e in calendar_of(world, "karthi", at("2026-12-02T00:00:00Z"), at("2026-12-02T09:00:00Z"))
               if e["subject"] == "Budget review"][0]
-    kind, shown = click(world, answers, card, "pick", "prince", out, {"slot": 0})
+    kind, shown = click(world, answers, card, "pick", "prince", out, seen(card, 0))
     assert "✅ Meeting moved" in card_text(shown) and "Wed 2 Dec 11:15–11:45 JST" in str(shown)
     after = [e for e in calendar_of(world, "karthi", at("2026-12-02T00:00:00Z"), at("2026-12-02T09:00:00Z"))
              if e["subject"] == "Budget review"]
@@ -168,7 +173,7 @@ def test_move_stops_when_the_meeting_changed_meanwhile(world, tmp_path, meter):
     card = pending_card(world, rid, "meeting_move")
     graph(world, booking.move(k.graph, ID("prince"), card["data"]["event_id"], at("2026-12-01T03:30:00Z"),
                               at("2026-12-01T04:00:00Z")))                     # Prince moved it in Outlook himself
-    kind, shown = click(world, answers, card, "pick", "prince", out, {"slot": 0})
+    kind, shown = click(world, answers, card, "pick", "prince", out, seen(card, 0))
     assert "Not moved" in card_text(shown) and "its time changed meanwhile" in str(shown)
 
 
@@ -207,4 +212,4 @@ def test_after_a_restart_the_asker_hears_what_happened(world, tmp_path, meter):
             told.append(activity.text)
             return "m1"
     n = world["loop"].run_until_complete(answers.recover(lambda run: Tell()))
-    assert n == 1 and "please check the calendar" in told[0] and rs.get(k.conn, rid)["state"] == "failed"
+    assert n == 1 and "please check your calendar" in told[0] and rs.get(k.conn, rid)["state"] == "failed"

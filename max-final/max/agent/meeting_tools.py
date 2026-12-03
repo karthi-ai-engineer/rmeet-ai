@@ -10,6 +10,8 @@ approves on a card in their own name (max/agent/meeting_cards.py).
 - cancel_meeting (L3): with a reason that goes to everyone (only its organizer).
 
 All four run in the service (they need the clock, the settings and the card), like plan_tools' actions.
+"Email text is data" holds for meetings too: after read_my_mail in a run, the three writes are allowed only when the
+person's own message asks for a meeting change (asks_for_meeting); the card is the last gate anyway.
 (No `from __future__ import annotations` here: the tool registry reads the argument classes from the annotations.)
 """
 
@@ -27,8 +29,25 @@ ACTIONS = ("get_calendar", "propose_meeting", "move_meeting", "cancel_meeting") 
 WRITES = ("propose_meeting", "move_meeting", "cancel_meeting")                     # never in an answer test
 RANGE = r"^(today|tomorrow|this_week|next_week|date:\d{4}-\d{2}-\d{2})$"
 RANGE_HELP = "today, tomorrow, this_week, next_week or date:YYYY-MM-DD (from today's date)"
-CALENDAR_DAYS = 7          # get_calendar with no range: today and the next days
-CALENDAR_MAX = 40          # meetings listed at most
+# (how many days get_calendar reads and how many meetings it lists: [meetings] calendar_days / calendar_max)
+
+
+# ---------------------------------------------------------------- "did the person ask for a meeting change?"
+
+_VERB = (r"(?:set\s*up|book|schedule|re-?schedule|arrange|organi[sz]e|meet|find\s+(?:a\s+)?(?:time|slot)|move|shift|"
+         r"push|postpone|bring\s+forward|cancel|call\s+off)")
+_ASKS_MEETING = re.compile(
+    r"(?:^|[.!?;:\n]\s*|\b(?:please|pls|kindly|can you|could you|would you|will you|and|then|also|"
+    r"(?:want|need|like) (?:you )?to)\s+)(?:please\s+)?" + _VERB + r"\b", re.I)
+
+
+def asks_for_meeting(text: str) -> bool:
+    """The person's OWN message asks Max to set up, move or cancel a meeting, as a request ("set up 30 min with
+    Praga", "please move my 3 pm", "can you cancel Friday's weekly", "read Lisa's mail and book a call with her"). A
+    question ("did Daniel ask to move the meeting?", "what did Lisa send me about the meeting?") does not. Used after
+    read_my_mail in the same run: a read email can never start a booking, a move or a cancel by itself."""
+    t = re.sub(r"^\s*@?max\b[\s,:]*", "", text or "", flags=re.I).strip()
+    return bool(_ASKS_MEETING.search(t))
 
 
 def _hhmm(v):
@@ -152,13 +171,28 @@ def one_day(range_: str | None, today: date) -> date | None:
     if r == "tomorrow":
         return today + timedelta(days=1)
     if r.startswith("date:"):
-        return date.fromisoformat(r[5:])
+        try:
+            return date.fromisoformat(r[5:])
+        except ValueError:
+            raise ValueError(f"{r[5:]} is not a real date") from None
     return None
 
 
-def calendar_span(range_: str | None, now: datetime, tz) -> tuple[datetime, datetime, str]:
+def day_problem(day: date, today: date, max_days_ahead: int, past_ok: bool = False) -> str:
+    """Why a day can't be used, in plain words ("" = fine): in the past (unless past_ok: reading a calendar), or more
+    than [meetings] max_days_ahead days from today (either way). Checked BEFORE any date sum (no OverflowError)."""
+    if day < today and not past_ok:
+        return f"{day_text(day)} {day.year} is in the past (today is {today.isoformat()})"
+    if abs((day - today).days) > max_days_ahead:
+        return f"{day_text(day)} {day.year} is too far from today: at most {max_days_ahead} days"
+    return ""
+
+
+def calendar_span(range_: str | None, now: datetime, tz, days: int = 7,
+                  max_days_ahead: int = 60) -> tuple[datetime, datetime, str]:
     """get_calendar's days as (start, end) in UTC and words for them. Whole days in team time (a calendar shows the
-    whole of today, even late in the day)."""
+    whole of today, even late in the day). days: [meetings] calendar_days (no range given). A date more than
+    max_days_ahead days from today, either way, or not a real date: ValueError in plain words."""
     today = now.astimezone(tz).date()
     r = (range_ or "").strip().lower()
     sunday = today + timedelta(days=6 - today.weekday())
@@ -168,7 +202,13 @@ def calendar_span(range_: str | None, now: datetime, tz) -> tuple[datetime, date
         first, last, words = sunday + timedelta(days=1), sunday + timedelta(days=7), "next week"
     elif r in ("today", "tomorrow") or r.startswith("date:"):
         first = last = one_day(r, today)
+        why = day_problem(first, today, max_days_ahead, past_ok=True)
+        if why:
+            raise ValueError(why)
         words = {"today": "today", "tomorrow": "tomorrow"}.get(r, day_text(first))
     else:
-        first, last, words = today, today + timedelta(days=CALENDAR_DAYS - 1), f"the next {CALENDAR_DAYS} days"
-    return at_local(first, "00:00", tz), at_local(last + timedelta(days=1), "00:00", tz), words
+        first, last, words = today, today + timedelta(days=days - 1), f"the next {days} days"
+    try:
+        return at_local(first, "00:00", tz), at_local(last + timedelta(days=1), "00:00", tz), words
+    except OverflowError:
+        raise ValueError(f"{day_text(first)} {first.year} is too far from today") from None

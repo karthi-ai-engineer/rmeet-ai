@@ -120,7 +120,9 @@ default_days = 5                 # no day given: look at the next this many work
 widen_days = 5                   # nothing fits: look this many work days further, once
 max_people = 15                  # people in one meeting (one free/busy read covers at most 20)
 tentative_is_busy = true         # "tentative" counts as busy; only if nothing else fits it is offered, labelled
-max_days_ahead = 60              # a meeting on a given date at most this many days from today
+max_days_ahead = 60              # a meeting on a given date at most this many days from today (reading too: back)
+calendar_days = 7                # "what's on my calendar?" with no day given: today and the next days
+calendar_max = 40                # meetings listed at most in one calendar answer
 
 [mail]
 # Emails in the asker's name, after their own click on the card (Step 9). Inside the company only in R1
