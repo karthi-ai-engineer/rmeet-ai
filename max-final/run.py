@@ -18,6 +18,7 @@ One command for everything (standard library only, so it works before anything i
   python run.py plan-quality     decisions and plans: right tasks, owners, dates, reversals, privacy (needs `start`)
   python run.py mail-quality     email: right people and facts on the card, nothing outside or private (needs `start`)
   python run.py meeting-quality  meetings: right people / length / days, times by code, privacy (needs `start`)
+  python run.py brief-quality    meeting briefs: skips, timing, must / never items, sources, agenda, caps (needs `start`)
 """
 
 from __future__ import annotations
@@ -207,6 +208,7 @@ COMMANDS = {
     "plan-quality": lambda: run_py("-m", "tests.plan_quality"),
     "mail-quality": lambda: run_py("-m", "tests.mail_quality"),          # Step 9c
     "meeting-quality": lambda: run_py("-m", "tests.meeting_quality"),      # Step 9d
+    "brief-quality": lambda: run_py("-m", "tests.brief_quality"),          # Step 9e
     "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 

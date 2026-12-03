@@ -886,6 +886,8 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
             return reminder_cards.view(card, self.jobs)
         if kind in PLAN_KINDS:                                          # max/agent/plan_cards.py
             return self.plan_view(card, personal)
+        if kind == "brief" and getattr(self, "briefs", None) is not None:   # Step 9e: max/meetings/briefs.py
+            return self.briefs.view(card, personal)
         if kind == "approval":
             at = _hhmm(card["done_at"], self.knowledge.tz)
             if state == "done" and card["done_verb"] == "approve":
@@ -914,6 +916,8 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
             return await self.plan_card_action(card, verb, user, user_name, inputs, out)
         if card["kind"] in MEETING_KINDS:               # Step 9d: a taken time opens the card again (meeting_cards.py)
             return await self.meeting_card_action(card, verb, user, user_name, inputs, out)
+        if card["kind"] == "brief" and getattr(self, "briefs", None) is not None:   # Step 9e: the meeting brief
+            return await self.briefs.card_action(card, verb, user, user_name, out)
         current = self._current_card(card)              # a closed Working card: show what that message has now
         if current["id"] != card["id"]:
             if current["kind"] in PLAN_KINDS:

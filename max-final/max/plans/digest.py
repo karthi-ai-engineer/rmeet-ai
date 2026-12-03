@@ -6,11 +6,15 @@ The weekly digest (Step 8e; P-6, 09-cards.md Part 4): built by code from the dec
 
 Late items name the task and its plan, never the person. Callers pass only decisions and tasks from places whose
 members include everyone in the channel the digest goes to.
+
+Step 9e: "Coming up" also lists the team's meetings of the coming days (title, day, time): only meetings whose every
+invited person is in the digest's channel, never private, cancelled or gone ones.
+  team_meetings(meetings, members, start=..., end=...)        meeting_line(m, tz)
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from max.plans.tasks import day_text
 
@@ -34,7 +38,9 @@ def sections(decisions: list[dict], tasks: list[dict], *, today: date, since: st
 
 
 def count_line(s: dict) -> str:
-    return " · ".join(f"{len(s[k])} {COUNT_WORDS[k]}" for k, _, _ in SECTIONS)
+    """Meetings (Step 9e, s["meetings"]) count as coming up."""
+    return " · ".join(f"{len(s[k]) + (len(s.get('meetings') or []) if k == 'coming' else 0)} {COUNT_WORDS[k]}"
+                      for k, _, _ in SECTIONS)
 
 
 def quiet(s: dict) -> bool:
@@ -57,3 +63,28 @@ def task_line(kind: str, t: dict, today: date, link: str = "") -> str:
     blocked = " · blocked" if t["status"] == "blocked" else ""
     when = "today" if t["due"] == today.isoformat() else day_text(t["due"])
     return f"{title} ({t['plan_title']}) · due {when}{blocked}"
+
+
+# ---------------------------------------------------------------- the team's meetings (Step 9e)
+
+def team_meetings(meetings: list[dict], members: set[str], *, start: str, end: str) -> list[dict]:
+    """Meetings (rows of max/store/meetings.py) starting in [start, end) that everyone in this channel may hear of:
+    every person invited is a member of it. Private, cancelled and gone meetings never; nor one person's own blocks
+    (fewer than 2 people)."""
+    out = []
+    for m in meetings:
+        people = m.get("people") or []
+        if m.get("deleted") or m.get("cancelled") or m.get("sensitivity") in ("private", "personal"):
+            continue
+        if not (start <= m["start_at"] < end) or not m.get("subject") or len(people) < 2:
+            continue
+        if all(p.get("aad") and p["aad"] in members for p in people):
+            out.append(m)
+    return sorted(out, key=lambda m: (m["start_at"], m["subject"]))
+
+
+def meeting_line(m: dict, tz) -> str:
+    """"🗓️ **Pricing weekly** · Fri 4 Dec 14:00" (team time)."""
+    local = datetime.fromisoformat(m["start_at"].replace("Z", "+00:00")).astimezone(tz)
+    when = "all day" if m.get("all_day") else f"{local:%H:%M}"
+    return f"🗓️ **{m['subject']}** · {day_text(local.date().isoformat())} {when}"

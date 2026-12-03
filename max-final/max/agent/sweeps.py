@@ -254,6 +254,9 @@ def digest_card(conn, lim, team: str, channels: list[dict], members: set[str], n
                  for d in ps.decisions(conn, places)]
     tasks = ps.tasks_in(conn, places)
     s = dg.sections(decisions, tasks, today=today, since=since, coming_days=lim.digest.coming_up_days)
+    from max.store import meetings as ms               # Step 9e: the team's meetings in "Coming up"
+    until = iso(now + timedelta(days=lim.digest.coming_up_days))
+    s["meetings"] = dg.team_meetings(ms.between(conn, iso(now), until), members, start=iso(now), end=until)
     week = f"week of {(today - timedelta(days=today.weekday())):%a} {(today - timedelta(days=today.weekday())).day} " \
            f"{(today - timedelta(days=today.weekday())):%b}"
     if dg.quiet(s):
@@ -268,7 +271,11 @@ def digest_card(conn, lim, team: str, channels: list[dict], members: set[str], n
             lines = [dg.decision_line(d, _decision_link(conn, places, d)) for d in items[:cap]]
         else:
             lines = [dg.task_line(key, t, today, _plan_link(conn, places, t)) for t in items[:cap]]
-        shown.append((icon, title, lines, max(0, len(items) - cap)))
+        more = max(0, len(items) - cap)
+        if key == "coming":                            # Step 9e: then the meetings, with their own cap
+            lines += [dg.meeting_line(m, tz) for m in s["meetings"][:cap]]
+            more += max(0, len(s["meetings"]) - cap)
+        shown.append((icon, title, lines, more))
     return pj.digest(team=team, week=week, count=dg.count_line(s), sections=shown)
 
 
