@@ -108,6 +108,39 @@ time = "09:00"                   # team time
 items_per_section = 5            # then "+N more"
 coming_up_days = 7               # "coming up": tasks due in the next this many days
 
+[meetings]
+# Finding a free time and booking (Step 9). Slots are found by code from everyone's free/busy, in team time
+default_minutes = 30             # a meeting's length when the asker gives none
+slot_step_min = 30               # start times on the clock: :00 and :30
+min_notice_min = 120             # the earliest offered start is this long from now
+lunch = "12:00-13:00"            # team time; morning = work start to lunch, afternoon = lunch to work end ("" = none)
+lunch_protected = true           # no meeting across lunch
+options = 3                      # times offered on the card (on different days when possible)
+default_days = 5                 # no day given: look at the next this many work days
+widen_days = 5                   # nothing fits: look this many work days further, once
+max_people = 15                  # people in one meeting (one free/busy read covers at most 20)
+tentative_is_busy = true         # "tentative" counts as busy; only if nothing else fits it is offered, labelled
+
+[mail]
+# Emails in the asker's name, after their own click on the card (Step 9). Inside the company only in R1
+per_person_per_day = 20          # emails one person sends through Max per day (0 = Max sends no email)
+company_per_day = 100            # all emails through Max per day, whole company (0 = Max sends no email)
+max_recipients = 10              # To + Cc of one email (no BCC, no attachments: a link to the Teams file instead)
+max_body_chars = 5000            # longest email text
+company_domains = ["thirdwave.example"]   # addresses must be on one of these (exactly) and in the company directory
+allowed_link_hosts = ["thirdwave.sharepoint.com", "teams.microsoft.com"]   # links in an email may only go here
+footer = "Written with Max"      # the small last line of every email, after the asker's name
+
+[briefs]
+# The short brief card in the meeting chat before a Teams meeting (Step 9)
+on = true
+lead_min = 15                    # posted this long before the start
+min_lead_min = 5                 # a meeting made or moved later still gets its brief if this much time is left
+max_tasks = 5                    # open / late tasks of the people coming
+max_decisions = 3                # decisions since the last meeting
+max_files = 3                    # related files
+agenda_lines = 3                 # the invite's agenda, shortened to at most this many lines
+
 [quality]
 # the memory test's pass marks (python run.py memory-quality); any model must reach them
 memory_facts_correct = 0.90      # facts Max learned that are right (precision)

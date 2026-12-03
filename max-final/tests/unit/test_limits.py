@@ -193,3 +193,49 @@ def test_one_limits_file_for_everyone(tmp_path, monkeypatch):
     m = Meter()
     m.set_limits(daily_usd=4)
     assert LimitsStore().get().ai.daily_budget_usd == 4.0            # what `run.py settings` reads
+
+
+# ---- Step 9: meetings, mail and briefs
+def test_meeting_mail_and_brief_defaults_load():
+    lim = LimitsStore(user_file=None).get()
+    m, mail, b = lim.meetings, lim.mail, lim.briefs
+    assert (m.default_minutes, m.slot_step_min, m.min_notice_min, m.lunch, m.lunch_protected) == (30, 30, 120, "12:00-13:00", True)
+    assert (m.options, m.default_days, m.widen_days, m.max_people, m.tentative_is_busy) == (3, 5, 5, 15, True)
+    assert (mail.per_person_per_day, mail.company_per_day, mail.max_recipients, mail.max_body_chars) == (20, 100, 10, 5000)
+    assert mail.company_domains == ["thirdwave.example"] and mail.footer == "Written with Max"
+    assert {"thirdwave.sharepoint.com", "teams.microsoft.com"} <= set(mail.allowed_link_hosts)
+    assert (b.on, b.lead_min, b.min_lead_min, b.max_tasks, b.max_decisions, b.max_files, b.agenda_lines) == (True, 15, 5, 5, 3, 3, 3)
+
+
+@pytest.mark.parametrize("text", [
+    '[meetings]\nlunch = "13:00-12:00"\n',                 # ends before it starts
+    '[meetings]\nlunch = "noon"\n',
+    '[meetings]\nmax_people = 50\n',                       # one free/busy read covers at most 20
+    '[mail]\ncompany_domains = []\n',
+    '[mail]\ncompany_domains = ["https://thirdwave.example/"]\n',
+    '[briefs]\nmin_lead_min = 20\n',                       # more than lead_min
+])
+def test_bad_meeting_mail_brief_values_are_reported(tmp_path, text):
+    user = tmp_path / "limits.toml"
+    write(user, text)
+    store = LimitsStore(user_file=user)
+    assert store.get().meetings.lunch == "12:00-13:00" and store.problem
+
+
+def test_domains_are_kept_lowercase_and_no_lunch_is_allowed(tmp_path):
+    user = tmp_path / "limits.toml"
+    write(user, '[mail]\ncompany_domains = ["ThirdWave.Example", "thirdwave.co"]\n[meetings]\nlunch = ""\n')
+    lim = LimitsStore(user_file=user).get()
+    assert lim.mail.company_domains == ["thirdwave.example", "thirdwave.co"] and lim.meetings.lunch == ""
+
+
+def test_saving_lists_and_true_false_gives_a_file_that_loads_again(tmp_path):
+    user = tmp_path / "limits.toml"
+    store = LimitsStore(user_file=user)
+    store.update({"mail": {"allowed_link_hosts": ["teams.microsoft.com"], "footer": 'Sent "with" Max'},
+                  "briefs": {"on": False}, "chases": {"on": False}})
+    again = LimitsStore(user_file=user)
+    lim = again.get()
+    assert again.problem is None
+    assert lim.mail.allowed_link_hosts == ["teams.microsoft.com"] and lim.mail.footer == 'Sent "with" Max'
+    assert lim.briefs.on is False and lim.chases.on is False
