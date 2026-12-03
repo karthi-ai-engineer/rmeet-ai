@@ -348,6 +348,41 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
             rs.finish(conn, rid, state="done", status="answered", answer="(mail test: not sent)")
         return out
 
+    @web.post("/meetings/try")          # Step 9d
+    async def meetings_try(request: Request):
+        """The meeting test (tests/meeting_quality.py): a request to Max as a person, in their 1:1 chat or (with
+        "place") a channel thread / chat, paid from the weekly test budget; nothing is posted and nothing is booked
+        (the card is never clicked: it is closed here). Returns the answer, the card's data (pending) and the trail.
+        Body: {"user", "name", "text", "place" (optional place key)}."""
+        from max.store import cards as cs
+        body = await request.json()
+        conn = knowledge.conn
+        user, text = str(body.get("user") or ""), str(body.get("text") or "").strip()
+        if not user or not text:
+            return JSONResponse({"error": "user and text are required"}, status_code=400)
+        mid = f"meetings-test-{uuid.uuid4().hex}"
+        p = kn.place(conn, str(body.get("place") or "")) if body.get("place") else None
+        if p is not None and p["kind"] == "channel":
+            inc = Incoming(id=mid, text=text, conversation_id=f"{p['graph_id']};messageid={mid}",
+                           conversation_type="channel", asker_id=user, asker_name=str(body.get("name") or ""),
+                           team_id=p["team_id"], channel_id=p["graph_id"], thread_root=mid)
+        elif p is not None:
+            inc = Incoming(id=mid, text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
+                           asker_id=user, asker_name=str(body.get("name") or ""))
+        else:
+            inc = Incoming(id=mid, text=text, conversation_id=f"test:{mid}", conversation_type="personal",
+                           asker_id=user, asker_name=str(body.get("name") or ""))
+        rid = await answers.take(inc, CaptureOut(), test=True)
+        run = await answers.finished(rid)
+        paused = rs.paused(conn, rid) or {}
+        out = {"answer": run["answer"], "state": run["state"], "pending": paused.get("pending"),
+               "trail": rs.trail(conn, rid), "cost_usd": run["cost_usd"]}
+        if run["state"] == "waiting_approval":                    # never clicked here: the run ends, the card closes
+            rs.finish(conn, rid, state="done", status="answered", answer="(meeting test: not clicked)")
+            for c in cs.for_run(conn, rid):
+                cs.close(conn, c["id"], verb="test")
+        return out
+
     @web.post("/agent/ask")
     async def agent_ask(request: Request):
         """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an

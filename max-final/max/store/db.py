@@ -451,6 +451,23 @@ MIGRATIONS: list[list[str]] = [
         )""",
         "CREATE INDEX sent_mail_day ON sent_mail (day, asker)",
     ],
+    # Step 9d: meetings Max booked, moved or cancelled for a person (after their own click), each done once
+    [
+        """CREATE TABLE meeting_actions (
+            key        TEXT PRIMARY KEY,             -- the done-once key (a booking's Graph transactionId)
+            run_id     TEXT,
+            card_id    TEXT NOT NULL DEFAULT '',
+            asker      TEXT NOT NULL,                -- AAD id: the organizer, in whose name it was done
+            kind       TEXT NOT NULL,                -- book | move | cancel
+            event_id   TEXT NOT NULL DEFAULT '',     -- the asker's copy of the meeting
+            start_at   TEXT,                         -- the (new) time, UTC
+            end_at     TEXT,
+            state      TEXT NOT NULL,                -- doing (sent to Outlook, no answer yet) | done | failed
+            note       TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""",
+    ],
 ]
 
 

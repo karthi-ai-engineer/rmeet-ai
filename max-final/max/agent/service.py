@@ -28,11 +28,13 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from ai_usage import TEST_SOURCE, prices
-from max.agent import checks, compact, mail_tools, plan_tools, reminder_cards, tools
+from max.agent import checks, compact, mail_tools, meeting_tools, plan_tools, reminder_cards, tools
 from max.agent.intake import Incoming, Situation, allowed_places, intake
 from max.agent.intake import task_budget as intake_budget
 from max.agent.mail_cards import KINDS as MAIL_KINDS
 from max.agent.mail_cards import MailCards
+from max.agent.meeting_cards import KINDS as MEETING_KINDS   # Step 9d: meetings
+from max.agent.meeting_cards import MeetingCards
 from max.agent.memory_cards import MemoryCards
 from max.agent.plan_cards import KINDS as PLAN_KINDS
 from max.agent.plan_cards import PlanCards
@@ -194,7 +196,8 @@ def until_text(hours: float, tz) -> str:
 _hhmm = cardjson.hhmm
 
 
-SKILLS = ("answer", "decisions", "plan", "email")   # skill files (10-skill-files.md); Step 8: decisions + plan; 9c: email
+SKILLS = ("answer", "decisions", "plan", "email", "meetings")   # skill files (10-skill-files.md); Step 8: decisions +
+                                                                # plan; Step 9c: email; 9d: meetings
 
 
 def instructions(notepad: bool = False) -> str:
@@ -277,7 +280,7 @@ class Metered:
 split_status = checks.split_status   # (kept here too: tests and callers know it by this name)
 
 
-class Answers(MemoryCards, PlanCards, MailCards):
+class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
     def __init__(self, knowledge, llm, limits, *, clock: Callable[[], float] = time.monotonic):
         self.knowledge, self.llm, self.limits, self.clock = knowledge, llm, limits, clock
         self.conn = knowledge.conn
@@ -403,6 +406,8 @@ class Answers(MemoryCards, PlanCards, MailCards):
                                                       if inc.id.startswith("plans-test-") else set())
                 if not inc.id.startswith("mail-test-"):                          # Step 9c: only the mail test
                     offered -= set(mail_tools.ACTIONS) | set(mail_tools.PRIVATE_ONLY)
+                if not inc.id.startswith("meetings-test-"):       # Step 9d: only the meeting test may propose
+                    offered -= set(meeting_tools.WRITES)          # (its cards are never clicked: nothing booked)
             if situation.shared:                              # Step 9c: "your mail is yours": only in the 1:1 chat
                 offered -= set(mail_tools.PRIVATE_ONLY)
             if not notepad:                                   # the notepad is off (a setting): Max as before Step 8
@@ -442,6 +447,9 @@ class Answers(MemoryCards, PlanCards, MailCards):
                 if name in mail_tools.ACTIONS:                     # Step 9c: email (max/agent/mail_cards.py)
                     job.steps += 1
                     return await self._mail_action(job, name, args, call_id)
+                if name in meeting_tools.ACTIONS:                  # Step 9d: meetings (max/agent/meeting_cards.py)
+                    job.steps += 1
+                    return await self._meeting_action(job, name, args, call_id)
                 job.steps += 1
                 job.doing = doing_text(name, args)
                 if run.checklist is None:                           # with a checklist the card shows only its steps
@@ -852,6 +860,8 @@ class Answers(MemoryCards, PlanCards, MailCards):
         mris = card["allowed_mri"]
         if kind in MAIL_KINDS:                                          # Step 9c: max/agent/mail_cards.py
             return self.mail_view(card, personal, editing)
+        if kind in MEETING_KINDS:                                       # Step 9d: max/agent/meeting_cards.py
+            return self.meeting_view(card, personal)
         if state == "expired":
             return cardjson.expired()
         if kind == "working":
@@ -902,6 +912,8 @@ class Answers(MemoryCards, PlanCards, MailCards):
             return "message", "This card is no longer active."
         if card["kind"] in PLAN_KINDS:                  # plan cards stay open: item clicks (max/agent/plan_cards.py)
             return await self.plan_card_action(card, verb, user, user_name, inputs, out)
+        if card["kind"] in MEETING_KINDS:               # Step 9d: a taken time opens the card again (meeting_cards.py)
+            return await self.meeting_card_action(card, verb, user, user_name, inputs, out)
         current = self._current_card(card)              # a closed Working card: show what that message has now
         if current["id"] != card["id"]:
             if current["kind"] in PLAN_KINDS:
@@ -1157,7 +1169,7 @@ class Answers(MemoryCards, PlanCards, MailCards):
             n += await self._tell(run, RESTARTED_TEXT, out_for, now)
         for run in rs.waiting(self.conn):
             card = next((c for c in reversed(cs.for_run(self.conn, run["id"]))
-                         if c["kind"] in ("approval", "continue", "task_approval", *MAIL_KINDS)), None)
+                         if c["kind"] in ("approval", "continue", "task_approval", *MAIL_KINDS, *MEETING_KINDS)), None)
             if card is None or card["state"] != "done":
                 continue                                   # still waiting for the person: fine after a restart
             d = card["data"]
@@ -1170,7 +1182,11 @@ class Answers(MemoryCards, PlanCards, MailCards):
                     continue
                 n += await self._tell(run, text, out_for, now)
                 continue
-            if card["kind"] == "task_approval":            # a plan / task change: done (or not) at the click itself
+            if card["kind"] in MEETING_KINDS:              # Step 9d: done (or not) at the click itself
+                text, made = self.meeting_restart_text(card)
+                rs.finish(self.conn, run["id"], state="done" if made else "failed", status="answered" if made else
+                          None, answer=text, error=None if made else "restarted during a meeting action")
+            elif card["kind"] == "task_approval":            # a plan / task change: done (or not) at the click itself
                 made = card["done_verb"] == "approve" and bool(d.get("made") or d.get("changed"))
                 text = "✅ Done (I was restarted just after, so this is my short answer)." if made else \
                     "Nothing changed." if card["done_verb"] != "approve" else \
