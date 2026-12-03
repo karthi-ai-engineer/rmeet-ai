@@ -82,6 +82,29 @@ def _plans(text: str, results: list[dict], body: dict) -> dict | None:
     return None
 
 
+def _meetings(text: str, results: list[dict], body: dict) -> dict | None:
+    """Step 9d triggers: "set up N min with A and B next week about X" (propose_meeting), "cancel the meeting about X
+    because Y" (get_calendar, then cancel_meeting). After the card's result: repeat it. None: not one of them."""
+    book = re.search(r"\bset up (\d+) min(?:utes)? with (.+?) next week about (?:the )?(.+?)[.?!]?$", text, re.I)
+    cancel = re.search(r"\bcancel the meeting about (?:the )?(.+?) because (.+?)[.?!]?$", text, re.I)
+    if body.get("tool_choice") == "none" or not (book or cancel):
+        return None
+    last = results[-1]["content"] if results else ""
+    if len(results) >= (1 if book else 2):                  # the card's result (after the click): repeat it
+        return {"content": f"{last.split(' Tell ')[0].split(' Say so')[0]}\nSTATUS: answered"}
+    if book:
+        people = [p.strip() for p in re.split(r",| and ", book.group(2)) if p.strip()]
+        topic = book.group(3).strip()
+        return _call("propose_meeting", {"people": people, "duration_min": int(book.group(1)), "range": "next_week",
+                                         "title": topic[:1].upper() + topic[1:], "agenda": [topic]})
+    if not results:
+        return _call("get_calendar", {"range": "next_week"})
+    line = next((x for x in last.splitlines() if cancel.group(1).lower() in x.lower() and x.startswith("[S")), None)
+    if line is None:
+        return {"content": "I couldn't find that meeting in your calendar.\nSTATUS: not_found"}
+    return _call("cancel_meeting", {"meeting": line[1:line.index("]")], "reason": cancel.group(2)})
+
+
 def reply(body: dict) -> dict:
     messages, tools = body.get("messages", []), body.get("tools") or []
     if not tools:                                            # a helper step
@@ -103,6 +126,9 @@ def reply(body: dict) -> dict:
     last_user = next((m.get("content") or "" for m in reversed(messages) if m["role"] == "user"), "")
     if GREETING.match(text) and len(text.split()) <= 3:
         return {"content": f"Hi {name}, I'm Max 👋 Ask me anything about your team's chats and files.\nSTATUS: answered"}
+    meetings = _meetings(text, results, body)                 # Step 9d: meetings (a click resumes the run too)
+    if meetings is not None:
+        return meetings
     if "budget was refilled" in last_user:                   # after Continue (Step 6)
         return {"content": "Done: I went through everything you asked for.\nSTATUS: answered"}
     if "budget for this question is used up" in last_user:   # "Stop here, post what you have"
