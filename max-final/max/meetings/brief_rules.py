@@ -81,7 +81,8 @@ def should_brief(event_json: dict, now: datetime, settings, company_domains, opt
         return False, "private"
     if e.get("isAllDay"):
         return False, "all_day"
-    if (e.get("showAs") or "").lower() == "free":
+    # "free" is the organizer's choice; on an attendee's copy it may only mean they haven't answered or declined
+    if (e.get("showAs") or "").lower() == "free" and e.get("isOrganizer", True) is not False:
         return False, "free"
     if series_of(e) and series_of(e) in set(opted_out_series or ()):
         return False, "opted_out"
@@ -125,10 +126,12 @@ COMMON_STARTS = {
     "notes", "actions", "action", "items", "agenda", "topics", "welcome", "summary", "overview", "progress", "risks",
     "issues", "blockers", "steps", "goals", "priorities", "timeline", "results", "prepare", "walk", "talk",
     "present", "approve", "align", "ask", "brainstorm", "retro", "aob", "then", "also", "first", "last",
+    "cut", "finalise", "finalize", "sign",
 }
 
 _TOKEN = re.compile(r"[^\W_](?:[\w&'’.-]*[^\W_])?")
-_BULLET = re.compile(r"^\s*(?:[-•*·]|\d{1,2}[.)])\s+")
+_BULLET = re.compile(r"^\s*(?:[-–—•*·]|\d{1,2}[.)])\s+")
+_TIME = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])")          # 10:00, 9:30
 
 
 def _date_word(token: str) -> str | None:
@@ -149,6 +152,18 @@ def _digits(text: str) -> set[str]:
     return {d.lstrip("0") or "0" for d in re.findall(r"\d+", text)}
 
 
+def _times(text: str) -> set[str]:
+    """Clock times in a text, written the same way ("9:30" and "09:30" -> "09:30")."""
+    return {f"{int(h):02d}:{m}" for h, m in _TIME.findall(text)}
+
+
+def _numbers(line: str) -> tuple[set[str], set[str]]:
+    """(numbers, clock times) of one line, without its list number or bullet: "2. Price list at 10:00" ->
+    (set(), {"10:00"}); the digits of a time are not numbers of their own."""
+    line = _BULLET.sub("", line)
+    return _digits(_TIME.sub(" ", line)), _times(line)
+
+
 def _words(text: str) -> list[tuple[str, bool]]:
     """(token, is at the start of a sentence) for each word of one line."""
     text = _BULLET.sub("", text)
@@ -161,17 +176,28 @@ def _words(text: str) -> list[tuple[str, bool]]:
 
 
 def agenda_ok(original_text: str, short_lines: list[str], max_lines: int = 3) -> list[str]:
-    """Problems with the AI's shortened agenda: more than `max_lines` lines, or any number, date or name that is
-    not in the invite's own text. [] = the short agenda may be used; else use the invite's own first lines."""
+    """Problems with the AI's shortened agenda: more than `max_lines` lines, or any number, time, date or name that
+    is not in the invite's own text. [] = the short agenda may be used; else use the invite's own first lines.
+    Known from the invite: its numbers (not its list numbers "1." / bullets, not the digits inside a time), its
+    clock times exactly, month and day names written with a capital ("we may decide" doesn't make "May" known)."""
     problems = []
     lines = [ln for ln in short_lines if ln.strip()]
     if len(lines) > max_lines:
         problems.append(f"More than {max_lines} lines ({len(lines)})")
-    original_words = {w.casefold() for line in original_text.splitlines() for w, _ in _words(line)}
-    original_dates = {d for w in original_words if (d := _date_word(w.capitalize()))}
-    original_digits = _digits(original_text)
+    original_tokens = [w for line in original_text.splitlines() for w, _ in _words(line)]
+    original_words = {w.casefold() for w in original_tokens}
+    original_dates = {d for w in original_tokens
+                      if (w[0].isupper() or w.casefold() in RELATIVE_DAYS) and (d := _date_word(w))}
+    original_digits, original_times = set(), set()
+    for line in original_text.splitlines():
+        digits, times = _numbers(line)
+        original_digits |= digits
+        original_times |= times
     for line in lines:
-        for d in sorted(_digits(line) - original_digits):
+        digits, times = _numbers(line)
+        for t in sorted(times - original_times):
+            problems.append(f'New time "{t}" in: {line}')
+        for d in sorted(digits - original_digits):
             problems.append(f'New number "{d}" in: {line}')
         for token, at_start in _words(line):
             low = token.casefold()

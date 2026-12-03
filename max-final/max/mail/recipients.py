@@ -3,7 +3,8 @@ Who an email may go to, and the checks on the email itself (Step 9; decisions 7 
 never writes an address, code turns names into addresses here.
 
   resolve(["Praga", "omar@thirdwave.example"], directory, company_domains)   one Recipient per item, in order
-  check_email(draft, settings, sent_today_by_person, sent_today_company)     problems in plain words ([] = OK)
+  check_email(draft, settings, sent_today_by_person, sent_today_company, directory=None)
+                                                                             problems in plain words ([] = OK)
 
 Inside the company only (R1): an address must be (1) plain ASCII, (2) on one of the company domains EXACTLY
 ("thirdwave.example.evil.com" and "thirdwave-example.com" are outside), and (3) a member user in the directory.
@@ -20,7 +21,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from max.mail.text import INVISIBLE, find_links, link_host
+from max.mail.text import find_links, hidden_chars, link_host, link_tricks
 
 ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+")
 HTML_TAG = re.compile(r"<\s*/?\s*[a-z!][^>]*>", re.IGNORECASE)
@@ -150,9 +151,12 @@ class Draft:
     attachments: tuple = ()
 
 
-def check_email(draft: Draft | dict, settings, sent_today_by_person: int, sent_today_company: int) -> list[str]:
+def check_email(draft: Draft | dict, settings, sent_today_by_person: int, sent_today_company: int,
+                directory: list[dict] | None = None) -> list[str]:
     """Every rule the email breaks, in plain words ([] = it may go on the card / be sent). `settings` = the limits
-    (uses [mail]); the two counts = emails already sent through Max today by the asker / by everyone."""
+    (uses [mail]); the two counts = emails already sent through Max today by the asker / by everyone. With
+    `directory` (Graph directory objects, as for resolve), every To / Cc address must also be a member there: a
+    guest, group, switched-off or unknown address is a problem."""
     d = Draft(**draft) if isinstance(draft, dict) else draft
     m = settings.mail
     out = []
@@ -164,6 +168,10 @@ def check_email(draft: Draft | dict, settings, sent_today_by_person: int, sent_t
     for a in sorted(people):
         if not ADDRESS.fullmatch(a) or not _domain_ok(a, m.company_domains):
             out.append(f"{a} {REASONS['outside']}.")
+        elif directory is not None:
+            r = _one(a, directory, m.company_domains)
+            if not r.ok:
+                out.append(f"{a} {REASONS[r.problem]}.")
     if d.bcc:
         out.append("No BCC: everyone on the email is shown on the card.")
     if d.attachments:
@@ -176,12 +184,15 @@ def check_email(draft: Draft | dict, settings, sent_today_by_person: int, sent_t
         out.append(f"The email is too long: at most {m.max_body_chars} characters (this one has {len(d.body)}).")
     if HTML_TAG.search(d.body or "") or HTML_TAG.search(d.subject or ""):
         out.append("Plain text only (no HTML).")
-    if INVISIBLE.search(d.body or "") or INVISIBLE.search(d.subject or ""):
+    if hidden_chars(d.body) or hidden_chars(d.subject):
         out.append("The text has hidden characters in it.")
     for link in find_links(f"{d.subject}\n{d.body}"):
         host = link_host(link)
         scheme = link.split("://")[0].lower() if "://" in link else "http"
-        if scheme not in ("http", "https") or host not in m.allowed_link_hosts:
+        trick = link_tricks(link)
+        if trick:
+            out.append(f"Links may only go to company sites, written plainly ({trick}): {link}")
+        elif scheme not in ("http", "https") or host not in m.allowed_link_hosts:
             out.append(f"Links may only go to company sites: {link}")
     if m.per_person_per_day == 0 or m.company_per_day == 0:
         out.append("Sending email through Max is turned off in the settings.")

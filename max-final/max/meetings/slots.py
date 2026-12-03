@@ -4,9 +4,12 @@ when (from a fixed list); this code reads everyone's free/busy and picks the tim
 
   people = parse_schedule(graph_json)                     the Graph getSchedule answer -> one Schedule per person
   window = resolve_range("this_week", "morning", now, lim)  which team-time days (and part of the day) to look at
+                                                            (RANGE_HELP: exactly the words it accepts)
   found  = find_slots(people, 30, window, now, lim)       up to [meetings] options times, best first per day
-  still_free(slot, people) / now_busy(slot, people)       the check again at the click (decision 13)
+  still_free(slot, people, now=, settings=) / now_busy(…)  the check again at the click (decision 13)
   problems_at(start, 30, people, now, lim)                what breaks at a time the person typed ("Other time")
+  ignore=(old_start, old_end)                             (find_slots, problems_at, still_free, now_busy) moving a
+                                                          meeting: its own busy blocks don't count, for everyone
 
 Rules (docs/research/step-9-scheduling.md §1, §4):
 - hard: start on the step (:00 / :30 team time), at least min_notice_min from now, inside the window's hours, not
@@ -31,7 +34,7 @@ from max.clock import at_local, utc
 from max.meetings.times import graph_time, zone
 
 PARTS = ("any", "morning", "afternoon")
-RANGE_HELP = "use today, tomorrow, this_week, next_week or a date YYYY-MM-DD"
+RANGE_HELP = "use today, tomorrow, this_week, next_week, a date YYYY-MM-DD, or none (the next work days)"
 BLOCKING = {"busy": "busy", "tentative": "tentative", "oof": "oof", "unknown": "busy"}   # free, workingElsewhere: free
 WORST = {"tentative": 1, "busy": 2, "oof": 3}         # two blocks overlap a slot: the worse one counts
 GRAPH_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -178,9 +181,12 @@ def _work_days_from(day: date, n: int, settings, part: str, now: datetime) -> tu
 
 
 def resolve_range(range: str | None, part_of_day: str | None, now: datetime, settings) -> Window:
-    """The AI's `range` (today, tomorrow, this_week, next_week, a date YYYY-MM-DD, or none) and `part_of_day`
-    (morning, afternoon, any) as team-time work days. A day without time left, or not a work day, moves on to the
-    next work day and the note says so. Raises ValueError for anything else (a past date, an unknown word)."""
+    """The AI's `range` and `part_of_day` (morning, afternoon, any; none = any) as team-time work days. `range`:
+    today, tomorrow, this_week, next_week, a date YYYY-MM-DD (also written date:YYYY-MM-DD), or none / any / empty
+    (the next [meetings] default_days work days). Nothing else: no "from … to …" ranges. A day without time left,
+    or not a work day, moves on to the next work day and the note says so. Raises ValueError, in plain words, for
+    anything else: an unknown word, a past date, a date more than [meetings] max_days_ahead days ahead, or no work
+    day in reach with room for a meeting."""
     part = (part_of_day or "any").strip().lower()
     if part not in PARTS:
         raise ValueError(f"part of day {part_of_day!r}: use morning, afternoon or any")
@@ -196,17 +202,24 @@ def resolve_range(range: str | None, part_of_day: str | None, now: datetime, set
             d += timedelta(days=1)
         return tuple(out)
 
+    def found(days: tuple, note: str = "") -> Window:
+        if not days:
+            when = "" if part == "any" else f" in the {part}"
+            raise ValueError(f"No work day in reach has room for a {settings.meetings.default_minutes}-min meeting"
+                             f"{when}; try another day or part of the day")
+        return Window(days, part, note)
+
     sunday = today + timedelta(days=6 - today.weekday())
     if r in ("", "none", "any"):
-        return Window(_work_days_from(today, settings.meetings.default_days, settings, part, now), part)
+        return found(_work_days_from(today, settings.meetings.default_days, settings, part, now))
     if r == "next_week":
-        return Window(days_with_time(sunday + timedelta(days=1), sunday + timedelta(days=7)), part)
+        return found(days_with_time(sunday + timedelta(days=1), sunday + timedelta(days=7)))
     if r == "this_week":
         days = days_with_time(today, sunday)
         if days:
             return Window(days, part)
-        return Window(days_with_time(sunday + timedelta(days=1), sunday + timedelta(days=7)), part,
-                      "This week is full; looking at next week.")
+        return found(days_with_time(sunday + timedelta(days=1), sunday + timedelta(days=7)),
+                     "This week is full; looking at next week.")
     if r in ("today", "tomorrow"):
         day, name = (today, "Today") if r == "today" else (today + timedelta(days=1), "Tomorrow")
     else:
@@ -216,10 +229,13 @@ def resolve_range(range: str | None, part_of_day: str | None, now: datetime, set
             raise ValueError(f"unknown range {range!r}: {RANGE_HELP}") from None
         if day < today:
             raise ValueError(f"{day_text(day)} is in the past")
+        ahead = settings.meetings.max_days_ahead
+        if (day - today).days > ahead or day > date.max - timedelta(days=400):
+            raise ValueError(f"{day_text(day)} {day.year} is too far ahead: at most {ahead} days from today")
         name = day_text(day)
     if _has_time(day, part, now, settings):
         return Window((day,), part)
-    instead = _work_days_from(day + timedelta(days=1), 1, settings, part, now)
+    instead = found(_work_days_from(day + timedelta(days=1), 1, settings, part, now)).days
     if day.weekday() not in settings.time.days:
         why = f"{name} ({day_text(day)}) is not a work day" if name in ("Today", "Tomorrow") else \
               f"{name} is not a work day"
@@ -370,16 +386,29 @@ def _least_bad(people, minutes, window, now, settings) -> list[Slot]:
     return sorted(picked + rest[:settings.meetings.options - len(picked)], key=lambda s: s.start)
 
 
+def _without(people: list[Schedule], ignore) -> list[Schedule]:
+    """Moving a meeting: drop every busy block at exactly its old time (start, end), for everyone, so the meeting
+    never blocks itself (also when the new time overlaps the old one). ignore None = nothing dropped."""
+    if not ignore:
+        return list(people)
+    a, b = utc(ignore[0]), utc(ignore[1])
+    return [Schedule(p.person, tuple(x for x in p.busy if not (x.start == a and x.end == b)), p.hours, p.problem)
+            for p in people]
+
+
 def find_slots(people_schedules: list[Schedule], duration_min: int | None, window: Window, now: datetime,
-               settings) -> Found:
+               settings, ignore: tuple | None = None) -> Found:
     """Up to [meetings] options times when everyone can meet (people include the asker). duration_min None = the
-    default length. Raises ValueError for more than max_people people or a length that isn't positive."""
+    default length. ignore = (start, end) of the meeting being moved (see _without). Raises ValueError for more
+    than max_people people or a length that isn't positive. kind "tentative" whenever an offered time has someone
+    tentative (also when the setting counts tentative as free)."""
     m = settings.meetings
     minutes = m.default_minutes if duration_min is None else int(duration_min)
     if minutes <= 0:
         raise ValueError("a meeting needs a length of at least 1 minute")
     if len(people_schedules) > m.max_people:
         raise ValueError(f"at most {m.max_people} people in one meeting (asked: {len(people_schedules)} people)")
+    people_schedules = _without(people_schedules, ignore)
     tz = _team(settings)
     key = _rank(tz)
     unknown = tuple(p.person for p in people_schedules if p.problem)
@@ -388,11 +417,12 @@ def find_slots(people_schedules: list[Schedule], duration_min: int | None, windo
     if m.widen_days > 0:
         windows.append((_widen(window, m.widen_days, now, settings), True))
     for w, widened in windows:
-        passes = [(not m.tentative_is_busy, "free")] + ([(True, "tentative")] if m.tentative_is_busy else [])
-        for allow, kind in passes:
+        for allow in ([not m.tentative_is_busy] + ([True] if m.tentative_is_busy else [])):
             slots = _search(people_schedules, minutes, w, now, settings, allow)
             if slots:
-                return Found(tuple(_pick(slots, m.options, key, tz)), kind, widened, w, unknown)
+                picked = tuple(_pick(slots, m.options, key, tz))
+                kind = "tentative" if any(s.tentative for s in picked) else "free"
+                return Found(picked, kind, widened, w, unknown)
     w, widened = windows[-1]
     slots = _least_bad(people_schedules, minutes, w, now, settings)
     return Found(tuple(slots), "least_bad" if slots else "none", widened, w, unknown)
@@ -400,11 +430,21 @@ def find_slots(people_schedules: list[Schedule], duration_min: int | None, windo
 
 # ---------------------------------------------------------------- checking one time
 
-def now_busy(slot: Slot, people_schedules: list[Schedule], tentative_is_busy: bool = True) -> list[str]:
+def too_soon(start: datetime, now: datetime, settings) -> str:
+    """Why a start time is now too soon, in plain words ("" = it isn't): before now + [meetings] min_notice_min."""
+    notice = settings.meetings.min_notice_min
+    if utc(start) < utc(now) + timedelta(minutes=notice):
+        return f"That time is too soon now: the earliest is {notice} min from now"
+    return ""
+
+
+def now_busy(slot: Slot, people_schedules: list[Schedule], tentative_is_busy: bool = True,
+             now: datetime | None = None, settings=None, ignore: tuple | None = None) -> list[str]:
     """Who is in the way of `slot` now (fresh free/busy, at the click). People already shown as busy, away or
-    tentative on the slot don't count again. [] = still free."""
+    tentative on the slot don't count again. With `now` and `settings`: a slot now too soon adds one plain sentence
+    after the people (too_soon). ignore: see find_slots. [] = still free."""
     look = _Look()
-    for p in people_schedules:
+    for p in _without(people_schedules, ignore):
         if p.problem:
             continue
         statuses = {b.status for b in p.busy if b.start < slot.end and b.end > slot.start}
@@ -413,18 +453,27 @@ def now_busy(slot: Slot, people_schedules: list[Schedule], tentative_is_busy: bo
             look.busy.append(p.person)
         elif "tentative" in statuses and tentative_is_busy and not known and p.person not in slot.tentative:
             look.busy.append(p.person)
+    if now is not None and settings is not None:
+        why = too_soon(slot.start, now, settings)
+        if why:
+            look.busy.append(why)
     return look.busy
 
 
-def still_free(slot: Slot, people_schedules: list[Schedule], tentative_is_busy: bool = True) -> bool:
-    """True if nobody new is busy at `slot` (the check again right before booking)."""
-    return not now_busy(slot, people_schedules, tentative_is_busy)
+def still_free(slot: Slot, people_schedules: list[Schedule], tentative_is_busy: bool = True,
+               now: datetime | None = None, settings=None, ignore: tuple | None = None) -> bool:
+    """True if nobody new is busy at `slot` (the check again right before booking) and, with `now` and
+    `settings`, it still starts at least [meetings] min_notice_min from now."""
+    return not now_busy(slot, people_schedules, tentative_is_busy, now, settings, ignore)
 
 
 def problems_at(start: datetime, duration_min: int, people_schedules: list[Schedule], now: datetime,
-                settings) -> list[str]:
+                settings, ignore: tuple | None = None) -> list[str]:
     """What breaks at a time the person typed ("Thursday 4 pm"), in plain words. [] = it fits. Not checked: the
-    step (a typed 16:10 is fine)."""
+    step (a typed 16:10 is fine). ignore: see find_slots."""
+    if duration_min is None or duration_min < 1:
+        return ["A meeting needs a length of at least 1 minute"]
+    people_schedules = _without(people_schedules, ignore)
     tz = _team(settings)
     start = utc(start)
     end = start + timedelta(minutes=duration_min)

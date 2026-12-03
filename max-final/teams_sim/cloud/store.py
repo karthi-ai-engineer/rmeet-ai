@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 7  # simulator data can always be rebuilt: a new version simply starts from the start set
+SCHEMA_VERSION = 8  # simulator data can always be rebuilt: a new version simply starts from the start set
 
 SCHEMA = [
     """CREATE TABLE people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, is_bot INTEGER NOT NULL DEFAULT 0,
@@ -84,11 +84,13 @@ SCHEMA = [
         series TEXT,                    -- the occurrences of one weekly meeting share it (Graph's seriesMasterId)
         transaction_id TEXT,            -- the creator's key: the same key again gives the same meeting
         categories TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, modified_at TEXT NOT NULL)""",
-    # everyone in a meeting, the organizer too. person = the company person (NULL: an outside guest); copy_id = the
-    # id of this person's own copy; response: organizer | none | accepted | tentativelyAccepted | declined
+    # everyone in a meeting, the organizer too. person = the company person (NULL: an outside guest, or Max);
+    # copy_id = the id of this person's own copy; response: organizer | none | accepted | tentativelyAccepted |
+    # declined. deleted = this copy is gone from Graph (the organizer's, once cancelled, like Outlook); the
+    # simulator's own Calendar screen still shows it struck through.
     """CREATE TABLE event_people (event_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, person TEXT,
         kind TEXT NOT NULL, response TEXT NOT NULL, response_at TEXT, copy_id TEXT UNIQUE,
-        PRIMARY KEY (event_id, address))""",
+        deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (event_id, address))""",
     "CREATE INDEX events_by_time ON events (start_at)",
     # ---- Outlook: mail
     """CREATE TABLE mail (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, internet_id TEXT NOT NULL,
@@ -622,6 +624,15 @@ def person_by_address(conn, address: str) -> str | None:
     return row[0] if row else None
 
 
+def bot_by_address(conn, address: str) -> str | None:
+    """A bot of the company (Max) with this address: inside the company, but no mailbox or calendar of its own."""
+    a = (address or "").strip().lower()
+    if not a.endswith("@" + DOMAIN):
+        return None
+    row = conn.execute("SELECT id FROM people WHERE id = ? AND is_bot = 1", (a.rsplit("@", 1)[0],)).fetchone()
+    return row[0] if row else None
+
+
 def outlook_id(*parts: str) -> str:
     """A stable Outlook-looking id ("AAMk…") for one person's copy of a meeting or mail, or a series."""
     raw = uuid.uuid5(_OUTLOOK_NS, ":".join(parts)).bytes
@@ -634,7 +645,8 @@ def add_event(conn, *, eid: str, subject: str, body: str, start: str, end: str, 
               transaction_id: str | None = None, categories: list[str] = (), created_at: str | None = None,
               cancelled: bool = False) -> str:
     """A meeting in the organizer's calendar and a copy in each attendee's (no transaction of its own: the world
-    loader and outlook.py wrap it). attendees (not the organizer): [{address, name?, kind?, response?}]."""
+    loader and outlook.py wrap it). attendees (not the organizer): [{address, name?, kind?, response?}].
+    cancelled: the organizer's copy is already deleted (see cancel_event)."""
     at = created_at or _now()
     ical = "040000008200E00074C5B7101A82E00800000000" + uuid.uuid5(_OUTLOOK_NS, f"ical:{eid}").hex.upper()
     conn.execute(
@@ -649,10 +661,12 @@ def add_event(conn, *, eid: str, subject: str, body: str, start: str, end: str, 
     for a in rows:
         address = a["address"].strip().lower()
         pid = person_by_address(conn, address)
-        name = person(conn, pid)["name"] if pid else (a.get("name") or address)
-        conn.execute("INSERT OR IGNORE INTO event_people VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        known = pid or bot_by_address(conn, address)
+        name = person(conn, known)["name"] if known else (a.get("name") or address)
+        conn.execute("INSERT OR IGNORE INTO event_people (event_id, address, name, person, kind, response, "
+                     "response_at, copy_id, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (eid, address, name, pid, a["kind"], a["response"], at if a["response"] != "none" else None,
-                      outlook_id("event", eid, pid) if pid else None))
+                      outlook_id("event", eid, pid) if pid else None, int(cancelled and a["kind"] == "organizer")))
     return eid
 
 
@@ -666,24 +680,28 @@ def event(conn, eid: str) -> dict:
     return d
 
 
-def event_copy(conn, copy_id: str) -> tuple[dict, str]:
-    """(the meeting, whose copy it is) for the id of one person's copy."""
-    row = conn.execute("SELECT event_id, person FROM event_people WHERE copy_id = ?", (copy_id,)).fetchone()
-    if not row:
+def event_copy(conn, copy_id: str, include_deleted: bool = False) -> tuple[dict, str]:
+    """(the meeting, whose copy it is) for the id of one person's copy. A deleted copy is not found (Graph: 404),
+    unless include_deleted (the simulator's own screens)."""
+    row = conn.execute("SELECT event_id, person, deleted FROM event_people WHERE copy_id = ?", (copy_id,)).fetchone()
+    if not row or (row[2] and not include_deleted):
         raise NotFound(f"no meeting {copy_id!r}")
     return event(conn, row[0]), row[1]
 
 
-def events_for(conn, pid: str, start: str, end: str) -> list[dict]:
-    """The meetings in this person's calendar that overlap [start, end) (UTC ISO), earliest first."""
+def events_for(conn, pid: str, start: str, end: str, include_deleted: bool = False) -> list[dict]:
+    """The meetings in this person's calendar that overlap [start, end) (UTC ISO), earliest first. Deleted copies
+    (the organizer's, once cancelled) only with include_deleted (the simulator's own Calendar screen)."""
     ids = [r[0] for r in conn.execute(
         """SELECT e.id FROM events e JOIN event_people p ON p.event_id = e.id
-           WHERE p.person = ? AND e.start_at < ? AND e.end_at > ? ORDER BY e.start_at, e.id""", (pid, end, start))]
+           WHERE p.person = ? AND e.start_at < ? AND e.end_at > ? AND (p.deleted = 0 OR ?)
+           ORDER BY e.start_at, e.id""", (pid, end, start, int(include_deleted)))]
     return [event(conn, i) for i in ids]
 
 
 def event_by_transaction(conn, organizer: str, transaction_id: str) -> str | None:
-    row = conn.execute("SELECT id FROM events WHERE organizer = ? AND transaction_id = ?",
+    """The organizer's meeting made with this key (a cancelled one is gone: the key may be used again)."""
+    row = conn.execute("SELECT id FROM events WHERE organizer = ? AND transaction_id = ? AND cancelled = 0",
                        (organizer, transaction_id)).fetchone()
     return row[0] if row else None
 
@@ -705,7 +723,9 @@ def change_event(conn, eid: str, **changes) -> dict:
 
 
 def cancel_event(conn, eid: str) -> dict:
+    """Cancelled, like Outlook: the organizer's copy is deleted, every attendee's copy stays, marked cancelled."""
     conn.execute("UPDATE events SET cancelled = 1, modified_at = ? WHERE id = ?", (_now(), eid))
+    conn.execute("UPDATE event_people SET deleted = 1 WHERE event_id = ? AND kind = 'organizer'", (eid,))
     return event(conn, eid)
 
 
@@ -751,8 +771,9 @@ def add_mail(conn, *, sender: str, sender_name: str, subject: str, body: str, to
         for r in rows:
             address = r["address"].strip().lower()
             pid = person_by_address(conn, address)
+            known = pid or bot_by_address(conn, address)
             conn.execute("INSERT INTO mail_to VALUES (?, ?, ?, ?)",
-                         (mid, address, person(conn, pid)["name"] if pid else (r.get("name") or address), kind))
+                         (mid, address, person(conn, known)["name"] if known else (r.get("name") or address), kind))
             if address not in everyone_to:
                 everyone_to.append(address)
     sender_pid = person_by_address(conn, sender)
@@ -764,7 +785,7 @@ def add_mail(conn, *, sender: str, sender_name: str, subject: str, body: str, to
         if pid:
             conn.execute("INSERT OR IGNORE INTO mail_box VALUES (?, ?, ?, 'inbox', 0)",
                          (outlook_id("mail", mid, pid, "inbox"), mid, pid))
-        else:
+        elif not bot_by_address(conn, address):          # Max is inside the company but reads no mailbox here
             conn.execute("INSERT INTO outbound VALUES (?, ?, ?)", (mid, address, at))
     return mid
 

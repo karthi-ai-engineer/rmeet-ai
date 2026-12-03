@@ -203,6 +203,7 @@ class Meetings(_Section):
     widen_days: int = Field(ge=0, le=60)
     max_people: int = Field(ge=2, le=20)
     tentative_is_busy: bool
+    max_days_ahead: int = Field(ge=1, le=3650)
 
     @field_validator("lunch")
     @classmethod
@@ -313,7 +314,12 @@ def _toml_value(v) -> str:
         return repr(v)
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(_toml_value(x) for x in v) + "]"
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + "".join(_TOML_ESCAPES.get(c) or (f"\\u{ord(c):04X}" if ord(c) < 0x20 or ord(c) == 0x7F else c)
+                         for c in str(v)) + '"'
+
+
+# a TOML basic string is one line: these (and every other control character) are written as escapes
+_TOML_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
 
 
 def _to_toml(data: dict) -> str:
