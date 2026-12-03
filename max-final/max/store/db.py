@@ -430,6 +430,54 @@ MIGRATIONS: list[list[str]] = [
             PRIMARY KEY (person, kind)
         )""",
     ],
+    # Step 9e: the team's meetings (Max reads the calendars), the meeting briefs (done once) and the series opt-outs
+    [
+        """CREATE TABLE meetings (
+            key        TEXT PRIMARY KEY,             -- iCalUId (an occurrence of a series: iCalUId/start)
+            ical_uid   TEXT NOT NULL,
+            owner      TEXT NOT NULL,                -- AAD id of whose calendar copy Max keeps (the organizer's)
+            copy_id    TEXT NOT NULL,                -- that copy: GET /users/{owner}/events/{copy_id}
+            subject    TEXT NOT NULL DEFAULT '',     -- private events: '' (only the busy time is kept)
+            body       TEXT NOT NULL DEFAULT '',     -- the invite as plain text, without Teams' join block
+            organizer  TEXT NOT NULL DEFAULT '',     -- mail address
+            people     TEXT NOT NULL DEFAULT '[]',   -- JSON [{address, name, aad, kind, response}], organizer first
+            start_at   TEXT NOT NULL,                -- UTC
+            end_at     TEXT NOT NULL,
+            online     INTEGER NOT NULL DEFAULT 0,
+            join_url   TEXT NOT NULL DEFAULT '',
+            chat_id    TEXT NOT NULL DEFAULT '',     -- the meeting chat (where the brief goes)
+            cancelled  INTEGER NOT NULL DEFAULT 0,
+            sensitivity TEXT NOT NULL DEFAULT 'normal',
+            show_as    TEXT NOT NULL DEFAULT 'busy',
+            all_day    INTEGER NOT NULL DEFAULT 0,
+            series     TEXT NOT NULL DEFAULT '',     -- seriesMasterId, as the owner's copy says
+            modified   TEXT NOT NULL DEFAULT '',
+            raw        TEXT NOT NULL DEFAULT '{}',   -- the Graph event without its body (private: busy fields only)
+            deleted    INTEGER NOT NULL DEFAULT 0,   -- gone from the calendar (deleted, or the organizer cancelled it)
+            updated_at TEXT NOT NULL
+        )""",
+        "CREATE INDEX meetings_by_start ON meetings (start_at)",
+        """CREATE TABLE briefs (
+            key        TEXT PRIMARY KEY,             -- the "done once" key: brief:<iCalUId>:<start>
+            meeting    TEXT NOT NULL,
+            chat_id    TEXT NOT NULL DEFAULT '',
+            start_at   TEXT NOT NULL,
+            end_at     TEXT NOT NULL,
+            state      TEXT NOT NULL,                -- posting | posted | ended | skipped
+            reason     TEXT NOT NULL DEFAULT '',
+            card_id    TEXT,
+            message_id TEXT,
+            label      TEXT NOT NULL DEFAULT '',     -- the countdown the card shows now
+            edited_at  TEXT,                         -- the last countdown edit (at most one a minute)
+            at         TEXT NOT NULL
+        )""",
+        """CREATE TABLE brief_optouts (
+            series  TEXT PRIMARY KEY,                -- "No briefs for this series" (the organizer pressed it)
+            by      TEXT NOT NULL,
+            by_name TEXT NOT NULL DEFAULT '',
+            at      TEXT NOT NULL
+        )""",
+    ],
 ]
 
 

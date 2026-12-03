@@ -62,7 +62,8 @@ def _only_this_pc(web: FastAPI) -> None:
         if host not in LOCAL_HOSTS or "forwarded" in request.headers or "x-forwarded-for" in request.headers \
                 or named not in LOCAL_NAMES:   # a web page using another name for this PC (DNS rebinding)
             return JSONResponse({"error": "simulator mode: only this PC"}, status_code=403)
-        handshake = request.url.path == "/graph/notify" and "validationToken" in request.query_params
+        handshake = request.url.path in ("/graph/notify", "/graph/notify/calendar") and \
+            "validationToken" in request.query_params          # (Step 9e: the calendar notes have their own path)
         json_body = request.headers.get("content-type", "").lower().startswith("application/json")
         if request.method == "POST" and not handshake and not json_body:
             return JSONResponse({"error": "send JSON"}, status_code=415)
@@ -186,6 +187,18 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             kept = knowledge.sync.take(await request.json())
             return Response(status_code=202 if kept else 400)
 
+        @web.post("/graph/notify/calendar")
+        async def calendar_notes(request: Request):
+            """Step 9e: change notes on the team's calendars (max/meetings/calendar.py). Same handshake."""
+            token = request.query_params.get("validationToken")
+            if token is not None:
+                return PlainTextResponse(token)
+            calendar = getattr(answers, "calendar", None)
+            if calendar is None:
+                return Response(status_code=404)
+            kept = calendar.take(await request.json())
+            return Response(status_code=202 if kept else 400)
+
     async def nightly_housekeeping() -> dict:
         """The nightly forgetting: who left or came back (asked from Teams), the rules by age and by people who left,
         then lesson cards that couldn't be sent before."""
@@ -201,6 +214,9 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
     if knowledge is not None and settings.teams_mode == "sim":
         # the simulator's search page, the answer test and the memory test: simulator mode only (this PC)
         sim_routes.register(web, knowledge, answers, nightly_housekeeping)
+        if getattr(answers, "briefs", None) is not None:   # Step 9e: the brief test's routes (simulator only)
+            from max.meetings.briefs import register_sim_routes
+            register_sim_routes(web, answers)
 
     server = uvicorn.Server(uvicorn.Config(web, host=settings.bot_host, port=settings.bot_port, log_level="warning"))
     options: dict = {"http_server_adapter": FastAPIAdapter(app=web, server_factory=lambda _: server)}
@@ -362,6 +378,8 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
                 app_tasks.append(asyncio.create_task(answers.facts.keep_up(nightly_housekeeping)))
             if answers.jobs is not None:                     # reminders (and later: chase sweep, digest)
                 app_tasks.append(asyncio.create_task(answers.jobs.loop()))
+            if getattr(answers, "calendar", None) is not None:   # Step 9e: Max reads the team's calendars
+                app_tasks.append(asyncio.create_task(answers.calendar.run()))
 
     return app, web, server
 
@@ -404,6 +422,13 @@ async def serve(settings: TeamsSettings) -> None:
     answers.jobs = jobs_for(settings, answers)
     from max.agent import sweeps
     sweeps.setup(answers.jobs, answers)         # the chase sweep, the weekly digest, silence = OK (Step 8 round 2)
+    from max.meetings import briefs
+    from max.meetings.calendar import Calendar
+    answers.calendar = Calendar(knowledge, f"{settings.notes_url}/calendar" if settings.notes_url else None,
+                                clock=answers.jobs.clock)         # Step 9e: the calendars, the meeting brief
+    if settings.teams_mode == "sim":            # the simulator's Bot Framework (a brief goes where nobody wrote to Max)
+        answers.service_url = settings.graph.rsplit("/graph/", 1)[0] + "/"
+    briefs.setup(answers.jobs, answers, answers.calendar)
     app, _, _ = build_app(settings, knowledge, answers)
     reading = asyncio.create_task(knowledge.run())  # Max reads the team and keeps up, in the background
     try:
