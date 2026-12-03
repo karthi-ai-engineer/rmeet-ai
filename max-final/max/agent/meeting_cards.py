@@ -532,7 +532,7 @@ class MeetingCards:
                           why=f"{d['asker_name']} asked me to set this up. The invite goes out from "
                               f"{d['asker_name']}'s calendar, with a Teams link.",
                           facts=[("Who", self._who(d)), ("Topic", d["title"]), ("Length", f"{d['duration']} min")],
-                          agenda=d.get("agenda"), options=options, pick_title="Book",
+                          agenda=d.get("agenda"), options=options,
                           foot=f"Only {d['asker_name']} can book · times in {zone}{expires}{sources}", **common)
         if action == "move":
             series = " (one meeting of a series)" if d.get("series") else ""
@@ -540,7 +540,7 @@ class MeetingCards:
                           why=f"{d['asker_name']} asked me to move it. Everyone gets one update; the Teams link "
                               "stays the same.",
                           facts=[("Meeting", d["title"] + series), ("Now", old), ("Who", self._who(d))],
-                          options=options, pick_title="Move to",
+                          options=options,
                           foot=f"Only {d['asker_name']} can move it · times in {zone}{expires}", **common)
         return mj.ask(card["id"], head="📅 Cancel this meeting?",
                       why=f"{d['asker_name']} asked me to cancel it. Everyone invited gets the reason.",

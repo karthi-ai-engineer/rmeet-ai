@@ -151,7 +151,7 @@ def test_move_changes_the_same_meeting_and_its_own_time_doesnt_block(world, tmp_
     d = card["data"]
     assert d["found"] == "typed" and d["old_start"] == "2026-12-02T02:00:00Z"       # overlaps itself: still fine
     shown = answers.meeting_view(card, personal=True)
-    assert "Move this meeting?" in card_text(shown) and "Move to Wed 2 Dec 11:15" in all_buttons(shown)
+    assert "Move this meeting?" in card_text(shown) and "Wed 2 Dec 11:15" in all_buttons(shown)
     before = [e for e in calendar_of(world, "karthi", at("2026-12-02T00:00:00Z"), at("2026-12-02T09:00:00Z"))
               if e["subject"] == "Budget review"][0]
     kind, shown = click(world, answers, card, "pick", "prince", out, seen(card, 0))

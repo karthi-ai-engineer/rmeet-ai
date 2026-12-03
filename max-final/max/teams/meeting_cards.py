@@ -18,10 +18,11 @@ def _facts(facts: list[tuple[str, str]]) -> dict:
 
 def ask(card_id: str, *, head: str, why: str, facts: list[tuple[str, str]], agenda: list[str] | None = None,
         options: list[dict] | None = None, notes: list[str] | None = None, warnings: list[str] | None = None,
-        foot: str, pick_title: str = "Book", other: bool = True, other_day: str = "", other_time: str = "",
+        foot: str, other: bool = True, other_day: str = "", other_time: str = "",
         confirm_title: str = "", deny_title: str = "Deny", personal: bool = False,
         mris: list[str] | None = None) -> dict:
-    """The approval card. options: the times code found (a button each, "Book Thu 10 Dec 10:00", carrying the slot's
+    """The approval card. options: the times code found (a button each, "Thu 10 Dec 10:00" under "Pick a time": three
+    side by side fit the card; each carries the slot's
     number and its exact start, ISO UTC, so a click can only book the time it showed); other: a field for
     another day + time (code checks it); confirm_title: one button instead of times (cancel)."""
     body = [_text(head, weight="Bolder", size="Medium"),
@@ -41,7 +42,7 @@ def ask(card_id: str, *, head: str, why: str, facts: list[tuple[str, str]], agen
     if personal and options:          # the times as buttons right under them (Teams shows at most 4 card actions)
         times = []
         for n, o in enumerate(options):
-            b = _button(f"{pick_title} {o['label']}", "pick", card_id, primary=n == 0)
+            b = _button(o["label"], "pick", card_id, primary=n == 0)
             b["data"]["slot"] = n
             b["data"]["start"] = o.get("start", "")     # the exact time shown: checked at the click (an old card)
             times.append(b)

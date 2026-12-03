@@ -160,7 +160,8 @@ def privacy_check(run: Run, text: str, cited: list[str], people: set[str], addre
             continue
         p = kn.place(conn, run.sources[sid].place_key) or {"name": run.sources[sid].place, "members": []}
         outside = sorted(names.get(i, "someone") for i in people - set(p["members"]))
-        line = f"{', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not in {p['name']}, where this comes from."
+        line = (f"{', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not in {p['name']}, where this comes "
+                "from: check it is fine to share.")
         if line not in warnings:
             warnings.append(line)
     return None, warnings

@@ -34,7 +34,7 @@ def test_book_then_cancel_a_meeting(browser, ready):
     expect(card).to_be_visible(timeout=LONG)
     expect(card).to_contain_text("Prince, Praga, Rachitaa")
     expect(card).to_contain_text("JST")
-    times = card.get_by_role("button", name=re.compile(r"^Book "))
+    times = card.get_by_role("button", name=re.compile(r"^(Mon|Tue|Wed|Thu|Fri) \d+ \w+ \d\d:\d\d$"))
     expect(times).to_have_count(3, timeout=LONG)
     expect(card.get_by_role("button", name="Other time")).to_be_visible()
     times.first.click()
@@ -64,7 +64,8 @@ def test_deny_books_nothing(browser, ready):
     chat.get_by_test_id("chat-box").fill("Set up 30 min with Praga next week about the Kestrel quotes")
     chat.get_by_test_id("chat-send").click()
     card = max_card(chat, "Book this meeting?")
-    expect(card.get_by_role("button", name=re.compile(r"^Book "))).to_have_count(3, timeout=LONG)
+    expect(card.get_by_role("button", name=re.compile(r"^(Mon|Tue|Wed|Thu|Fri) \d+ \w+ \d\d:\d\d$"))).to_have_count(
+        3, timeout=LONG)
     card.get_by_role("button", name="Deny").click()
     expect(max_card(chat, "Not booked")).to_contain_text("Nothing was booked.", timeout=LONG)
     chat.close()

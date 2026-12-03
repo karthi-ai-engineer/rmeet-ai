@@ -189,7 +189,8 @@ def test_three_free_times_on_different_days_and_no_other_titles(world, tmp_path,
     assert "Prince, Praga, Rachitaa" in shown and "JST" in shown and "New prices" in shown
     mine = answers.meeting_view(card, personal=True)
     titles = all_buttons(mine)
-    assert titles[:3] == [f"Book {mt.short_when(s, TZ)}" for s in starts] and titles[3:] == ["Other time", "Deny"]
+    assert titles[:3] == [mt.short_when(s, TZ) for s in starts] and titles[3:] == ["Other time", "Deny"]
+    assert all(len(t) <= 16 for t in titles[:3])   # 3 side by side fit the card (browser check 3 Dec: "Book Wed 9 Dec 0…")
     assert len(mine["actions"]) <= 4                     # Teams shows at most 4 card actions: the rest would hide
 
 
