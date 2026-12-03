@@ -189,6 +189,68 @@ class Digest(_Section):
     coming_up_days: int = Field(ge=1)
 
 
+HHMM = r"([01]\d|2[0-3]):[0-5]\d"
+
+
+class Meetings(_Section):
+    default_minutes: int = Field(ge=5, le=480)
+    slot_step_min: int = Field(ge=5, le=240)
+    min_notice_min: int = Field(ge=0)
+    lunch: str = Field(pattern=rf"^(|{HHMM}-{HHMM})$")
+    lunch_protected: bool
+    options: int = Field(ge=1, le=10)
+    default_days: int = Field(ge=1, le=60)
+    widen_days: int = Field(ge=0, le=60)
+    max_people: int = Field(ge=2, le=20)
+    tentative_is_busy: bool
+
+    @field_validator("lunch")
+    @classmethod
+    def _lunch_order(cls, v: str) -> str:
+        if v and v[6:] <= v[:5]:
+            raise ValueError("lunch must end after it starts, e.g. 12:00-13:00")
+        return v
+
+
+def _domain_list(v: list[str]) -> list[str]:
+    out = [d.strip().lower() for d in v]
+    bad = [d for d in out if not d or "/" in d or "@" in d or " " in d or not d.isascii()]
+    if bad:
+        raise ValueError(f"not a plain domain name: {bad[0]!r} (e.g. thirdwave.example)")
+    return out
+
+
+class Mail(_Section):
+    per_person_per_day: int = Field(ge=0)
+    company_per_day: int = Field(ge=0)
+    max_recipients: int = Field(ge=1)
+    max_body_chars: int = Field(ge=100)
+    company_domains: list[str] = Field(min_length=1)
+    allowed_link_hosts: list[str]
+    footer: str = Field(max_length=200)
+
+    @field_validator("company_domains", "allowed_link_hosts")
+    @classmethod
+    def _plain_domains(cls, v: list[str]) -> list[str]:
+        return _domain_list(v)
+
+
+class Briefs(_Section):
+    on: bool
+    lead_min: float = Field(gt=0)
+    min_lead_min: float = Field(ge=0)
+    max_tasks: int = Field(ge=0)
+    max_decisions: int = Field(ge=0)
+    max_files: int = Field(ge=0)
+    agenda_lines: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.min_lead_min > self.lead_min:
+            raise ValueError("min_lead_min must not be more than lead_min")
+        return self
+
+
 class Quality(_Section):
     memory_facts_correct: float = Field(ge=0, le=1)
     memory_facts_found: float = Field(ge=0, le=1)
@@ -217,6 +279,9 @@ class Limits(_Section):
     plans: Plans
     chases: Chases
     digest: Digest
+    meetings: Meetings
+    mail: Mail
+    briefs: Briefs
     quality: Quality
 
 
@@ -241,12 +306,22 @@ def _describe(e: ValidationError) -> str:
     return "; ".join(parts)
 
 
+def _toml_value(v) -> str:
+    if isinstance(v, bool):                      # before int: True is an int in Python
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _to_toml(data: dict) -> str:
     lines = ["# Own limits for this machine (only the lines that differ from limits.toml).", ""]
     for section, values in data.items():
         lines.append(f"[{section}]")
         for k, v in values.items():
-            lines.append(f"{k} = {v!r}" if isinstance(v, (int, float)) else f'{k} = "{v}"')
+            lines.append(f"{k} = {_toml_value(v)}")
         lines.append("")
     return "\n".join(lines)
 
