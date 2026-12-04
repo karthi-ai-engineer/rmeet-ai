@@ -110,7 +110,13 @@ Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
   from 4 styles shown side by side (`max-listening-styles.html` in this folder); rejected: a glowing ring.
 - **Hears his name (AGREED, Karthi 4 Dec 2026): option 4, pop up + orange tile border**: a squash, a big pop
   up with wide eyes and small "pop" lines, and his tile border turns orange until he answers (`max-hears-name-options.html`).
-  Chime: still to decide.
+  Chime: ON (a short two-note sound, like Alexa).
+- **Thinking (AGREED): option 1, thought bubble**: eyes up to the side, a thought bubble with bouncing dots.
+- **Talked over (AGREED): option 1, oops flinch**: stops at once, a blink and small flinch back, mouth shut, then listens.
+- **Paused (AGREED): option 2, falls asleep in colour**: droops, falls asleep (Zzz), the tile keeps its colour; wakes
+  with a big stretch on Resume.
+- **Join / leave (AGREED): option 1**: pops in with a wave; at the end waves and shrinks away twirling.
+- **All Max Meeting animations are locked (4 Dec 2026).** Options pages: `max-*-options.html` in this folder.
 - **Talking (AGREED):** cartoon-style, not realistic. The mouth follows the **loudness** of Max's own voice (closed in
   pauses, small / open / wide / "O" on long loud sounds, closes with a small smile at the end); a small body bounce on
   stressed words, eyes squint a little on loud words. Loudness only = works with any voice (stays swappable).

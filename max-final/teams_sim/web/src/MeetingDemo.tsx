@@ -116,7 +116,7 @@ const MOMENTS: Moment[] = [
     ],
   },
   {
-    title: "Paused", what: "Someone presses Pause: grey and asleep; nothing is heard or kept until Resume, then he stretches awake.",
+    title: "Paused", what: "Someone presses Pause: he falls asleep (in colour); nothing is heard or kept until Resume, then he stretches awake.",
     steps: [
       { at: 200, add: { kind: "person", who: "rachitaa", text: "(pressed Pause)" } },
       { at: 500, set: { max: "sleepy", grey: true, rec: "paused" } },
@@ -222,8 +222,8 @@ const useStyles = makeStyles({
     },
     animationDuration: "650ms", animationTimingFunction: EASE_OUT, animationFillMode: "backwards",
   },
-  // paused: dims and desaturates slowly, like falling asleep; Resume brings the colour back a little faster
-  grey: { filter: "grayscale(1) brightness(0.8)", opacity: 0.6, transitionDuration: "900ms" },
+  // paused: Max falls asleep in colour (Karthi's pick, 4 Dec 2026); the tile itself does not grey out
+  grey: { transitionDuration: "900ms" },
   awake: { transitionDuration: "600ms" },
   // Max leaves: shrinks away and fades after his wave
   gone: { opacity: 0, transform: "scale(0.6)", transitionDuration: "520ms", transitionTimingFunction: "cubic-bezier(0.55, 0, 0.75, 0.3)" },
