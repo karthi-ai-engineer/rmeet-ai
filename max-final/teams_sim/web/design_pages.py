@@ -7,7 +7,9 @@ import pathlib, re, subprocess, sys, tempfile
 
 WEB = pathlib.Path(__file__).resolve().parent
 OUT = WEB.parents[1] / "docs" / "plans" / "meeting"
-PAGES = {"listening": "max-listening-styles.html", "hears-max": "max-hears-name-options.html"}
+PAGES = {"listening": "max-listening-styles.html", "hears-max": "max-hears-name-options.html",
+         "thinking": "max-thinking-options.html", "talked-over": "max-talked-over-options.html",
+         "paused": "max-paused-options.html", "join-leave": "max-join-leave-options.html"}
 
 with tempfile.TemporaryDirectory() as d:
     subprocess.run(f'npx vite build --config vite.standalone.config.ts --outDir "{d}" --emptyOutDir', cwd=WEB, shell=True,
