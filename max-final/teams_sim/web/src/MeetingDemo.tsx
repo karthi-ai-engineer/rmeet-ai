@@ -3,13 +3,13 @@
 //
 //   ?view=meeting            (Next / Back / Play all; Sound = the "heard you" chime; Voice = the browser reads
 //                             Max's lines, the real voice will be the local Kokoro server)
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar, Button, Switch, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
 import {
   ArrowLeftRegular, ArrowRightRegular, CallEndRegular, ChatRegular, MicRegular, MoreHorizontalRegular,
   PauseRegular, PlayRegular, VideoRegular,
 } from "@fluentui/react-icons";
-import { MaxCharacter, MAX_COLOR, type MaxState } from "./avatar/MaxCharacter";
+import { MaxCharacter, MAX_COLOR, useReducedMotionPref, type MaxState, type MoveKind } from "./avatar/MaxCharacter";
 import { MaxAvatar } from "./ui";
 
 type Who = "prince" | "rachitaa" | "karthi" | "praga" | "max";
@@ -33,25 +33,26 @@ interface Scene {
   rec: "off" | "on" | "paused";
   praga: boolean;
   dm: string | null;       // Praga's private 1:1 chat with Max
+  heard: boolean;          // Max was called: his tile border stays lit (Teams style) until he is done or talked over
 }
 
-type Step = { at: number; set?: Partial<Scene>; add?: Msg; chime?: boolean; say?: string };
+type Step = { at: number; set?: Partial<Scene>; add?: Msg; chime?: boolean; say?: string; move?: MoveKind };
 interface Moment { title: string; what: string; steps: Step[] }
 
 const START: Scene = {
-  max: "idle", maxHere: false, grey: false, speaker: null, caption: null, chat: [], rec: "off", praga: false, dm: null,
+  max: "idle", maxHere: false, grey: false, speaker: null, caption: null, chat: [], rec: "off", praga: false, dm: null, heard: false,
 };
 
 const ANSWER = "We moved the launch to Friday 8 January. Prince decided it on 1 December; it replaced 18 December.";
 
 const MOMENTS: Moment[] = [
   {
-    title: "Max joins", what: "His tile appears with a small wave; the chat says how to ask him; Teams shows recording.",
+    title: "Max joins", what: "His tile pops in and he waves hello; the chat says how to ask him; Teams shows recording.",
     steps: [
-      { at: 300, set: { maxHere: true, max: "wink" } },
-      { at: 1100, set: { max: "happy", rec: "on" } },
-      { at: 1300, add: { kind: "notice", text: "Max is listening. Say “Max, …” to ask. Max only answers when called; notes are shared with everyone here for review.", button: "Pause" } },
-      { at: 2600, set: { max: "listening" } },
+      { at: 300, set: { maxHere: true, max: "happy" }, move: "hello" },
+      { at: 1500, set: { rec: "on" } },
+      { at: 1900, add: { kind: "notice", text: "Max is listening. Say “Max, …” to ask. Max only answers when called; notes are shared with everyone here for review.", button: "Pause" } },
+      { at: 3000, set: { max: "listening" } },
     ],
   },
   {
@@ -66,21 +67,22 @@ const MOMENTS: Moment[] = [
     ],
   },
   {
-    title: "Hears “Max, …”", what: "His eyes light up and look at the speaker. No “Yes?”: the speaker is not interrupted.",
+    title: "Hears “Max, …”", what: "He perks up and looks at the speaker; his tile lights orange. No “Yes?”: the speaker is not interrupted.",
     steps: [
       { at: 200, set: { speaker: "prince", caption: { who: "prince", text: "Max," } } },
-      { at: 450, set: { max: "lookLeft" }, chime: true },
-      { at: 1100, set: { caption: { who: "prince", text: "Max, what did we decide about the launch date?" } } },
-      { at: 2600, set: { speaker: null, max: "listening" } },
+      { at: 450, set: { max: "listening", heard: true }, chime: true, move: "perk" },
+      { at: 1300, set: { caption: { who: "prince", text: "Max, what did we decide about the launch date?" } } },
+      { at: 3000, set: { speaker: null } },
     ],
   },
   {
-    title: "Thinking", what: "Pulse ring. Over about 2 seconds he says “One moment” once; the chat shows what he is doing.",
+    title: "Thinking", what: "A thinking look; after about 2 seconds he says “One moment” once; the chat shows what he is doing.",
     steps: [
-      { at: 100, set: { max: "thinking", caption: null } },
+      { at: 100, set: { max: "thinking", caption: null, heard: true } },
       { at: 400, add: { kind: "status", text: "Checking the decisions log…" } },
       { at: 2000, set: { max: "speaking", caption: { who: "max", text: "One moment…" } }, say: "One moment." },
       { at: 3000, set: { max: "thinking", caption: null } },
+      { at: 4200, set: {} },
     ],
   },
   {
@@ -88,55 +90,59 @@ const MOMENTS: Moment[] = [
     steps: [
       { at: 100, set: { max: "speaking", speaker: "max", caption: { who: "max", text: ANSWER } }, say: ANSWER },
       { at: 500, add: { kind: "answer", text: `${ANSWER} Parts arrive three weeks before (mid December); the launch post goes out one week before.`, sources: ["Decisions log · 1 Dec", "Launch timeline.docx", "New models · Prince, 1 Dec"] } },
-      { at: 7200, set: { max: "listening", speaker: null, caption: null } },
+      { at: 7200, set: { max: "listening", speaker: null, caption: null, heard: false } },
     ],
   },
   {
-    title: "Someone talks over him", what: "He stops at once and listens. The full answer is still in the chat.",
+    title: "Someone talks over him", what: "He stops at once with a small “oops” and listens. The full answer is still in the chat.",
     steps: [
-      { at: 100, set: { speaker: "karthi", caption: { who: "karthi", text: "Max, and when do the parts arrive?" } }, chime: true },
-      { at: 1800, set: { speaker: "max", max: "speaking", caption: { who: "max", text: "Parts arrive three weeks before the launch, so around the middle of" } }, say: "Parts arrive three weeks before the launch, so around the middle of December, and" },
-      { at: 3300, set: { speaker: "prince", max: "listening", caption: { who: "prince", text: "Sorry, quick one before I forget…" } }, say: "" },
-      { at: 3400, add: { kind: "answer", text: "Parts arrive three weeks before the launch: around Fri 18 December.", sources: ["Launch timeline.docx"] } },
-      { at: 6000, set: { speaker: null, caption: null } },
+      { at: 100, set: { speaker: "karthi", caption: { who: "karthi", text: "Max, and when do the parts arrive?" } } },
+      { at: 350, set: { heard: true }, chime: true, move: "perk" },
+      { at: 2000, set: { speaker: "max", max: "speaking", caption: { who: "max", text: "Parts arrive three weeks before the launch, so around the middle of" } }, say: "Parts arrive three weeks before the launch, so around the middle of December, and" },
+      { at: 3600, set: { speaker: "prince", max: "listening", heard: false, caption: { who: "prince", text: "Sorry, quick one before I forget…" } }, say: "", move: "oops" },
+      { at: 3800, add: { kind: "answer", text: "Parts arrive three weeks before the launch: around Fri 18 December.", sources: ["Launch timeline.docx"] } },
+      { at: 6400, set: { speaker: null, caption: null } },
     ],
   },
   {
     title: "“Max, note that…”", what: "A small nod, one short line, and a card in the chat to confirm. Nothing is saved before that.",
     steps: [
-      { at: 100, set: { speaker: "prince", caption: { who: "prince", text: "Max, note that: Rachitaa sends Northwind the new date by Friday." } }, chime: true },
-      { at: 2600, set: { speaker: null, max: "happy", caption: null } },
-      { at: 3300, set: { speaker: "max", max: "speaking", caption: { who: "max", text: "I've put it in the chat to confirm." } }, say: "I've put it in the chat to confirm." },
-      { at: 3600, add: { kind: "card", title: "Task: tell Northwind the new launch date", body: "Rachitaa · due Fri 11 Dec · said by Prince", buttons: ["Confirm", "Edit"] } },
-      { at: 5600, set: { speaker: null, max: "listening", caption: null } },
+      { at: 100, set: { speaker: "prince", caption: { who: "prince", text: "Max, note that: Rachitaa sends Northwind the new date by Friday." } } },
+      { at: 350, set: { heard: true }, chime: true, move: "perk" },
+      { at: 2800, set: { speaker: null, max: "happy", caption: null }, move: "nod" },
+      { at: 3600, set: { speaker: "max", max: "speaking", caption: { who: "max", text: "I've put it in the chat to confirm." } }, say: "I've put it in the chat to confirm." },
+      { at: 3900, add: { kind: "card", title: "Task: tell Northwind the new launch date", body: "Rachitaa · due Fri 11 Dec · said by Prince", buttons: ["Confirm", "Edit"] } },
+      { at: 5900, set: { speaker: null, max: "listening", caption: null, heard: false } },
     ],
   },
   {
-    title: "Paused", what: "Someone presses Pause: grey and asleep; nothing is heard or kept until Resume.",
+    title: "Paused", what: "Someone presses Pause: grey and asleep; nothing is heard or kept until Resume, then he stretches awake.",
     steps: [
       { at: 200, add: { kind: "person", who: "rachitaa", text: "(pressed Pause)" } },
       { at: 500, set: { max: "sleepy", grey: true, rec: "paused" } },
       { at: 700, add: { kind: "notice", text: "Paused by Rachitaa. Max hears nothing until someone presses Resume.", button: "Resume" } },
-      { at: 2000, set: { speaker: "rachitaa", caption: { who: "rachitaa", text: "(an off-the-record talk: Max does not hear it)" } } },
-      { at: 5200, set: { speaker: null, caption: null } },
-      { at: 5600, set: { max: "happy", grey: false, rec: "on" }, add: { kind: "notice", text: "Resumed by Rachitaa. Max is listening again." } },
-      { at: 6600, set: { max: "listening" } },
+      { at: 2200, set: { speaker: "rachitaa", caption: { who: "rachitaa", text: "(an off-the-record talk: Max does not hear it)" } } },
+      { at: 5400, set: { speaker: null, caption: null } },
+      { at: 5800, add: { kind: "person", who: "rachitaa", text: "(pressed Resume)" } },
+      { at: 6100, set: { max: "happy", grey: false, rec: "on" }, move: "stretch", add: { kind: "notice", text: "Resumed by Rachitaa. Max is listening again." } },
+      { at: 7800, set: { max: "listening" } },
     ],
   },
   {
     title: "Someone joins late", what: "Nothing in the room. Praga gets “what you missed” in his own chat with Max.",
     steps: [
       { at: 300, set: { praga: true } },
-      { at: 1500, set: { dm: "You joined 12 min late. So far: the launch is Fri 8 Jan (decided 1 Dec); Rachitaa tells Northwind by Friday; parts arrive around 18 Dec. Full notes after the meeting." } },
+      { at: 1600, set: { dm: "You joined 12 min late. So far: the launch is Fri 8 Jan (decided 1 Dec); Rachitaa tells Northwind by Friday; parts arrive around 18 Dec. Full notes after the meeting." } },
+      { at: 6500, set: {} },
     ],
   },
   {
-    title: "Meeting ends", what: "He waves and leaves; the organizer gets the notes to review before anything is saved.",
+    title: "Meeting ends", what: "He waves goodbye and his tile leaves; the organizer gets the notes to review before anything is saved.",
     steps: [
-      { at: 200, set: { dm: null, max: "wink" } },
-      { at: 1200, set: { max: "happy" } },
-      { at: 2200, set: { maxHere: false, rec: "off" } },
-      { at: 2600, add: { kind: "card", title: "Notes ready to review (Prince only)", body: "1 decision confirmed · 1 task confirmed · summary of 32 min. Nothing is shared until you approve.", buttons: ["Review notes"] } },
+      { at: 200, set: { dm: null, max: "happy" } },
+      { at: 800, move: "bye" },
+      { at: 1900, set: { maxHere: false, rec: "off" } },
+      { at: 2700, add: { kind: "card", title: "Notes ready to review (Prince only)", body: "1 decision confirmed · 1 task confirmed · summary of 32 min. Nothing is shared until you approve.", buttons: ["Review notes"] } },
     ],
   },
 ];
@@ -179,6 +185,9 @@ function personVoice(t: number) {
 }
 
 const STAGE = "#1b1a19", TILE = "#2b2a29";
+const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
+const SPRING = "cubic-bezier(0.34, 1.56, 0.64, 1)";      // a small overshoot
+const NO_MOTION = "@media (prefers-reduced-motion: reduce)";
 const useStyles = makeStyles({
   page: { flex: 1, display: "flex", flexDirection: "column", backgroundColor: STAGE, color: "#fff", minHeight: 0 },
   top: { display: "flex", alignItems: "center", gap: "14px", padding: "10px 18px", borderBottom: "1px solid #3b3a39" },
@@ -190,18 +199,34 @@ const useStyles = makeStyles({
   grid: { flex: 1, display: "grid", gridAutoRows: "1fr", gap: "12px", minHeight: 0 },
   tile: {
     position: "relative", backgroundColor: TILE, borderRadius: "10px", display: "flex", alignItems: "center",
-    justifyContent: "center", border: "2px solid transparent", transitionProperty: "border-color, opacity, transform",
-    transitionDuration: "250ms", overflow: "hidden",
+    justifyContent: "center", border: "2px solid transparent", transitionProperty: "border-color, box-shadow, opacity, transform, filter",
+    transitionDuration: "250ms", transitionTimingFunction: EASE_OUT, overflow: "hidden",
+    [NO_MOTION]: { transitionDuration: "1ms", animationDuration: "1ms" },
   },
   talking: { border: "2px solid #6264a7" },
-  maxTile: { background: "radial-gradient(circle at 50% 45%, #3a2a20 0%, #2b2a29 70%)" },
-  maxTalking: { border: `2px solid ${MAX_COLOR}` },
-  hearRing: {
-    position: "absolute", left: "50%", top: "50%", width: "250px", height: "250px", marginLeft: "-125px", marginTop: "-125px",
-    borderRadius: "50%", border: `3px solid ${MAX_COLOR}`, pointerEvents: "none", boxShadow: `0 0 28px ${MAX_COLOR}`,
+  inner: { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" },   // FLIP counter-scales this
+  // a person joins: the tile rises in (the others make room, see the FLIP in MeetingDemo)
+  tileIn: {
+    animationName: { from: { opacity: 0, transform: "translateY(28px) scale(0.86)" }, to: { opacity: 1, transform: "none" } },
+    animationDuration: "520ms", animationTimingFunction: SPRING, animationFillMode: "backwards", animationDelay: "120ms",
   },
-  grey: { filter: "grayscale(1)", opacity: 0.55 },
-  gone: { opacity: 0, transform: "scale(0.92)" },
+  maxTile: { background: "radial-gradient(circle at 50% 45%, #3a2a20 0%, #2b2a29 70%)" },
+  maxLit: { border: `2px solid ${MAX_COLOR}`, boxShadow: `inset 0 0 0 1px ${MAX_COLOR}` },   // Teams-style (3 px): called or speaking
+  // Max joins: the tile pops in with a small overshoot (the character's own hello plays inside)
+  maxIn: {
+    animationName: {
+      "0%": { opacity: 0, transform: "scale(0.55)" },
+      "55%": { opacity: 1, transform: "scale(1.05)" },
+      "78%": { transform: "scale(0.985)" },
+      "100%": { opacity: 1, transform: "scale(1)" },
+    },
+    animationDuration: "650ms", animationTimingFunction: EASE_OUT, animationFillMode: "backwards",
+  },
+  // paused: dims and desaturates slowly, like falling asleep; Resume brings the colour back a little faster
+  grey: { filter: "grayscale(1) brightness(0.8)", opacity: 0.6, transitionDuration: "900ms" },
+  awake: { transitionDuration: "600ms" },
+  // Max leaves: shrinks away and fades after his wave
+  gone: { opacity: 0, transform: "scale(0.6)", transitionDuration: "520ms", transitionTimingFunction: "cubic-bezier(0.55, 0, 0.75, 0.3)" },
   name: { position: "absolute", left: "10px", bottom: "8px", fontSize: "12px", padding: "2px 8px", borderRadius: "4px", backgroundColor: "rgba(0,0,0,0.55)" },
   caption: { minHeight: "44px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", fontSize: "15px", color: "#f3f2f1", textAlign: "center" },
   capWho: { fontWeight: 600, color: "#c7c6f4" },
@@ -219,10 +244,16 @@ const useStyles = makeStyles({
   cardTitle: { fontWeight: 600, marginBottom: "2px" },
   btns: { display: "flex", gap: "6px", marginTop: "8px" },
   dm: {
-    position: "absolute", right: "396px", top: "16px", width: "330px", backgroundColor: "#fff", color: "#242424",
-    borderRadius: "8px", boxShadow: "0 8px 24px rgba(0,0,0,0.4)", padding: "12px", fontSize: "13px", lineHeight: "18px",
+    position: "absolute", right: "396px", top: "16px", width: "340px", backgroundColor: "#fff", color: "#242424",
+    borderRadius: "10px", boxShadow: "0 12px 32px rgba(0,0,0,0.45)", padding: "12px 14px", fontSize: "13px", lineHeight: "18px",
+    opacity: 0, transform: "translateX(48px) scale(0.96)", pointerEvents: "none",
+    transitionProperty: "opacity, transform", transitionDuration: "320ms", transitionTimingFunction: "ease-in",
+    [NO_MOTION]: { transitionDuration: "1ms" },
   },
-  dmHead: { display: "flex", alignItems: "center", gap: "8px", fontWeight: 600, marginBottom: "6px" },
+  dmShow: { opacity: 1, transform: "none", pointerEvents: "auto", transitionDuration: "560ms", transitionTimingFunction: SPRING },
+  dmHead: { display: "flex", alignItems: "center", gap: "10px", fontWeight: 600, marginBottom: "6px" },
+  dmFace: { flexShrink: 0, width: "52px", height: "52px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "50%", backgroundColor: "#fff1e8" },
+  dmSub: { display: "block", fontWeight: 400, fontSize: "11px", color: "#616161" },
   controls: {
     display: "flex", alignItems: "center", gap: "12px", padding: "10px 18px", backgroundColor: "#faf9f8", color: "#242424",
     borderTop: "3px solid " + MAX_COLOR,
@@ -255,6 +286,10 @@ export function MeetingDemo() {
     window.speechSynthesis.speak(u);
   };
 
+  // in-between moves of the character (hello, perk, oops, stretch, bye, nod): a new key plays the move once
+  const [move, setMove] = useState<{ kind: MoveKind; key: number }>();
+  const moveKey = useRef(0);
+
   useEffect(() => {                                   // play moment k from the scene before it
     let cur = sceneBefore(k);
     setScene(cur);
@@ -266,6 +301,7 @@ export function MeetingDemo() {
       setScene(cur);
       if (st.chime && opts.current.sound) chime();
       if (st.say !== undefined && opts.current.voice) speak(st.say);
+      if (st.move) setMove({ kind: st.move, key: ++moveKey.current });
     }, st.at));
     const last = Math.max(...MOMENTS[k].steps.map((st) => st.at));
     if (auto && k < MOMENTS.length - 1) timers.push(window.setTimeout(() => setK(k + 1), last + 1800));
@@ -305,6 +341,43 @@ export function MeetingDemo() {
   }, [talker, people, cols, scene.grey]);
   const hearing = maxState === "listening" && !scene.grey ? room : 0;
 
+  // FLIP: when someone joins, the grid reflows; every tile glides from its old place and size to the new one
+  const reduced = useReducedMotionPref();
+  const tiles = useRef(new Map<string, HTMLDivElement>());
+  const rects = useRef(new Map<string, DOMRect>());
+  const measure = () => {
+    const m = new Map<string, DOMRect>();
+    tiles.current.forEach((el, id) => { if (el.isConnected) m.set(id, el.getBoundingClientRect()); });
+    return m;
+  };
+  // the old places are read while rendering the change, before React touches the DOM (so they are never stale)
+  const lastLen = useRef(people.length);
+  if (lastLen.current !== people.length) { lastLen.current = people.length; rects.current = measure(); }
+  useLayoutEffect(() => {
+    const now = measure();
+    if (!reduced) now.forEach((r, id) => {
+      const was = rects.current.get(id), el = tiles.current.get(id);
+      if (!was || !el || (Math.abs(was.left - r.left) < 1 && Math.abs(was.top - r.top) < 1 && Math.abs(was.width - r.width) < 1)) return;
+      // the tile moves and resizes; its content is counter-scaled (and kept centred) so avatars never squash
+      const outer: Keyframe[] = [], inner: Keyframe[] = [];
+      for (let i = 0; i <= 16; i++) {
+        const e = 1 - (1 - i / 16) ** 3, lerp = (a: number) => a + (1 - a) * e;
+        const sx = lerp(was.width / r.width), sy = lerp(was.height / r.height);
+        const dx = (was.left - r.left) * (1 - e), dy = (was.top - r.top) * (1 - e);
+        outer.push({ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` });
+        inner.push({ transformOrigin: "0 0", transform: `translate(${(r.width * (sx - 1)) / (2 * sx)}px, ${(r.height * (sy - 1)) / (2 * sy)}px) scale(${1 / sx}, ${1 / sy})` });
+      }
+      el.animate(outer, { duration: 520, easing: "linear" });
+      el.firstElementChild?.animate(inner, { duration: 520, easing: "linear" });
+    });
+    rects.current = new Map();
+  }, [people.length, reduced]);
+  const tileRef = (id: string) => (el: HTMLDivElement | null) => { if (el) tiles.current.set(id, el); else tiles.current.delete(id); };
+
+  // Praga's private message: stays mounted after it is closed, so it can slide out
+  const lastDm = useRef<string | null>(null);
+  if (scene.dm) lastDm.current = scene.dm;
+
   return (
     <div className={s.page} data-testid="meeting-demo">
       <div className={s.top}>
@@ -321,15 +394,19 @@ export function MeetingDemo() {
         <div className={s.stage}>
           <div className={s.grid} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
             {people.map((p) => (
-              <div key={p} className={mergeClasses(s.tile, scene.speaker === p && s.talking)}>
-                <Avatar name={NAMES[p]} color={COLORS[p as keyof typeof COLORS]} size={96} />
-                <span className={s.name}>{NAMES[p]}{scene.speaker === p ? " · speaking" : ""}</span>
+              <div key={p} ref={tileRef(p)} className={mergeClasses(s.tile, p === "praga" && s.tileIn, scene.speaker === p && s.talking)} data-testid={`tile-${p}`}>
+                <div className={s.inner}>
+                  <Avatar name={NAMES[p]} color={COLORS[p as keyof typeof COLORS]} size={96} />
+                  <span className={s.name}>{NAMES[p]}{scene.speaker === p ? " · speaking" : ""}</span>
+                </div>
               </div>
             ))}
-            <div className={mergeClasses(s.tile, s.maxTile, maxTalks && s.maxTalking, scene.grey && s.grey, !scene.maxHere && s.gone)} data-testid="max-tile" data-state={maxState}>
-              <div className={s.hearRing} style={{ opacity: hearing * 0.75, transform: `scale(${0.92 + hearing * 0.16})` }} />
-              <MaxCharacter state={maxState} size={220} level={maxState === "listening" ? hearing : undefined} gaze={gaze} />
-              <span className={s.name}>Max (bot){scene.grey ? " · paused" : maxState === "thinking" ? " · thinking" : maxTalks ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
+            <div ref={tileRef("max")} data-testid="max-tile" data-state={maxState} className={mergeClasses(s.tile, s.maxTile,
+              (maxTalks || scene.heard) && !scene.grey && s.maxLit, scene.grey ? s.grey : s.awake, scene.maxHere ? s.maxIn : s.gone)}>
+              <div className={s.inner}>
+                <MaxCharacter state={maxState} size={220} level={maxState === "listening" ? hearing : undefined} gaze={gaze} move={move} />
+                <span className={s.name}>Max (bot){scene.grey ? " · paused" : maxState === "thinking" ? " · thinking" : maxTalks ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
+              </div>
             </div>
           </div>
           <div className={s.caption} data-testid="caption">
@@ -350,10 +427,13 @@ export function MeetingDemo() {
             <div ref={chatEnd} />
           </div>
         </div>
-        {scene.dm && (
-          <div className={s.dm} data-testid="dm">
-            <div className={s.dmHead}><MaxAvatar size={24} /> Max · in Praga's own chat (only he sees this)</div>
-            {scene.dm}
+        {lastDm.current && (
+          <div className={mergeClasses(s.dm, !!scene.dm && s.dmShow)} data-testid="dm" aria-hidden={!scene.dm}>
+            <div className={s.dmHead}>
+              <span className={s.dmFace}><MaxCharacter state={scene.dm ? "happy" : "idle"} size={46} interactive={false} /></span>
+              <span>Max<span className={s.dmSub}>In Praga's own chat · only he sees this</span></span>
+            </div>
+            {lastDm.current}
           </div>
         )}
       </div>
