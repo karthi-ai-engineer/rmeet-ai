@@ -1,7 +1,6 @@
 # Step 10: Setup page for the team lead
 
-**Status: PLAN v1 (4 Dec 2026): scope agreed by Karthi ("all is perfect": the 3 approval choices; the person who
-made a decision may remove it too); design and edge cases reviewed (15 gaps, all fixed in Part 5, which wins over Parts 2-3 where they differ).** Branch: `step-10` (after `test-speed`).
+**Status: DONE (4 Dec 2026).** Built by 2 builders (A: Max + simulator relay, B: the page), one code review (15 findings, all fixed), full test round passing. Results and known gaps: the end of this file. Branch: `step-10` (after `test-speed`).
 Mock-ups: `pictures/ui-8-setup-places.png`, `ui-8-setup-limits.png` (shown 26 Nov). Requirement S-1
 (`03-requirements.md:108`): "changing a setting changes behaviour without restart".
 
@@ -190,3 +189,22 @@ asker's name; nobody else may send them); the approvals screen shows them as fix
 **Builder split:** A = `max/`, `limits.*`, `teams_sim/server.py`, `teams_sim/cloud/graph.py`, prompts. B =
 `teams_sim/web/src/` (`api.ts`, `MaxApp.tsx`, `ChannelTabs.tsx`). Claude = `tests/e2e/*`, `run.py`, `.env.example`.
 API and test ids: `step-10-api.md` (fixed before any code).
+
+## Results (4 Dec 2026)
+| Check | Result |
+|---|---|
+| Unit tests (`run.py test`) | **1,302 passed**, 2.2 min |
+| Browser tests (`run.py e2e`) | **41 passed**, 17.5 min (new: the setup wizard as lead and as team owner, remove a wrong decision) |
+| Code review | 15 findings, all fixed (e.g. emoji strip kept ® ™ and code, one team's 404 no longer breaks Setup, cards nobody could approve, a 409 no longer a 500) |
+
+Bugs found by the final rounds (each has a test now):
+- The limit box (Fluent SpinButton) takes its value only when left: the browser test presses Tab before saving.
+- **Simulator time travel undone kept the travelled future** (found by a chase test failing only on some days): one
+  test travelled to Monday 09:44, the chase sweep ran there with nothing to do and moved on to Tuesday; Reset world put
+  the clock back, but Max kept "Monday done". Now Back / Reset world forget what Max did in that future
+  (`Jobs.rewind`; simulator only, real time never goes back).
+
+## Known gaps (later, not R1)
+- Sim mode only: on the real tenant, who is admin comes from Teams roles (the setup routes check `viewer()` only).
+- "My settings" tab per person, language choice, a separate digest channel, welcome message: noted for later.
+- An editable limits dashboard beyond this page: later (`12-build-plan.md`).

@@ -1,6 +1,6 @@
 # Max final: handover
 
-Last updated: 3 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
+Last updated: 4 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
 
 ## 1. Where we are in one minute
 
@@ -16,6 +16,10 @@ Last updated: 3 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
   chats, files + versions) and Graph **change notes**; files read by Docling / Excel / PowerPoint readers, OCR and AI
   vision; labelled pieces; search = privacy filter first, keyword + meaning, merged; a new post is searchable in ~1 s.
   Search page: Max → **Knowledge**. `docs/plans/step-4.md` (results, review, known gaps for the real tenant).
+  **Step 10 setup page** (branch `step-10`): the team lead's 6-screen wizard in Max's app (Places on/off and
+  history, who approves what, working hours + time zone, limits, emoji off, Review + change log); applies at once,
+  no restart; a team owner sees only their own places; a wrong decision can be removed from the Plans tab.
+  `docs/plans/step-10.md`. **Test speed** (merged): unit ~2-3 min, browser ~18 min, laptop stays usable.
   **Step 9 email and meetings** (branch `step-9`): a simulated Outlook (mail, calendars, meeting chats); Max writes an
   email in your name (the card is the email, only you approve, inside the company only), finds 3 free times and
   books / moves / cancels, posts a meeting brief in the meeting chat 15 min before with a countdown, and the weekly
@@ -111,9 +115,19 @@ Notes:
 - Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
   so a new session on another machine has the same rules.
 
-## 5. Next session: start here (3 Dec 2026)
+## 5. Next session: start here (4 Dec 2026)
 
-**Where we stopped:**
+**Where we stopped (4 Dec):**
+- **Step 10 DONE** (branch `step-10`): unit 1,302 + browser 41 pass. Waiting for Karthi's OK to merge into
+  `max-final` and push.
+- **Next: Step 11 (R1 ready)**: plan `docs/plans/step-11.md` (reviewed; Karthi said yes to all 5 answers). Start with
+  `step-11-contract.md`, then 2 builders (question set / behaviour scenarios + `run.py quality`).
+- **After R1: Max Meeting discussion** (Karthi, 4 Dec): Max joins the Teams meeting and answers when called by name
+  (like Alexa), two sides: meeting chat (text) and the meeting itself (voice); shared, not personal. Then the pipeline.
+- R2 ideas + extension catalogue (research): `docs/plans/r2-ideas.md`; showcase workflows:
+  `docs/research/showcase-workflows.md`.
+
+**Earlier (3 Dec):**
 - **Step 9 DONE** (branch `step-9`, pushed). Built in 5 lanes over 2 rounds + 2 review rounds. Results: unit + e2e
   pass; real AI: email 97%, meetings 95%, brief 100% (0 leaks everywhere), answers 98% (best so far). Details,
   review fixes and known gaps: `docs/plans/step-9.md`.
