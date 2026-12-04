@@ -607,7 +607,7 @@ class AppSender:
         return await self._post(out, activity)
 
     async def _post(self, out, activity) -> str | None:
-        sent = await out.post(activity)                         # errors go up: the retry helper sorts them
+        sent = await out.post(self.answers._styled(activity))  # errors go up: the retry helper sorts them
         sync = getattr(self.answers.knowledge, "sync", None)
         if sent and sync is not None:
             sync.expect_echo(sent)                              # must come back as a change note (echo test)

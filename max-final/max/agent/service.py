@@ -37,7 +37,7 @@ from max.agent.meeting_cards import KINDS as MEETING_KINDS   # Step 9d: meetings
 from max.agent.meeting_cards import MeetingCards
 from max.agent.memory_cards import MemoryCards
 from max.agent.plan_cards import KINDS as PLAN_KINDS
-from max.agent.plan_cards import PlanCards
+from max.agent.plan_cards import PlanCards, approvers_of
 from max.agent.runner import Halt, Loop, run_loop, turns_from_json, turns_to_json, wrap_up
 from max.llm import FALLBACK_MESSAGE, LLMError
 from max.memory import lessons as lessons_mod
@@ -47,6 +47,7 @@ from max.store import memory as mem
 from max.store import runs as rs
 from max.teams import cards as cardjson
 from max.teams.answer import Citation, answer_activity, card_activity, plain_activity
+from max.teams.style import no_emoji
 
 log = logging.getLogger("max.agent")
 
@@ -206,11 +207,17 @@ SKILLS = ("answer", "decisions", "plan", "email", "meetings")   # skill files (1
                                                                 # plan; Step 9c: email; 9d: meetings
 
 
-def instructions(notepad: bool = False) -> str:
+NO_EMOJI = ("# Emoji are off\nThe team turned emoji off on the Setup page: write no emoji at all (not even the "
+            "signposts above, such as 🔍 or 📌); start a not-found answer with plain words.")
+
+
+def instructions(notepad: bool = False, emoji: bool = True) -> str:
     text = (HERE / "prompts" / "max.md").read_text(encoding="utf-8") + "".join(
         "\n\n" + (HERE / "skills" / f"{name}.md").read_text(encoding="utf-8") for name in SKILLS)
     if notepad:                                  # Step 8: only when the checklist tool is offered
         text += "\n\n" + (HERE / "skills" / "checklist.md").read_text(encoding="utf-8")
+    if not emoji:                                # Step 10: [style] emoji = false (the sending edge strips them too)
+        text += "\n\n" + NO_EMOJI
     return text
 
 
@@ -298,6 +305,7 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
         self.memory = None                     # thread memory (max/memory/threads.py), set by the app
         self.facts = None                      # facts about people (max/memory/facts.py), set by the app
         self.out_to: Callable[[dict, str], Out] | None = None  # (run, conversation) -> how to post into another place
+        self.setup = None                                      # Step 10: the setup page (max/setup/service.py)
         self.open_personal = None              # async (AAD id) -> their 1:1 conversation id with Max (opened by Max)
         self.jobs = None                       # reminders and other jobs (max/agent/jobs.py), set by the app
 
@@ -492,7 +500,7 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                                               are="is" if len(nums) == 1 else "are")
 
             long_steps = intake_budget(self.limits, "long").steps if notepad else 0
-            loop = Loop(system=instructions(notepad) + lessons_mod.text_block(chosen), prompt=situation_text(situation),
+            loop = Loop(system=instructions(notepad, self.limits.get().style.emoji) + lessons_mod.text_block(chosen), prompt=situation_text(situation),
                         tools=[t for t in tools.specs(situation.task_type) if t[0] in offered], act=act,
                         on_model=on_model,
                         effort=agent_limits.thinking, max_requests=max(situation.budget.steps, long_steps) * 2 + 4,
@@ -771,8 +779,15 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                                                              feedback=False))
             rs.audit(self.conn, job.run_id, "tool", tool="post_message", input=args, note=f"posted here ({sent})")
             return "Posted in this conversation." if sent else "Problem: the post could not be sent."
+        try:
+            who = await self.who_approves(job, "post_elsewhere", [(job.inc.asker_id, job.inc.asker_name)],
+                                          plan.place_key)
+        except tools.ToolError as e:
+            rs.audit(self.conn, job.run_id, "tool", tool="post_message", input=args, note=f"problem: {e}")
+            return f"Problem: {e}"
         job.pending = {"place": plan.place_name, "place_key": plan.place_key, "conversation": plan.conversation,
-                       "text": text, "citations": [asdict(c) for c in cites], "call_id": call_id}
+                       "text": text, "citations": [asdict(c) for c in cites], "call_id": call_id,
+                       **approvers_of(who, job.inc.asker_id)}
         job.waiting_call = call_id
         rs.audit(self.conn, job.run_id, "gate", tool="post_message", input=args, note=f"needs approval: {plan.place_name}")
         raise Halt("approval")
@@ -787,6 +802,38 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
         """Why the post is there (08-personality.md Part 4). Added by code: an edit can't remove or change it."""
         return f"\n\n_Posted by Max for {asker_name}._"
 
+    async def who_approves(self, job: "Job", setting: str, default: list, place_key: str | None) -> dict:
+        """Step 10: who approves this action, from the setup page ([approvals] post_elsewhere / tasks): asker = the
+        default (the asker; a change to a plan: its owner) | lead = the team owners of the place (only those in it
+        now) | either = both. A lead who isn't in this conversation gets the card in their 1:1 chat with Max.
+        A chat has no team lead: its default approver. Raises ToolError when Teams can't say who the lead is (never
+        quietly the asker instead). Returns {"approvers": [(id, name)], "lead_chat": lead id or ""}."""
+        mode = getattr(self.limits.get().approvals, setting)
+        place = kn.place(self.conn, place_key) if place_key else None
+        if mode == "asker" or place is None or place["kind"] != "channel":
+            return {"approvers": default, "lead_chat": ""}
+        try:
+            owners = await self.knowledge.team_owners(place_key)
+            members = set(await self.knowledge.live_members(place_key))
+        except Exception as e:
+            log.warning("team lead unknown for %s: %s", place["name"], e)
+            raise tools.ToolError("I can't check who the team lead is right now, so I can't ask for the approval. "
+                                  "Try again in a moment.")
+        names = getattr(self.knowledge, "names", {})
+        leads = [(o, names.get(o) or "the team lead") for o in owners if o in members]
+        if not leads:
+            raise tools.ToolError(f"No team lead of {place['name']} is in it now to approve this.")
+        approvers = list(dict.fromkeys([tuple(a) for a in default] + leads)) if mode == "either" else leads
+        here = job.situation.audience if job.situation is not None else frozenset()
+        if any(a in here for a, _ in approvers):
+            return {"approvers": approvers, "lead_chat": ""}
+        run_row = rs.get(self.conn, job.run_id) or {}
+        for lead, _ in leads:                         # nobody here may approve: the first lead Max can reach privately
+            there, _conv = await self._personal_out(lead, run_row.get("service_url") or "", run_row.get("bot_id") or "")
+            if there is not None:
+                return {"approvers": [x for x in leads if x[0] == lead], "lead_chat": lead}
+        raise tools.ToolError(f"I can't reach {leads[0][1]} (the team lead) in a chat with me to ask for the approval.")
+
     async def _ask_approval(self, job: "Job", outcome, meter) -> None:
         saved = {"turns": turns_to_json(outcome.paused), **save_run(job.run), "pending": job.pending,
                  "waiting_call": job.waiting_call, "test": job.test}
@@ -797,20 +844,48 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
         approver = job.pending.get("approver")
         if approver and approver != job.inc.asker_id:                 # update_task: the plan's owner approves
             allowed, mris = [approver], await self._mris_of(job.out, [approver])
+        out, conversation = job.out, job.inc.conversation_id
+        if job.pending.get("approvers"):                              # Step 10: who approves, from the setup page
+            allowed = [a for a, _ in job.pending["approvers"]]
+            lead = job.pending.get("lead_chat")
+            if lead:                                                  # the card goes to the lead's 1:1 chat
+                run_row = rs.get(self.conn, job.run_id) or {}
+                there, conv = await self._personal_out(lead, run_row.get("service_url") or "",
+                                                       run_row.get("bot_id") or "")
+                if there is not None:
+                    out, conversation, allowed = there, conv, [lead]
+            mris = await self._mris_of(out, allowed)
         card = cs.new(self.conn, run_id=job.run_id, kind=job.pending.get("card_kind", "approval"),
-                      conversation=job.inc.conversation_id,
+                      conversation=conversation,
                       allowed=allowed, allowed_mri=mris, expires_h=hours,
                       data={**job.pending, "asker": job.inc.asker_name, "expires": until_text(hours, self.knowledge.tz)})
         shown = self._shown_card(job)
+        if out is not job.out:                                        # here: say where the approval waits
+            who = job.pending.get("approver_name") or "the team lead"
+            note = plain_activity(f"Waiting for {who} (team lead) to approve this in their chat with me.")
+            if shown:
+                cs.close(self.conn, shown["id"], verb="approval")
+                await self._update(job.out, shown["message_id"], note)
+            else:
+                await self._post(job.out, note)
+            shown = None
         if shown:                                                     # the Working card becomes the approval card
             cs.close(self.conn, shown["id"], verb="approval")
             msg = shown["message_id"]
-            await self._update(job.out, msg, card_activity(self.view(card)))
+            await self._update(out, msg, card_activity(self.view(card)))
         else:
-            msg = await self._post(job.out, card_activity(self.view(card)))
+            msg = await self._post(out, card_activity(self.view(card)))
         if msg:
             cs.set_message(self.conn, card["id"], msg)
-        rs.audit(self.conn, job.run_id, "card", note=f"approval card: post in {job.pending['place']}")
+        rs.audit(self.conn, job.run_id, "card", note=f"approval card: post in {job.pending['place']}" +
+                 (" (sent to the team lead's chat)" if out is not job.out else ""))
+
+    def _run_out(self, card: dict, out: Out, inc) -> Out:
+        """Where the run goes on after a click: its own conversation (a lead may have clicked in their 1:1 chat)."""
+        if _base(card["conversation"]) == _base(inc.conversation_id) or self.out_to is None:
+            return out
+        run_row = rs.get(self.conn, card["run_id"]) or {}
+        return self.out_to(run_row, inc.conversation_id)
 
     async def _decide(self, card: dict, verb: str, inputs: dict, out: Out) -> None:
         """Approve: everything is checked again NOW (who is in the target, the privacy guard on the possibly edited
@@ -843,6 +918,7 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
         rs.audit(self.conn, run_id, "act", tool="post_message", note=result)
         resume = with_result(saved, saved.get("waiting_call") or d.get("call_id", ""), result)
         inc = Incoming(**rs.incoming(self.conn, run_id))
+        out = self._run_out(card, out, inc)
         self._start(self._locked(inc.conversation_id, self._run(run_id, inc, out, saved.get("test", False),
                                                                 resume=resume, card=None)), run_id)
 
@@ -950,7 +1026,8 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                 return "message", f"Only {card['data'].get('name') or 'that person'} can change what I know about them."
             if card["kind"] == "lesson":
                 return "message", f"Only {card['data'].get('deciders')} can decide on this lesson."
-            who = card["data"].get("asker") or card["data"].get("chooser") or "the person who asked"
+            who = card["data"].get("approver_name") if card["data"].get("approvers") else None   # Step 10
+            who = who or card["data"].get("asker") or card["data"].get("chooser") or "the person who asked"
             extra = " or a team owner" if card["kind"] == "working" else ""
             verb_text = "approve this" if card["kind"] == "approval" else "do this"
             return "message", f"Only {who}{extra} can {verb_text}."
@@ -1071,7 +1148,7 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
             rs.set_state(self.conn, run_id, "running")
             notepad = self.limits.get().agent.notepad_max_tokens > 0
             cl = job.run.checklist = tools.Checklist.from_json(rs.checklist(self.conn, run_id)) if notepad else None
-            loop = Loop(system=instructions(notepad), prompt="", tools=tools.specs("answer"), act=_no_tools,
+            loop = Loop(system=instructions(notepad, self.limits.get().style.emoji), prompt="", tools=tools.specs("answer"), act=_no_tools,
                         effort=self.limits.get().agent.thinking, notes=(lambda: cl.render()) if cl else None)
             outcome = await wrap_up(meter, loop, turns_from_json(saved["turns"]))
             final = await self._checked(job, outcome.text, "budget", meter)
@@ -1107,6 +1184,8 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
             run = rs.get(self.conn, card["run_id"]) if card["run_id"] else None
             if run and run["state"] in ("waiting_continue", "waiting_approval"):
                 rs.set_state(self.conn, run["id"], "expired", f"no answer to the {card['kind']} card")
+            if run and card.get("conversation") and _base(card["conversation"]) != _base(run["conversation"] or ""):
+                run = {**run, "conversation": card["conversation"]}      # Step 10: a card in the team lead's 1:1 chat
             out = out_for(run) if run else None
             if out is not None and card.get("message_id"):
                 await self._update(out, card["message_id"], card_activity(self.view(cs.get(self.conn, card["id"]))))
@@ -1148,13 +1227,17 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
             activity.id = message_id
             if getattr(activity, "attachments", None) is None:   # a card turning into text: say "no card" explicitly
                 activity.attachments = []
-            await out.update(message_id, activity)
+            await out.update(message_id, self._styled(activity))
         except Exception as e:
             log.error("could not update message %s in Teams: %s", message_id, e)
 
+    def _styled(self, activity):
+        """Step 10: emoji off on the setup page = none in anything Max sends (stripped here, at the sending edge)."""
+        return activity if self.limits.get().style.emoji else no_emoji(activity)
+
     async def _post(self, out: Out, activity) -> str | None:
         try:
-            sent_id = await out.post(activity)
+            sent_id = await out.post(self._styled(activity))
         except Exception as e:
             log.error("could not post to Teams: %s", e)
             return None

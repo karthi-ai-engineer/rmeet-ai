@@ -173,6 +173,14 @@ class TeamsSettings(BaseSettings):
     client_id: str = ""             # (the team's time zone is a setting now: limits.toml [time] team_timezone)
     client_secret: SecretStr | None = None
     tenant_id: str = ""
+    # Step 10, the setup page: the team the IT admin installed Max for (its Graph team id); its owners are the setup
+    # admins. MAX_SETUP_ADMINS: more admins (AAD ids, comma separated; optional). Unset: nobody but those.
+    max_home_team: str = ""
+    max_setup_admins: str = ""
+
+    @property
+    def setup_admins(self) -> set[str]:
+        return {a.strip() for a in self.max_setup_admins.split(",") if a.strip()}
 
     @field_validator("teams_mode", mode="before")
     @classmethod

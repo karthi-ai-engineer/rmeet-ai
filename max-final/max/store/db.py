@@ -516,6 +516,36 @@ MIGRATIONS: list[list[str]] = [
             at      TEXT NOT NULL
         )""",
     ],
+    # Step 10: the setup page (places on/off and their history, the change log) and removing a decision
+    [
+        """CREATE TABLE place_settings (
+            place_key    TEXT PRIMARY KEY,           -- a channel or group chat (places.key)
+            reading_on   INTEGER NOT NULL DEFAULT 1, -- 0 = Max doesn't read it and has forgotten what he read there
+            history_days INTEGER,                    -- NULL = the default ([knowledge] history_window_days)
+            pending      TEXT NOT NULL DEFAULT '',   -- work still to do after a save: read | forget | trim (resumed
+                                                     -- after a restart)
+            changed_by   TEXT NOT NULL DEFAULT '',
+            changed_by_name TEXT NOT NULL DEFAULT '',
+            changed_at   TEXT NOT NULL
+        )""",
+        """CREATE TABLE setup_changes (
+            seq       INTEGER PRIMARY KEY AUTOINCREMENT,  -- also the setup page's version (changed meanwhile?)
+            at        TEXT NOT NULL,
+            by        TEXT NOT NULL,                     -- AAD id
+            by_name   TEXT NOT NULL DEFAULT '',
+            screen    TEXT NOT NULL,                     -- places | approvals | time | limits | style
+            field     TEXT NOT NULL,                     -- the setting (time.work_start) or reading / history
+            what      TEXT NOT NULL,                     -- how the page names it ("Working hours start")
+            place_key TEXT,                              -- places: which one (only shown to who may see it)
+            old       TEXT NOT NULL DEFAULT '',
+            new       TEXT NOT NULL DEFAULT ''
+        )""",
+        "ALTER TABLE decisions ADD COLUMN removed_by TEXT",      # state 'removed': kept for audit, never shown
+        "ALTER TABLE decisions ADD COLUMN removed_by_name TEXT",
+        "ALTER TABLE decisions ADD COLUMN removed_at TEXT",
+        "ALTER TABLE decisions ADD COLUMN removed_why TEXT",     # asked | message deleted | forgotten
+        "ALTER TABLE places ADD COLUMN chat_type TEXT NOT NULL DEFAULT ''",   # group | meeting | oneOnOne (chats)
+    ],
 ]
 
 

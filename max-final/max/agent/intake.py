@@ -121,7 +121,7 @@ def recent_messages(conn, inc: Incoming, place_key: str | None, limit: int, tz, 
     """The earlier messages of this conversation, oldest first, without the question itself: a channel thread's
     post and replies; in a chat, only the current conversation (a quiet gap of `gap_min` minutes ends one, as for
     pieces), so an old, unrelated question doesn't steer a new one."""
-    if not place_key or limit <= 0:
+    if not place_key or limit <= 0 or place_key in kn.off_places(conn):   # an off place: Max uses none of it
         return []
     msgs = kn.messages_in(conn, place_key)
     if inc.conversation_type == "channel":

@@ -113,6 +113,8 @@ class ThreadMemory:
     def messages(self, key: str) -> list[dict]:
         """People's messages of this thread / chat, oldest first, as Max has them now (deleted ones are gone)."""
         place_key, root = split_key(self.conn, key)
+        if place_key in kn.off_places(self.conn):              # turned off on the setup page: nothing to summarise
+            return []
         msgs = kn.messages_in(self.conn, place_key)
         if root:
             msgs = [m for m in msgs if m["id"] == root or m.get("replyToId") == root]
@@ -121,7 +123,7 @@ class ThreadMemory:
                 and f"{place_key}#{m['id']}" not in forgotten]
 
     def activate(self, place_key: str | None, root: str | None) -> str | None:
-        if not place_key:
+        if not place_key or place_key in kn.off_places(self.conn):   # an off place gets no memory (Step 10)
             return None
         key = thread_key(place_key, root)
         mem.activate(self.conn, key, place_key)
@@ -284,7 +286,8 @@ class ThreadMemory:
         (a busy database, one thread failing)."""
         while True:
             try:
-                threads = mem.active(self.conn)
+                off = kn.off_places(self.conn)
+                threads = [t for t in mem.active(self.conn) if t.get("place_key") not in off]
             except Exception:
                 log.exception("thread memory: the list of active threads couldn't be read")
                 threads = []

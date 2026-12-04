@@ -39,6 +39,7 @@ from max.store import runs as rs
 from max.teams.answer import typing_activity
 from max.teams.followups import FollowUps
 from max.teams.hello import hello_text, should_answer
+from max.teams.style import strip_card, strip_emoji
 
 log = logging.getLogger("max.app")
 
@@ -211,9 +212,22 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             report["jobs"] = answers.jobs.purge()
         return report
 
+    setup = None
+    if knowledge is not None:                # Step 10: the setup page (its work for places resumes after a restart)
+        from max.setup.service import Setup
+        setup = Setup(knowledge, answers, settings)
+        if answers is not None:
+            answers.setup = setup
+
+        @web.on_event("startup")
+        async def setup_work():
+            setup.start()
+
     if knowledge is not None and settings.teams_mode == "sim":
         # the simulator's search page, the answer test and the memory test: simulator mode only (this PC)
-        sim_routes.register(web, knowledge, answers, nightly_housekeeping)
+        sim_routes.register(web, knowledge, answers, nightly_housekeeping, setup)
+        from max.setup.routes import register as setup_routes   # Step 10: sim mode only (this PC), for now
+        setup_routes(web, setup)
         if getattr(answers, "briefs", None) is not None:   # Step 9e: the brief test's routes (simulator only)
             from max.meetings.briefs import register_sim_routes
             register_sim_routes(web, answers)
@@ -361,6 +375,8 @@ def build_app(settings: TeamsSettings, knowledge: Knowledge | None = None,
             kind, payload = await answers.card_action(str(data.get("card") or ""), action.verb or "",
                                                       a.from_.aad_object_id or a.from_.id, a.from_.name or "",
                                                       ContextOut(ctx, app), inputs, conversation=a.conversation.id)
+            if not answers.limits.get().style.emoji:            # Step 10: emoji off (the setup page)
+                payload = strip_card(payload) if kind == "card" else strip_emoji(str(payload))
             if kind == "card":
                 return AdaptiveCardActionCardResponse(value=AdaptiveCard.model_validate(payload))
             return AdaptiveCardActionMessageResponse(value=str(payload))

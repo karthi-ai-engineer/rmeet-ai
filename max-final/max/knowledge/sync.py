@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 
 from max import clock
 from max.graph.client import GraphError, path
+from max.plans.decisions import remove_with_message
+from max.store import knowledge as kn
 from max.store import put_raw
 
 log = logging.getLogger("max.knowledge")
@@ -64,6 +66,7 @@ class Sync:
         self.noted: dict[str, datetime] = {}         # message ids that came in as notes lately (echo may come first)
         self.health = {"subscribed": 0, "notes": 0, "last_note_at": None, "catch_ups": 0, "suspect": False,
                        "last_nightly": None, "drift": None, "problem": None}
+        self.next_nightly: datetime | None = None    # when the nightly compare runs next (team time)
 
     # ---------------------------------------------------------------- notes in
     def take(self, payload: dict) -> int:
@@ -162,6 +165,8 @@ class Sync:
             chat, mid = c.groups()
             key, url = f"chat:{chat}", path("chats", chat, "messages", mid)
             item = f"chat:{key}"
+        if key in kn.off_places(self.conn):      # turned off on the setup page: its notes are ignored (Step 10;
+            return None                          # checked here, under the knowledge lock the worker holds)
         try:
             msg = await self.graph.get(url)
         except GraphError as e:
@@ -174,6 +179,8 @@ class Sync:
                    **{k: v for k, v in old.items() if k in ("replyToId", "createdDateTime", "from")}}
         if m and reply and self._raw(f"{key}#{root}") is None:
             await self._whole_thread(team, channel, root, key)   # a reply to an older thread: read that thread too
+        if msg.get("deletedDateTime"):           # really deleted in Teams: its decisions leave the log (Step 10)
+            remove_with_message(self.conn, key, mid)
         put_raw(self.conn, "message", f"{key}#{mid}", msg, deleted=bool(msg.get("deletedDateTime")))
         return item
 
@@ -186,6 +193,8 @@ class Sync:
         put_raw(self.conn, "message", f"{key}#{root}",
                 await self.graph.get(path("teams", team, "channels", channel, "messages", root)))
         async for r in self.graph.all(path("teams", team, "channels", channel, "messages", root, "replies")):
+            if r.get("deletedDateTime"):
+                remove_with_message(self.conn, key, r["id"])
             put_raw(self.conn, "message", f"{key}#{r['id']}", r, deleted=bool(r.get("deletedDateTime")))
 
     async def worker(self) -> None:
@@ -213,13 +222,23 @@ class Sync:
             log.warning("could not subscribe to new places: %s", e)
         return changes
 
-    async def nightly(self, at: str, tz) -> None:
-        """Every night at `at` (team time): the nightly compare. Fixes are counted (target 0: 'drift')."""
+    async def nightly(self, at: str | None = None, tz=None) -> None:
+        """Every night at [knowledge] nightly_check_at (team time): the nightly compare. Fixes are counted (target 0:
+        'drift'). The time and the zone are read again on every round, and a save on the setup page wakes the wait
+        (Step 10: a changed time applies at once, not after the next run). `next_nightly`: when it runs next."""
+        changed = self.k.settings_event()
         while True:
-            await asyncio.sleep(seconds_until(at, datetime.now(tz)))
+            now = datetime.now(self.k.tz)
+            wait = seconds_until(self.k.limits.get().knowledge.nightly_check_at, now)
+            self.next_nightly = now + timedelta(seconds=wait)
+            changed.clear()
+            try:
+                await asyncio.wait_for(changed.wait(), wait)
+                continue                         # a setting changed: work the time out again
+            except asyncio.TimeoutError:
+                pass
             self.health["drift"] = await self.catch_up("nightly compare")
             self.health["last_nightly"] = _iso(_now())
-            at = self.k.limits.get().knowledge.nightly_check_at  # the team lead may have changed it
 
     async def echo_once(self) -> int:
         """A message Max posted that never came back as a note: the notes may be broken. Mark suspect, catch up."""

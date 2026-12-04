@@ -18,6 +18,9 @@ import os
 import threading
 import time
 import tomllib
+import uuid
+import zlib
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -36,27 +39,45 @@ class LimitsSaveError(OSError):
     """The own limits file could not be saved (e.g. locked by another program). The message is safe to show."""
 
 
+class LimitsInvalid(ValueError):
+    """Values that are not allowed. `fields`: {"section.name": "must be 0 or more"} (the setup page shows each one
+    next to its field); str() names them all, as before."""
+
+    def __init__(self, message: str, fields: dict[str, str]):
+        super().__init__(message)
+        self.fields = fields
+
+
+class LimitsBroken(ValueError):
+    """The own limits file has an error (it is never overwritten: it must be fixed first)."""
+
+
+class LimitsConflict(ValueError):
+    """The own limits file changed since the version the caller read."""
+
+
 class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+# Step 10: the 8 limits on the setup page have a maximum too (a typo like 1000 instead of 10 is refused)
 class AI(_Section):
-    daily_budget_usd: float = Field(ge=0)
+    daily_budget_usd: float = Field(ge=0, le=1000)
     daily_requests: int = Field(ge=0)
-    test_budget_usd_per_week: float = Field(ge=0)
+    test_budget_usd_per_week: float = Field(ge=0, le=1000)
     model_timeout_s: float = Field(gt=0)
     answer_deadline_s: float = Field(ge=1)
     rate_limit_max_wait_s: float = Field(ge=0)
 
 
 class Messages(_Section):
-    private_per_person_per_day: int = Field(ge=0)
-    chases_per_task_per_day: int = Field(ge=0)
-    follow_up_window_min: float = Field(ge=0)
+    private_per_person_per_day: int = Field(ge=0, le=50)
+    chases_per_task_per_day: int = Field(ge=0, le=10)
+    follow_up_window_min: float = Field(ge=0, le=240)
 
 
 class Jobs(_Section):
-    active_per_person: int = Field(ge=1)
+    active_per_person: int = Field(ge=1, le=500)
     min_repeat_min: float = Field(ge=1)
     check_every_s: float = Field(ge=1)
     late_note_after_min: float = Field(ge=0)
@@ -96,16 +117,26 @@ class Time(_Section):
         return {DAY_NAMES.index(d) for d in self.work_days.split(",")}
 
 
+APPROVER = r"^(asker|lead|either)$"
+
+
 class Approvals(_Section):
-    expire_after_h: float = Field(gt=0)
+    expire_after_h: float = Field(gt=0, le=720)
+    post_elsewhere: str = Field(pattern=APPROVER)    # who approves a post in another place (Step 10)
+    tasks: str = Field(pattern=APPROVER)             # ... a plan's tasks / a change someone else asked for
 
 
 class Search(_Section):
-    max_searches_per_question: int = Field(ge=1)
+    max_searches_per_question: int = Field(ge=1, le=20)
+
+
+class Style(_Section):
+    emoji: bool                                      # Step 10: off = no emoji in anything Max sends
 
 
 class Knowledge(_Section):
     history_window_days: int = Field(ge=1)
+    history_choices: list[int] = Field(min_length=1)   # the per-place history choices on the setup page (days)
     chat_gap_min: float = Field(gt=0)
     ai_vision: bool
     meaning_search: bool
@@ -114,6 +145,13 @@ class Knowledge(_Section):
     echo_wait_s: float = Field(gt=0)
     max_file_mb: float = Field(gt=0)
     max_pictures_per_file: int = Field(ge=0)
+
+    @field_validator("history_choices")
+    @classmethod
+    def _choices(cls, v: list[int]) -> list[int]:
+        if any(d < 1 or d > 3650 for d in v):
+            raise ValueError("each history choice must be 1 to 3650 days")
+        return sorted(set(v))
 
 
 class World(_Section):
@@ -281,6 +319,7 @@ class Limits(_Section):
     jobs: Jobs
     time: Time
     approvals: Approvals
+    style: Style
     search: Search
     knowledge: Knowledge
     world: World
@@ -314,6 +353,40 @@ def _describe(e: ValidationError) -> str:
         else:
             parts.append(f"{name}: {err['msg'].lower()}")
     return "; ".join(parts)
+
+
+def _plain_error(err: dict) -> str:
+    """One validation error in plain words ("must be 0 or more")."""
+    ctx, kind = err.get("ctx") or {}, err["type"]
+    words = {"greater_than_equal": "must be {ge} or more", "less_than_equal": "must be {le} or less",
+             "greater_than": "must be more than {gt}", "less_than": "must be less than {lt}",
+             "int_parsing": "must be a whole number", "int_from_float": "must be a whole number",
+             "int_type": "must be a whole number", "float_parsing": "must be a number", "float_type": "must be a number",
+             "bool_parsing": "must be on or off", "bool_type": "must be on or off",
+             "string_type": "must be text", "list_type": "must be a list", "finite_number": "must be a finite number",
+             "too_short": "must not be empty", "extra_forbidden": "is not a known limit",
+             "string_too_long": "is too long (at most {max_length} characters)"}
+    if kind in words:
+        return words[kind].format(**{k: (int(v) if isinstance(v, float) and v.is_integer() else v)
+                                     for k, v in ctx.items()})
+    if kind == "string_pattern_mismatch":
+        return "is not in the right form" + (" (a time like 09:00)" if ":" in str(ctx.get("pattern", "")) else "")
+    return str(err.get("msg", "is not right")).removeprefix("Value error, ")
+
+
+def _field_errors(e: ValidationError, changes: dict) -> dict[str, str]:
+    """{"section.name": message}. An error of a whole section (work_end before work_start) goes on the fields of that
+    section the caller changed (else the section)."""
+    out: dict[str, str] = {}
+    for err in e.errors():
+        loc = [str(p) for p in err["loc"]]
+        if len(loc) >= 2:
+            out.setdefault(f"{loc[0]}.{loc[1]}", _plain_error(err))
+        elif loc:
+            changed = list((changes.get(loc[0]) or {}).keys()) or [""]
+            for name in changed:
+                out.setdefault(f"{loc[0]}.{name}".rstrip("."), _plain_error(err))
+    return out
 
 
 def _toml_value(v) -> str:
@@ -350,6 +423,7 @@ class LimitsStore:
         self.user_file = Path(user_file) if user_file else None
         self.problem: str | None = None
         self._lock = threading.Lock()
+        self._write_lock = threading.RLock()        # one save at a time in this program (update holds it throughout)
         self._stamp: tuple | None = None
         self._defaults_raw = tomllib.loads(self.defaults_file.read_text(encoding="utf-8"))
         self._defaults = Limits.model_validate(self._defaults_raw)   # a broken defaults file is a bug: fail loudly
@@ -391,39 +465,99 @@ class LimitsStore:
             self._stamp = stamp
             return self._current
 
-    def update(self, changes: dict) -> Limits:
-        """Apply changes (section -> {name: value}), check them, then save the own file."""
+    @property
+    def version(self) -> int:
+        """A number for the own file's content as saved now (0: no own file). Changes whenever the file changes."""
+        try:
+            return zlib.crc32(self.user_file.read_bytes()) if self.user_file and self.user_file.exists() else 0
+        except OSError:
+            return -1
+
+    @contextmanager
+    def _file_lock(self, wait_s: float = 3.0, stale_s: float = 30.0):
+        """One saver at a time, also across programs (Max, the dashboard): a lock file beside the own file."""
+        lock = self.user_file.with_name(self.user_file.name + ".lock")
+        end = time.monotonic() + wait_s
+        while True:
+            try:
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - lock.stat().st_mtime > stale_s:   # its saver died: take it over
+                        lock.unlink()
+                        continue
+                except OSError:
+                    continue
+                if time.monotonic() > end:
+                    raise LimitsSaveError(f"{self.user_file.name} is being saved by another program; "
+                                          "save again in a moment") from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            with suppress(OSError):
+                lock.unlink()
+
+    def update(self, changes: dict, *, version: int | None = None) -> Limits:
+        """Apply changes (section -> {name: value}), check them, then save the own file. All or nothing; one save at
+        a time (read, merge and write under one lock). version: the own file must still be this one (LimitsConflict
+        if someone saved meanwhile). Bad values: LimitsInvalid with one message per field."""
         if not self.user_file:
             raise ValueError("no own limits file configured")
-        try:
-            own = self._user_raw()
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-            # never overwrite someone's own edits: they must fix the file first
-            raise ValueError(f"{self.user_file.name} has an error; fix it first, then save again") from None
-        except OSError as e:
-            raise LimitsSaveError(f"{self.user_file.name} could not be read ({e.__class__.__name__})") from None
         for section, values in changes.items():
             for k, v in (values or {}).items():
                 if isinstance(v, float) and not math.isfinite(v):
-                    raise ValueError(f"{section}.{k}: must be a finite number")
-        own = _merge(own, changes)
-        try:
-            new = Limits.model_validate(_merge(self._defaults_raw, own))
-        except ValidationError as e:
-            raise ValueError(_describe(e)) from None
+                    raise LimitsInvalid(f"{section}.{k}: must be a finite number",
+                                        {f"{section}.{k}": "must be a finite number"})
         self.user_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.user_file.with_suffix(".tmp")
-        tmp.write_text(_to_toml(own), encoding="utf-8")
-        for attempt in range(6):                 # Windows: the file may be open for a moment elsewhere
+        with self._write_lock, self._file_lock():
+            if version is not None and version != self.version:
+                raise LimitsConflict(f"{self.user_file.name} was changed meanwhile")
             try:
-                os.replace(tmp, self.user_file)
-                break
-            except PermissionError:
-                if attempt == 5:
-                    tmp.unlink(missing_ok=True)
-                    raise LimitsSaveError(f"{self.user_file.name} is in use by another program; "
-                                          "close it and save again") from None
-                time.sleep(0.1)
-        with self._lock:
-            self._current, self.problem, self._stamp = new, None, self._file_stamp()
+                own = self._user_raw()
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                # never overwrite someone's own edits: they must fix the file first
+                raise LimitsBroken(f"{self.user_file.name} has an error; fix it first, then save again") from None
+            except OSError as e:
+                raise LimitsSaveError(f"{self.user_file.name} could not be read ({e.__class__.__name__})") from None
+            own = _merge(own, changes)
+            try:
+                new = Limits.model_validate(_merge(self._defaults_raw, own))
+            except ValidationError as e:
+                raise LimitsInvalid(_describe(e), _field_errors(e, changes)) from None
+            tmp = self.user_file.with_name(f"{self.user_file.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp.write_text(_to_toml(own), encoding="utf-8")
+            for attempt in range(6):                 # Windows: the file may be open for a moment elsewhere
+                try:
+                    os.replace(tmp, self.user_file)
+                    break
+                except PermissionError:
+                    if attempt == 5:
+                        tmp.unlink(missing_ok=True)
+                        raise LimitsSaveError(f"{self.user_file.name} is in use by another program; "
+                                              "close it and save again") from None
+                    time.sleep(0.1)
+            with self._lock:
+                self._current, self.problem, self._stamp = new, None, self._file_stamp()
         return new
+
+    def remove(self, names: dict[str, list[str]]) -> None:
+        """Take these own values out of the own file (section -> names): the starting values apply again."""
+        if not self.user_file or not self.user_file.exists():
+            return
+        with self._write_lock, self._file_lock():
+            try:
+                own = self._user_raw()
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                raise LimitsBroken(f"{self.user_file.name} has an error; fix it first, then save again") from None
+            for section, keys in names.items():
+                for k in keys:
+                    (own.get(section) or {}).pop(k, None)
+            own = {s: v for s, v in own.items() if v}
+            tmp = self.user_file.with_name(f"{self.user_file.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp.write_text(_to_toml(own), encoding="utf-8")
+            os.replace(tmp, self.user_file)
+            self._stamp = None                       # read again at the next get()
+        self.get()

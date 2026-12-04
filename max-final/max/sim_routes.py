@@ -101,7 +101,7 @@ async def reread(knowledge, place_key: str, message_id: str) -> str | None:
 
 # ---------------------------------------------------------------- the routes
 
-def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
+def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None) -> None:
     @web.get("/knowledge/status")
     async def knowledge_status(user: str | None = None):
         return knowledge.summary(user)
@@ -119,8 +119,8 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
         from max.store import plans as ps
         conn = knowledge.conn
         place = next((p for p in kn.places(conn) if p["graph_id"] == channel), None)
-        if place is None:
-            return {"plans": []}
+        if place is None or place["key"] in kn.off_places(conn):   # Step 10: a place turned off: hidden
+            return {"plans": [], "decisions": []}
         try:
             members = set(await knowledge.live_members(place["key"]))
         except Exception:
@@ -136,7 +136,30 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping) -> None:
                             {"id": t["id"], "title": t["title"], "owner": t["owner_name"], "owner_id": t["owner"],
                              "due": t["due"], "due_text": day_text(t["due"]), "status": shown_status(t, today),
                              "note": t["note"], "confirmed": bool(t["confirmed"])} for t in tasks]})
-        return {"plans": out}
+        return {"plans": out, "decisions": await _decisions(place, user)}
+
+    async def _decisions(place: dict, user: str) -> list[dict]:
+        """Step 10: the channel's decisions (removed ones never), each with whether this person may remove it."""
+        from max.plans.tasks import day_text
+        from max.setup.routes import may_remove
+        from max.setup.service import Refused
+        from max.store import plans as ps
+        who = None
+        if setup is not None:
+            try:
+                who = await setup.who(user)
+            except Refused:
+                who = None
+        out = []
+        for d in ps.decisions(knowledge.conn, {place["key"]}):
+            can = setup is not None and (user in (d["logged_by"], d["decided_by"]) or
+                                         (who is not None and await may_remove(setup, user, d, who=who)))
+            day = datetime.fromisoformat(d["decided_at"].replace("Z", "+00:00")).astimezone(knowledge.tz).date()
+            out.append({"id": d["id"], "what": d["what"], "topic": d["topic"], "decided_by_name": d["decided_by_name"],
+                        "logged_by_name": d["logged_by_name"], "decided_at": d["decided_at"],
+                        "day_text": day_text(day.isoformat()), "state": d["state"], "replaced_by": d["replaced_by"],
+                        "can_remove": bool(can)})
+        return out
 
     if answers is None:
         return
