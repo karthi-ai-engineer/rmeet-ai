@@ -70,6 +70,21 @@ with the real tenant, a visible "Max is listening / recording" notice for everyo
   added later.
 - The meeting chat is still used: full answers, sources, cards, and "@Max" typed there as a backup.
 
+## Part 2: Max's side first (Karthi's direction, 4 Dec 2026; details being agreed)
+- **Build Max's side first, the Teams side later**, joined by a small loose contract (audio in per speaker, audio
+  out, chat out), so the simulator now and the C# gateway later both plug in without changing Max.
+- Pipeline: speech pieces -> **transcription (not live: a whole sentence at a time, accurate first)** -> "was Max
+  called?" -> the same agent -> voice (Kokoro) -> back to the meeting.
+- A sentence ends after **1 s of quiet** (a setting).
+- **The AI decides whether Max was called**, also when "Max" is in the middle of a sentence (not fixed word rules).
+- **The AI also decides follow-ups** (AGREED 4 Dec): every sentence goes to a small, cheap AI check with the last few
+  sentences and whether Max just answered; it returns "called / follow-up / not for Max". No word lists or scripts.
+- Agreed 4 Dec: the pop-up and chime come **after** the sentence ends (not at the word "Max"); total wait about 4-6 s,
+  hidden by the instant thinking animation and speaking the first sentence early.
+- Cost per meeting hour (4 people, starting estimate, flash-lite prices in `ai_usage/prices.py`): transcription about
+  $0.08 + the "called?" checks about $0.10 = **about $0.20, ~1,200 AI calls**. Meetings get **their own limits** in
+  `limits.toml` (separate from chat Max's daily cap of 1,000 calls), editable like every limit.
+
 ## Part 2 preview: live transcription model candidates (checked 26 Nov 2026)
 Behind one swappable `transcribe_stream(speaker)` function (partial + final text), chosen by our own test:
 | Candidate | Type | Notes |
@@ -116,6 +131,7 @@ Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
 - **Paused (AGREED): option 2, falls asleep in colour**: droops, falls asleep (Zzz), the tile keeps its colour; wakes
   with a big stretch on Resume.
 - **Join / leave (AGREED): option 1**: pops in with a wave; at the end waves and shrinks away twirling.
+- **Talking ring (Karthi, 4 Dec 2026): keep** the two faint orange circles that pulse with his voice while he talks.
 - **All Max Meeting animations are locked (4 Dec 2026).** Options pages: `max-*-options.html` in this folder.
 - **Talking (AGREED):** cartoon-style, not realistic. The mouth follows the **loudness** of Max's own voice (closed in
   pauses, small / open / wide / "O" on long loud sounds, closes with a small smile at the end); a small body bounce on

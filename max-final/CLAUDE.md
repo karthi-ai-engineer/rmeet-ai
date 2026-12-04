@@ -59,13 +59,17 @@ not a demo). The old prototype lives in `../max-demo`: read it for ideas, **neve
 ## How we build (agreed 25 Nov 2026; plan-first rules added 4 Dec 2026)
 Small, tested steps, one at a time. Each step adds one complete, visible feature. **Goal: one step in about a day,
 the final test round passing the first time.** (Step 9 took 2 days because edge cases were found by tests, not planned.)
+0. **Research first (Karthi, 4 Dec 2026):** before every big plan (a step, Max Meeting, anything with unknowns),
+   research agents in parallel: one reads **our own files and code**, one researches **outside** (facts with sources).
+   Then decide the plan with reasons. Not for small fixes or looks (looks are chosen from options pages).
 1. **Plan (the long part, done once):** what we build and how we check it. Every action gets the **edge-case
    checklist**, each item a named test in the plan: who may do / click it · double click · restart mid-way · unclear
    result (network, 5xx) · privacy and audience · outside people · bad, past and far input · time zones · effect on
    existing parts (answer checks, digest, search, cards) · what the AI may get wrong. Every plan also has a
    **"Test cost"** line: how long and how heavy its tests are, and whether that is still OK. Karthi approves.
 2. **Plan review:** a separate reviewer checks the PLAN (not code) for missing cases before any code.
-3. **Tests first**, then **build**: at most 2 builders, never on the same files; shared files by Claude only. While
+3. **Scout, then tests first, then build:** before building, a read-only scout agent reads the exact code the step
+   will change and lists what could break. Then tests first, then **build**: at most 2 builders, never on the same files; shared files by Claude only. While
    building, run only the fast tests for the changed files.
 4. **Code review:** a separate reviewer, once.
 5. **Test once at the end** (4 Dec 2026): runs that stay light (`run.py test` / `run.py e2e`: 4 CPUs, low priority)
