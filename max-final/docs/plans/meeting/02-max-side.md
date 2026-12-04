@@ -10,6 +10,26 @@ media platform, voice detection, Gemini audio, addressee detection, barge-in, Tw
 how AI participants should answer in meetings), then a separate plan review (23 findings, all handled below).
 **(Karthi to decide)** marks where research changes something already said.
 
+## Karthi's answers (4 Dec 2026, after the review)
+- **Don't overthink the early stage.** Audience for now = **everyone in the meeting**; rules for outside guests and
+  who may trigger actions are decided later, elsewhere. (Part 5 §2-3 guest lines: LATER.)
+- Spoken line checked against the checked chat answer: "maybe yes" (kept, simple).
+- **Limits: no separate meeting pool now.** Calls may be unlimited in future; numbers get adjusted in the settings
+  file when needed. (Part 3 §7: LATER.)
+- **Transcription: Gemini 3.1 flash-lite, agreed.** `docs/decisions.md` updated.
+- **The input voice pipeline is ON HOLD** (Karthi, 4 Dec): sentence cutting (Silero VAD proposed) and "was Max
+  called?" (name filter + AI proposed) get their own discussion later. Until then the input is simply "voice".
+
+## How deep for now (Karthi, 4 Dec 2026)
+"This is a simulation; we check that the product works. With the real Teams tenant (Entra ID) we work through the
+failures professionally." So:
+| Now, in the simulator | Later, with the real tenant |
+|---|---|
+| The main flows work end to end: join, hear, "for Max?", answer by voice + chat, talked over, pause, note that, what did I miss | Lobby, removed by organizer, alone / idle timeouts, other companies' meetings |
+| **One simple failure rule:** anything fails or takes too long -> Max goes back to listening, says nothing wrong, and (if he was called) a short note goes to the chat | The detailed failure table (Part 3 §6), retries, per-step timeouts |
+| Product rules that are cheap now and hard to add later: the audience / outside-guest rule, guests can't trigger actions, the spoken line is checked, separate meeting limits, never keep audio | Reconnect with resend, frame de-duplication, connection security key, two-joins guard |
+| Fast tests for the main flows + the quality tests | The edge-case tests for the later items; the real-tenant spike checklist (Part 2) |
+
 ---------------------------------------------------------------------------------------------------------------------
 ## Part 2: the connection (call media only)
 
@@ -55,7 +75,7 @@ ms since join); control messages are JSON.
   is empty (he shares nothing, see Part 5 §2).
 - The call side plays Max's audio at normal speed and keeps only a small buffer; Max may send faster.
 
-**Join and leave rules**
+**Join and leave rules (LATER, real tenant)**
 | Case | Rule |
 |---|---|
 | Who makes Max join | Only meetings of our own company where Max was added (Part 1); meetings hosted by another company: not in this version |
@@ -127,7 +147,7 @@ interrupt himself), the recording notice, the lobby, Confirm buttons for guests,
 - The pop-up, chime and thinking bubble show about 2.5 s after the question ends, so people see he is working.
   This is slower than a phone assistant; it is the price of "accurate first". To be measured, not promised.
 
-**6. Time limits and failures (all settings)**
+**6. Time limits and failures (LATER, real tenant; now only the simple rule above)**
 | What fails | What happens |
 |---|---|
 | Transcription error or over 5 s | the sentence is marked as a gap in the transcript; Max does nothing (he can't know if he was called) |
@@ -218,7 +238,7 @@ invited to the meeting; the answer goes to their **1:1 chat**; nothing is said i
 neutral). Not in this version: a separate "chat only" mode (decide after real use).
 
 ---------------------------------------------------------------------------------------------------------------------
-## Tests (named; the full edge-case list comes with the build plan)
+## Tests (named; for now only the main-flow ones and the quality tests, the rest with the real tenant)
 | Test | Covers |
 |---|---|
 | `test_no_audio_used_before_recording_notice_is_on` | recording proof |
