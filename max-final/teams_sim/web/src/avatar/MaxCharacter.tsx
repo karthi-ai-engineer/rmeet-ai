@@ -67,6 +67,10 @@ export interface MaxCharacterProps {
   reducedMotion?: boolean;
   /** Darker ground shadow for dark backgrounds. */
   onDark?: boolean;
+  /** Look toward someone: x -1 (left) .. 1 (right), y -1 (down) .. 1 (up); head, eyes and body turn. null = own glances. */
+  gaze?: { x: number; y: number } | null;
+  /** Play an in-between move now (a new key plays it again), e.g. { kind: "nod", key: 3 }. */
+  move?: { kind: MoveKind; key: number };
   title?: string;
   className?: string;
   style?: CSSProperties;
@@ -255,8 +259,11 @@ const plateau = (u: number, a: number, b: number, fade: number) => smooth((u - a
 
 // ---------------------------------------------------------------- in-between moves (short, layered on top of the state's loop)
 
-type MoveKind = "wake" | "startle" | "settle" | "recover" | "nod" | "poke";
-const MOVE_LEN: Record<MoveKind, number> = { wake: 0.8, startle: 0.5, settle: 1.0, recover: 0.7, nod: 0.6, poke: 1.05 };
+// meeting moves (Max Meeting Part 4): perk = heard "Max" · oops = talked over · stretch = wakes from paused ·
+// hello = joins (pop in + wave) · bye = leaves (wave, then shrink away). Played from outside with the `move` prop.
+export type MoveKind = "wake" | "startle" | "settle" | "recover" | "nod" | "poke" | "perk" | "oops" | "stretch" | "hello" | "bye";
+const MOVE_LEN: Record<MoveKind, number> = { wake: 0.8, startle: 0.5, settle: 1.0, recover: 0.7, nod: 0.6, poke: 1.05,
+  perk: 0.7, oops: 0.6, stretch: 1.4, hello: 1.6, bye: 1.4 };
 interface Move { kind: MoveKind; t0: number }
 interface Offsets { x: number; sq: number; tilt: number; scale: number; yaw: number; pitch: number; wide: number; open: number; happy: number; content: number; giggle: number }
 const NO_OFFSETS: Offsets = { x: 0, sq: 0, tilt: 0, scale: 0, yaw: 0, pitch: 0, wide: 0, open: 0, happy: 0, content: 0, giggle: 0 };
@@ -390,9 +397,11 @@ class Engine {
   private moves: Move[] = []; private off: Offsets = { ...NO_OFFSETS };
   private mShow = spring(0, 240, 0.55); private mOpen = spring(0, 900, 0.9); private mSmile = spring(0.3, 300, 0.8);
   private mRound = spring(0, 500, 0.8); private lastSyl = -1;
+  private heardAt = -10; private lastNod = -10; private nextCurious = 3; private curious = 0;
 
   // inputs
   level: number | undefined = undefined;
+  gaze: { x: number; y: number } | null = null;
   follow = false;
   reduced = false;
   onDark = false;
@@ -443,6 +452,8 @@ class Engine {
     this.mouse.yaw = Math.max(-0.65, Math.min(0.65, dx * 0.5));
     this.mouse.pitch = Math.max(-0.45, Math.min(0.45, -dy * 0.42));
   }
+  /** Play an in-between move now (from outside: the meeting asks for a nod, a perk-up, ...). */
+  play(kind: MoveKind) { this.moves.push({ kind, t0: this.t }); }
   hoverAt(clientX: number, clientY: number) { this.hover = true; this.setMouse(clientX, clientY); }
   hoverEnd() { this.hover = false; }
   /** Poke at a screen point (or the top of the head when no point is given, e.g. from the keyboard). */
@@ -632,7 +643,15 @@ class Engine {
       p.wide -= Math.max(0, a - 0.7) * 0.35;            // a little squint on loud beats
       p.tilt += 2.2 * Math.sin(t * 1.9);                // a casual rock while talking
     }
-    if (this.state === "listening") p.wide += clamp01(this.lvl.v) * 0.3;
+    if (this.state === "listening") {                  // hears the room: eyes widen, leans in, a curious tilt now and then
+      const L = clamp01(this.lvl.v);
+      p.wide += L * 0.5; p.scale += L * 0.06; p.pitch += 0.04 + L * 0.08;
+      p.tilt += 9 * this.curious;
+    }
+    if (this.gaze && !this.follow) {                    // turns to the person talking: eyes, head and body
+      p.yaw += this.gaze.x * 0.55; p.pitch += this.gaze.y * 0.28;
+      p.lean += this.gaze.x * 12; p.shift += this.gaze.x * 18;
+    }
     if (this.follow) {
       p.yaw = this.mouse.yaw; p.pitch = this.mouse.pitch;
       p.lean += this.mouse.yaw * 9; p.shift += this.mouse.yaw * 8;
@@ -676,8 +695,19 @@ class Engine {
     }
     stepSpring(this.mRound, round, dt);
 
+    if (this.state === "listening") {
+      const lv = this.level ?? 0;
+      if (lv > 0.4) this.heardAt = t;
+      const pause = t - this.heardAt;
+      if (lv < 0.06 && pause > 0.18 && pause < 0.5 && t - this.lastNod > 1.6) { this.play("nod"); this.lastNod = t; }
+      if (t > this.nextCurious) {
+        this.curious = this.curious !== 0 ? 0 : this.rand() < 0.5 ? -1 : 1;
+        this.nextCurious = t + (this.curious ? 1.6 : 3) + this.rand() * 3;
+      }
+    } else this.curious = 0;
+
     // glances
-    const glancing = !this.calm && !this.follow && !this.hover && (this.state === "idle" || this.state === "speaking" || this.state === "listening");
+    const glancing = !this.calm && !this.follow && !this.hover && !this.gaze && (this.state === "idle" || this.state === "speaking" || this.state === "listening");
     if (glancing && t > this.nextSaccade) {
       const back = this.rand() < 0.4;
       const range = this.state === "listening" ? 0.15 : 0.3;
@@ -795,7 +825,7 @@ class Engine {
 
     // squash & stretch (keeps area), lean, tilt
     const airStretch = Math.min(0.13, Math.abs(this.vy) / 4200);
-    const listenPulse = this.state === "listening" ? L * 0.07 : 0;
+    const listenPulse = this.state === "listening" ? L * 0.13 : 0;
     const O = this.off;
     const breath = P.breath.v * Math.sin(this.breathPhase);
     const sq = Math.max(-0.3, Math.min(0.35, P.sq.v + this.jig.v + breath + a * 0.09 + airStretch + listenPulse + O.sq));
@@ -1020,7 +1050,7 @@ class Engine {
 
 export function MaxCharacter({
   state = "idle", size = 160, level, followCursor = false, color = MAX_COLOR, still = false,
-  freezeAt, freezeFrom, interactive, reducedMotion, onDark = false, title = "Max", className, style,
+  freezeAt, freezeFrom, interactive, reducedMotion, onDark = false, title = "Max", className, style, gaze = null, move,
 }: MaxCharacterProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const engRef = useRef<Engine | null>(null);
@@ -1034,6 +1064,8 @@ export function MaxCharacter({
   const playable = (interactive ?? size >= 64) && !still && !frozen;
   const [focusRing, setFocusRing] = useState(false);
 
+  const gazeRef = useRef(gaze);
+  gazeRef.current = gaze;
   // live values the engine reads every frame
   const live = useRef({ state, level, followCursor, reduced, onDark });
   live.current = { state, level, followCursor, reduced, onDark };
@@ -1042,7 +1074,7 @@ export function MaxCharacter({
     const eng = new Engine(svgRef.current!, compact);
     engRef.current = eng;
     const l = live.current;
-    eng.level = l.level; eng.follow = l.followCursor; eng.reduced = l.reduced; eng.onDark = l.onDark;
+    eng.level = l.level; eng.gaze = gazeRef.current; eng.follow = l.followCursor; eng.reduced = l.reduced; eng.onDark = l.onDark;
     if (still) { eng.renderStill(); }
     else if (frozen) { eng.freeze(l.state, freezeAt!, freezeFrom); }
     else { eng.setState(l.state); eng.start(); }
@@ -1051,6 +1083,8 @@ export function MaxCharacter({
 
   useEffect(() => { if (!still && !frozen) engRef.current?.setState(state); }, [state, still, frozen]);
   useEffect(() => { if (engRef.current) engRef.current.level = level; }, [level]);
+  useEffect(() => { if (engRef.current) engRef.current.gaze = gaze; }, [gaze?.x, gaze?.y]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (move && engRef.current) engRef.current.play(move.kind); }, [move?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (engRef.current) engRef.current.reduced = reduced; }, [reduced]);
   useEffect(() => { if (engRef.current) engRef.current.onDark = onDark; }, [onDark]);
   useEffect(() => {

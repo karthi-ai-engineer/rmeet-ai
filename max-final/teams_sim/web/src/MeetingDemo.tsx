@@ -55,11 +55,14 @@ const MOMENTS: Moment[] = [
     ],
   },
   {
-    title: "Listening", what: "Most of the meeting: calm and silent. People talk; Max does nothing.",
+    title: "Listening", what: "Silent, but clearly listening: turns to whoever talks, reacts to their voice, nods at their pauses.",
     steps: [
       { at: 200, set: { speaker: "rachitaa", caption: { who: "rachitaa", text: "Northwind asked again about the delivery date for the first batch." } } },
-      { at: 3200, set: { speaker: "karthi", caption: { who: "karthi", text: "The parts look fine on our side, we just need the final date." } } },
-      { at: 6000, set: { speaker: null, caption: null } },
+      { at: 3300, set: { speaker: null } },
+      { at: 3900, set: { speaker: "karthi", caption: { who: "karthi", text: "The parts look fine on our side, we just need the final date." } } },
+      { at: 6900, set: { speaker: null } },
+      { at: 7500, set: { speaker: "prince", caption: { who: "prince", text: "Okay. Let's settle the date today, then." } } },
+      { at: 9600, set: { speaker: null, caption: null } },
     ],
   },
   {
@@ -168,6 +171,13 @@ function chime() {
   } catch { /* no audio: fine */ }
 }
 
+/** A person's voice loudness while they talk (cartoon: syllables with small gaps); Max listens to it. */
+function personVoice(t: number) {
+  const ph = t * 4.4 + 0.5 * Math.sin(t * 0.8), i = Math.floor(ph), u = ph - i;
+  const r = Math.sin(i * 91.7 + 17.3) * 43758.5453, h = r - Math.floor(r);
+  return h < 0.08 ? 0.05 : (0.45 + 0.55 * h) * Math.sin(Math.PI * u) ** 0.7;
+}
+
 const STAGE = "#1b1a19", TILE = "#2b2a29";
 const useStyles = makeStyles({
   page: { flex: 1, display: "flex", flexDirection: "column", backgroundColor: STAGE, color: "#fff", minHeight: 0 },
@@ -186,6 +196,10 @@ const useStyles = makeStyles({
   talking: { border: "2px solid #6264a7" },
   maxTile: { background: "radial-gradient(circle at 50% 45%, #3a2a20 0%, #2b2a29 70%)" },
   maxTalking: { border: `2px solid ${MAX_COLOR}` },
+  hearRing: {
+    position: "absolute", left: "50%", top: "50%", width: "250px", height: "250px", marginLeft: "-125px", marginTop: "-125px",
+    borderRadius: "50%", border: `3px solid ${MAX_COLOR}`, pointerEvents: "none", boxShadow: `0 0 28px ${MAX_COLOR}`,
+  },
   grey: { filter: "grayscale(1)", opacity: 0.55 },
   gone: { opacity: 0, transform: "scale(0.92)" },
   name: { position: "absolute", left: "10px", bottom: "8px", fontSize: "12px", padding: "2px 8px", borderRadius: "4px", backgroundColor: "rgba(0,0,0,0.55)" },
@@ -258,6 +272,21 @@ export function MeetingDemo() {
     return () => timers.forEach(clearTimeout);
   }, [k, auto, run]);
 
+  // the voice in the room right now (whoever talks), ~30 times a second; Max reacts to it while listening
+  const [room, setRoom] = useState(0);
+  const talker = scene.speaker && scene.speaker !== "max" ? scene.speaker : null;
+  useEffect(() => {
+    if (!talker) { setRoom(0); return; }
+    const t0 = performance.now();
+    let raf = 0, last = 0;
+    const tick = (now: number) => {
+      if (now - last > 33) { last = now; setRoom(personVoice((now - t0) / 1000)); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [talker, scene.caption?.text]);
+
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [scene.chat.length]);
 
   const people = useMemo(() => (["prince", "rachitaa", "karthi", ...(scene.praga ? ["praga"] : [])] as Who[]), [scene.praga]);
@@ -265,6 +294,16 @@ export function MeetingDemo() {
   const byVoice = voice && "speechSynthesis" in window;       // with the voice on, the voice decides when he talks
   const maxState: MaxState = byVoice ? (voiceOn ? "speaking" : scene.max === "speaking" ? "listening" : scene.max) : scene.max;
   const maxTalks = maxState === "speaking";
+  // where the talker's tile is, seen from Max's tile (Max is the last tile in the grid)
+  const cols = people.length + 1 <= 4 ? 2 : 3;
+  const gaze = useMemo(() => {
+    const i = talker ? people.indexOf(talker) : -1;
+    if (i < 0 || scene.grey) return null;
+    const mi = people.length, dx = (i % cols) - (mi % cols), dy = Math.floor(mi / cols) - Math.floor(i / cols);
+    const n = Math.max(1, Math.hypot(dx, dy));
+    return { x: dx / n, y: dy / n };
+  }, [talker, people, cols, scene.grey]);
+  const hearing = maxState === "listening" && !scene.grey ? room : 0;
 
   return (
     <div className={s.page} data-testid="meeting-demo">
@@ -280,7 +319,7 @@ export function MeetingDemo() {
       </div>
       <div className={s.body} style={{ position: "relative" }}>
         <div className={s.stage}>
-          <div className={s.grid} style={{ gridTemplateColumns: `repeat(${people.length + 1 <= 4 ? 2 : 3}, 1fr)` }}>
+          <div className={s.grid} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
             {people.map((p) => (
               <div key={p} className={mergeClasses(s.tile, scene.speaker === p && s.talking)}>
                 <Avatar name={NAMES[p]} color={COLORS[p as keyof typeof COLORS]} size={96} />
@@ -288,7 +327,8 @@ export function MeetingDemo() {
               </div>
             ))}
             <div className={mergeClasses(s.tile, s.maxTile, maxTalks && s.maxTalking, scene.grey && s.grey, !scene.maxHere && s.gone)} data-testid="max-tile" data-state={maxState}>
-              <MaxCharacter state={maxState} size={220} />
+              <div className={s.hearRing} style={{ opacity: hearing * 0.75, transform: `scale(${0.92 + hearing * 0.16})` }} />
+              <MaxCharacter state={maxState} size={220} level={maxState === "listening" ? hearing : undefined} gaze={gaze} />
               <span className={s.name}>Max (bot){scene.grey ? " · paused" : maxState === "thinking" ? " · thinking" : maxTalks ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
             </div>
           </div>
