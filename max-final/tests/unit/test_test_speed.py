@@ -93,7 +93,13 @@ def test_a_half_built_master_is_never_used(tmp_path):
     assert (built / "data.txt").read_text() == "ready" and not half.exists()
     newer = world_copy.master("fake", fake_build, cache=tmp_path, key="k2")   # its own crash leftover: built again
     assert (newer / "data.txt").read_text() == "ready"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["fake-k2"]      # old masters and leftovers removed
+    # today's older master stays (another test process of this run may still be copying it) ...
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["fake-k1", "fake-k2"]
+    yesterday = time.time() - 86400
+    os.utime(tmp_path / "fake-k1", (yesterday, yesterday))
+    os.utime(tmp_path / "fake-k2", (yesterday, yesterday))
+    world_copy.master("fake", fake_build, cache=tmp_path, key="k3")    # ... masters from an earlier day go
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["fake-k3"]
 
 
 def test_a_stale_lock_is_taken_over(tmp_path):
@@ -104,8 +110,11 @@ def test_a_stale_lock_is_taken_over(tmp_path):
     t0 = time.monotonic()
     assert (world_copy.master("fake", fake_build, cache=tmp_path, key="k1") / "data.txt").exists()
     assert time.monotonic() - t0 < 5 and not lock.exists()
-    lock.write_text(f"{os.getpid()} {time.time() - world_copy.STALE_S - 1}")   # alive, but hung for > 10 min
-    assert (world_copy.master("fake", fake_build, cache=tmp_path, key="k2") / "data.txt").exists()
+    lock.write_text(f"{os.getpid()} {time.time() - world_copy.STALE_S - 1}")   # alive and slow: still waited for
+    with pytest.raises(TimeoutError):
+        with world_copy.locked(tmp_path, "fake", wait_s=0.6):
+            pass
+    lock.unlink()
     lock.write_text(f"{os.getpid()} {time.time()}")                        # a live builder is waited for
     with pytest.raises(TimeoutError):
         with world_copy.locked(tmp_path, "fake", wait_s=0.6):
@@ -396,7 +405,10 @@ def module_scoped_writes():
              "temp": tempfile.gettempdir()}
     clock.set_offset(60)
     clock.set_offset(0)
+    own = LimitsStore().user_file
+    kept = own.read_bytes() if own.exists() else None
     LimitsStore().update({"ai": {"daily_requests": 123}})
+    own.write_bytes(kept) if kept is not None else own.unlink()   # later test files on this worker never see 123
     level = logging.getLogger().level
     setup_logging("max", max_app.data_dir(), console_level="CRITICAL").info("a test line")
     for h in [h for h in logging.getLogger().handlers if getattr(h, "_max_handler", False)]:

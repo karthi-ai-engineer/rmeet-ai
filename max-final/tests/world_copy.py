@@ -111,7 +111,7 @@ def _stale(held: tuple[int | None, float], stale_s: float) -> bool:
     age = time.time() - started
     if pid is None:
         return age > 5                  # created but never written: its builder died at once
-    return age > stale_s or not _alive(pid)
+    return not _alive(pid)              # a live builder is never taken over, however long it takes
 
 
 @contextmanager
@@ -126,8 +126,10 @@ def locked(cache: Path, name: str, stale_s: float = STALE_S, wait_s: float = WAI
         except FileExistsError:
             held = _holder(lock)
             if held is not None and _stale(held, stale_s) and _holder(lock) == held:
-                with suppress(OSError):
-                    lock.unlink()       # its builder is gone or hung: take over
+                gone = lock.with_name(f"{lock.name}.{os.getpid()}.stale")
+                with suppress(OSError):     # only one waiter wins the move: its builder is gone, take over
+                    os.replace(lock, gone)
+                    gone.unlink()
                 continue
             if time.monotonic() > end:
                 raise TimeoutError(f"{lock} is held by {held}")
@@ -182,7 +184,7 @@ def _rename(src: Path, dst: Path, tries: int = 40) -> None:
 def master(name: str, build, *, cache: Path = CACHE, key: str | None = None, stale_s: float = STALE_S) -> Path:
     """The ready master `name` for this fingerprint (`key`); built once by build(folder) if there is none."""
     cache = Path(cache)
-    key = key or fingerprint()
+    key = key or os.environ.get("TEST_FINGERPRINT") or fingerprint()   # one key per run (set in pytest_configure)
     final = cache / f"{name}-{key}"
     if final.is_dir():
         return final
@@ -198,7 +200,8 @@ def master(name: str, build, *, cache: Path = CACHE, key: str | None = None, sta
         (tmp / MASTER_JSON).write_text(json.dumps({"built_in": str(tmp), "key": key}), encoding="utf-8")
         _rename(tmp, final)
         for old in cache.glob(f"{name}-*"):
-            if old != final and old.is_dir():
+            # never one of today's: another test process of this run may still be copying it
+            if old != final and old.is_dir() and date.fromtimestamp(old.stat().st_mtime) < date.today():
                 shutil.rmtree(old, ignore_errors=True)
     return final
 

@@ -99,21 +99,26 @@ def limit_this_process(cpus: int = TEST_CPUS) -> None:
             k32 = ctypes.WinDLL("kernel32", use_last_error=True)
             k32.GetCurrentProcess.restype = ctypes.c_void_p
             me = ctypes.c_void_p(k32.GetCurrentProcess())
-            n = os.cpu_count() or 1
-            mask = sum(1 << i for i in range(max(0, n - cpus), n))
-            if not (k32.SetPriorityClass(me, 0x4000) and k32.SetProcessAffinityMask(me, ctypes.c_size_t(mask))):
-                raise OSError(f"Windows error {ctypes.get_last_error()}")    # 0x4000: BELOW_NORMAL_PRIORITY_CLASS
+            if not k32.SetPriorityClass(me, 0x4000):                       # BELOW_NORMAL_PRIORITY_CLASS
+                say(f"could not lower the tests' priority (Windows error {ctypes.get_last_error()})")
+            own, system = ctypes.c_size_t(), ctypes.c_size_t()
+            if k32.GetProcessAffinityMask(me, ctypes.byref(own), ctypes.byref(system)):
+                bits = [i for i in range(64) if own.value >> i & 1]
+                mask = sum(1 << i for i in bits[-cpus:])
+                if not k32.SetProcessAffinityMask(me, ctypes.c_size_t(mask)):
+                    say(f"could not limit the tests to {cpus} CPUs (Windows error {ctypes.get_last_error()})")
         else:
             os.nice(10)
             if hasattr(os, "sched_setaffinity"):
                 os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[-cpus:]))
     except (OSError, AttributeError) as e:
-        say(f"could not lower the tests' priority ({e}): they run at normal priority")
+        say(f"could not limit the tests ({e}): they may use more of the PC")
 
 
 def _is_target(arg: str) -> bool:
     """A test file, folder or single test given on the command line (not an option or an option's value)."""
-    return not arg.startswith("-") and ("::" in arg or (ROOT / arg).exists())
+    a = arg.replace("\\", "/")
+    return not a.startswith("-") and ("::" in a or a.endswith(".py") or a.rstrip("/").startswith("tests"))
 
 
 def pytest_args(kind: str, args: list[str]) -> list[str]:

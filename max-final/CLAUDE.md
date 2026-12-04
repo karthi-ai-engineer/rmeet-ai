@@ -68,8 +68,9 @@ the final test round passing the first time.** (Step 9 took 2 days because edge 
 3. **Tests first**, then **build**: at most 2 builders, never on the same files; shared files by Claude only. While
    building, run only the fast tests for the changed files.
 4. **Code review:** a separate reviewer, once.
-5. **Test once at the end, only after Karthi says yes** (tests freeze his laptop while he works: always ask first,
-   say how long it takes; 4 Dec 2026): full unit (`-n auto`), browser, real-AI quality tests (alone), on a fresh copy of the
+5. **Test once at the end** (4 Dec 2026): runs that stay light (`run.py test` / `run.py e2e`: 4 CPUs, low priority)
+   need no permission; anything that would really load Karthi's laptop (no CPU limit, several heavy jobs at once,
+   long real-AI runs) only after he says yes, with the expected time. Full unit (`run.py test`), browser, real-AI quality tests (alone), on a fresh copy of the
    data, never the live `data/`. Browser checks in the live simulator leave nothing behind (Reset world after).
 6. **Done:** docs updated, Karthi commits. One git branch per step.
 

@@ -38,6 +38,6 @@ numpy==2.5.5
 
 # Tests (Playwright drives the Edge already on the PC: no browser download)
 pytest==9.2.0
-pytest-xdist==3.8.0              # run.py test runs the unit tests in parallel (-n auto)
+pytest-xdist==3.8.0              # run.py test: 4 test processes (-n 4 --dist loadfile)
 execnet==2.1.2
 playwright==1.58.0

@@ -109,11 +109,9 @@ def test_a_changed_world_is_loaded_fresh(tmp_path, monkeypatch):
     assert not any("played yesterday" in t["text"] for t in store.channel_threads(conn, "pp-models"))      # new world: rebuilt
 
 
-def test_missing_made_file_is_a_clear_not_found(db):
-    f = store.file_version(db, "whiteboard")
-    f["path"].rename(f["path"].with_suffix(".gone"))
-    try:
-        with pytest.raises(store.NotFound, match="Reset world"):
-            store.file_version(db, "whiteboard")
-    finally:
-        f["path"].with_suffix(".gone").rename(f["path"])
+def test_missing_made_file_is_a_clear_not_found(db, tmp_path):
+    f = store.file_version(db, "whiteboard")      # the shared world cache is never touched: the path moves instead
+    db.execute("UPDATE file_versions SET path = ? WHERE path = ?", (str(tmp_path / "gone.png"), str(f["path"])))
+    db.commit()
+    with pytest.raises(store.NotFound, match="Reset world"):
+        store.file_version(db, "whiteboard")

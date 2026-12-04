@@ -17,6 +17,7 @@ def pytest_configure(config):
     """Before any fixture runs (module-scoped worlds included): every place a test could write is a test folder,
     never the real data/ (world cache, clock, limits, AI usage, Max's data and logs, TEMP/TMP)."""
     sandbox.use_test_folders("unit")
+    os.environ.setdefault("TEST_FINGERPRINT", world_copy.fingerprint())   # one key per run, workers inherit it
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -26,7 +27,11 @@ def remembered_ocr():
     from max.knowledge import extract
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(extract, "ocr_picture", sandbox.remembered(extract.ocr_picture, sandbox.CACHE / "ocr"))
+        # per engine version: a new OCR library or a change in the readers reads every picture again
+        import hashlib
+        engine = hashlib.sha256((Path(extract.__file__).read_bytes() + (sandbox.ROOT / "requirements.txt")
+                                 .read_bytes())).hexdigest()[:12]
+        mp.setattr(extract, "ocr_picture", sandbox.remembered(extract.ocr_picture, sandbox.CACHE / "ocr" / engine))
         yield
 
 
