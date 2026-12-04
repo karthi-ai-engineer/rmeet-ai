@@ -320,12 +320,19 @@ function addMove(o: Offsets, kind: MoveKind, u: number, reduced: boolean) {
   }
 }
 
-/** Speech-like loudness: syllables inside phrases with small pauses. Deterministic in t. */
+/** Cartoon talking (no voice level given): a syllable every ~0.2 s, each with its own size, never a long silence
+ *  while speaking (only a short breath now and then), so Max never looks idle mid-sentence. Deterministic in t. */
+function hash01(i: number) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+function syllable(t: number) {
+  const ph = t * 4.8 + 0.6 * Math.sin(t * 0.9);       // ~5 syllables a second, a little uneven
+  const i = Math.floor(ph), u = ph - i;
+  const pause = hash01(i * 7 + 3) < 0.07;             // a short breath (one syllable long), rarely
+  const peak = pause ? 0.06 : 0.42 + 0.58 * hash01(i);
+  return { i, u, peak, round: !pause && hash01(i * 13 + 5) > 0.78 };
+}
 function voiceAmp(t: number) {
-  const phrase = Math.sin(t * 0.9) + Math.sin(t * 1.7 + 1) > -0.6 ? 1 : 0;
-  const syll = Math.max(0, Math.sin(t * 12.5)) ** 0.6;
-  const vary = 0.55 + 0.45 * Math.sin(t * 3.1 + Math.sin(t * 1.3));
-  return phrase * syll * vary;
+  const s = syllable(t);
+  return s.peak * Math.sin(Math.PI * s.u) ** 0.7;
 }
 
 function rng(seed: number) {
@@ -382,6 +389,7 @@ class Engine {
   private rand = rng(7);
   private moves: Move[] = []; private off: Offsets = { ...NO_OFFSETS };
   private mShow = spring(0, 240, 0.55); private mOpen = spring(0, 900, 0.9); private mSmile = spring(0.3, 300, 0.8);
+  private mRound = spring(0, 500, 0.8); private lastSyl = -1;
 
   // inputs
   level: number | undefined = undefined;
@@ -618,6 +626,12 @@ class Engine {
     }
     if (this.state === "confused") p.yaw = 0.22 * Math.sin(t * 1.2);
     if (this.state === "thinking") p.yaw += 0.06 * Math.sin(t * 0.8);
+    if (this.state === "speaking") {
+      const a = Math.max(0, this.amp.v);
+      p.pitch += 0.05 * a - 0.02;                       // the head bobs with the words
+      p.wide -= Math.max(0, a - 0.7) * 0.35;            // a little squint on loud beats
+      p.tilt += 2.2 * Math.sin(t * 1.9);                // a casual rock while talking
+    }
     if (this.state === "listening") p.wide += clamp01(this.lvl.v) * 0.3;
     if (this.follow) {
       p.yaw = this.mouse.yaw; p.pitch = this.mouse.pitch;
@@ -649,6 +663,18 @@ class Engine {
     const speakSrc = this.state === "speaking" ? (this.level === undefined ? voiceAmp(t) : clamp01(this.level)) : 0;
     stepSpring(this.amp, speakSrc, dt);
     stepSpring(this.softAmp, speakSrc, dt);
+    let round = 0;
+    if (this.state === "speaking") {
+      if (this.level === undefined) {
+        const s = syllable(t);
+        round = s.round ? 1 : 0;
+        if (s.i !== this.lastSyl) {                       // a new syllable: loud ones give a small bounce
+          this.lastSyl = s.i;
+          if (!this.reduced && s.peak > 0.72) this.jig.vel += 0.55 * s.peak;
+        }
+      } else round = this.level > 0.85 ? 1 : 0;
+    }
+    stepSpring(this.mRound, round, dt);
 
     // glances
     const glancing = !this.calm && !this.follow && !this.hover && (this.state === "idle" || this.state === "speaking" || this.state === "listening");
@@ -698,7 +724,7 @@ class Engine {
     if (!this.compact) {
       const s = this.state, st = t - this.stateT;
       let show = 0, open = 0, smile = 0.25;
-      if (s === "speaking") { show = 1; open = this.reduced ? 0.1 + 0.6 * this.softAmp.v : this.amp.v * 1.1; }
+      if (s === "speaking") { show = 1; open = this.reduced ? 0.1 + 0.6 * this.softAmp.v : 0.12 + this.amp.v * 1.05; }
       else if ((s === "happy" || s === "celebrate") && (st < 1.5 || this.airborne)) {
         show = 1; open = this.airborne ? 0.75 : 0.5; smile = 1;
       }
@@ -886,9 +912,10 @@ class Engine {
     const mp = pitch - 0.45;
     const mx = SPHERE_R * Math.sin(yaw) * Math.cos(mp), my = FACE_Y - SPHERE_R * Math.sin(mp);
     const fxs = Math.max(0.3, Math.cos(yaw)), fys = Math.max(0.3, Math.cos(mp));
-    const w = 38 + sm * 10 - o * 6;           // a little narrower as it opens
-    const c = 2 + sm * 5;                     // corners lift with the smile
-    const depth = 6 + o * 27 + sm * 3;
+    const r = clamp01(this.mRound.v) * o;      // "O": narrower, rounder, corners down
+    const w = 38 + sm * 10 - o * 6 - r * 16;   // a little narrower as it opens
+    const c = (2 + sm * 5) * (1 - r);          // corners lift with the smile
+    const depth = 6 + o * 27 + sm * 3 + r * 4;
     const k = (depth + 0.25 * c) / 0.75;      // cubic control depth that gives `depth` at the middle
     const f = (v: number) => v.toFixed(1);
     const d = `M${f(-w / 2)} ${f(-c)}Q0 ${f(c * 0.6)} ${f(w / 2)} ${f(-c)}C${f(w * 0.46)} ${f(k)} ${f(-w * 0.46)} ${f(k)} ${f(-w / 2)} ${f(-c)}Z`;

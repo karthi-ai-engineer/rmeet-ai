@@ -168,15 +168,6 @@ function chime() {
   } catch { /* no audio: fine */ }
 }
 
-function say(text: string) {
-  if (!("speechSynthesis" in window)) return;
-  window.speechSynthesis.cancel();
-  if (!text) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.rate = 1.05;
-  window.speechSynthesis.speak(u);
-}
-
 const STAGE = "#1b1a19", TILE = "#2b2a29";
 const useStyles = makeStyles({
   page: { flex: 1, display: "flex", flexDirection: "column", backgroundColor: STAGE, color: "#fff", minHeight: 0 },
@@ -236,16 +227,31 @@ export function MeetingDemo() {
   const opts = useRef({ sound, voice });
   opts.current = { sound, voice };
   const chatEnd = useRef<HTMLDivElement>(null);
+  // Max talks exactly while his voice plays: from the start of the voice until it really ends (never idle mid-sentence)
+  const [voiceOn, setVoiceOn] = useState(false);
+  const utt = useRef(0);
+  const speak = (text: string) => {
+    const id = ++utt.current;
+    window.speechSynthesis?.cancel();
+    if (!text || !("speechSynthesis" in window)) { setVoiceOn(false); return; }
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.05;
+    u.onend = u.onerror = () => { if (utt.current === id) setVoiceOn(false); };
+    setVoiceOn(true);
+    window.speechSynthesis.speak(u);
+  };
 
   useEffect(() => {                                   // play moment k from the scene before it
     let cur = sceneBefore(k);
     setScene(cur);
+    utt.current++;
+    setVoiceOn(false);
     window.speechSynthesis?.cancel();
     const timers = MOMENTS[k].steps.map((st) => window.setTimeout(() => {
       cur = apply(cur, st);
       setScene(cur);
       if (st.chime && opts.current.sound) chime();
-      if (st.say !== undefined && opts.current.voice) say(st.say);
+      if (st.say !== undefined && opts.current.voice) speak(st.say);
     }, st.at));
     const last = Math.max(...MOMENTS[k].steps.map((st) => st.at));
     if (auto && k < MOMENTS.length - 1) timers.push(window.setTimeout(() => setK(k + 1), last + 1800));
@@ -256,6 +262,9 @@ export function MeetingDemo() {
 
   const people = useMemo(() => (["prince", "rachitaa", "karthi", ...(scene.praga ? ["praga"] : [])] as Who[]), [scene.praga]);
   const m = MOMENTS[k];
+  const byVoice = voice && "speechSynthesis" in window;       // with the voice on, the voice decides when he talks
+  const maxState: MaxState = byVoice ? (voiceOn ? "speaking" : scene.max === "speaking" ? "listening" : scene.max) : scene.max;
+  const maxTalks = maxState === "speaking";
 
   return (
     <div className={s.page} data-testid="meeting-demo">
@@ -278,9 +287,9 @@ export function MeetingDemo() {
                 <span className={s.name}>{NAMES[p]}{scene.speaker === p ? " · speaking" : ""}</span>
               </div>
             ))}
-            <div className={mergeClasses(s.tile, s.maxTile, scene.speaker === "max" && s.maxTalking, scene.grey && s.grey, !scene.maxHere && s.gone)} data-testid="max-tile" data-state={scene.max}>
-              <MaxCharacter state={scene.max} size={170} />
-              <span className={s.name}>Max (bot){scene.grey ? " · paused" : scene.max === "thinking" ? " · thinking" : scene.speaker === "max" ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
+            <div className={mergeClasses(s.tile, s.maxTile, maxTalks && s.maxTalking, scene.grey && s.grey, !scene.maxHere && s.gone)} data-testid="max-tile" data-state={maxState}>
+              <MaxCharacter state={maxState} size={220} />
+              <span className={s.name}>Max (bot){scene.grey ? " · paused" : maxState === "thinking" ? " · thinking" : maxTalks ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
             </div>
           </div>
           <div className={s.caption} data-testid="caption">
