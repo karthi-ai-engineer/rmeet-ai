@@ -102,3 +102,13 @@ Open: a small sound when Max hears his name (like Alexa) or visual only.
 the 10 moments on mock data with the agreed animated character; Next / Back / Replay / Play all; **Chime** on/off
 (the "heard you" sound) and **Voice** on/off (the browser reads Max's lines; the real voice will be Kokoro).
 Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
+
+## Part 4: animations (Karthi, 4 Dec 2026: the first demo is "too flat", plan each state again)
+- Problem: listening barely moves; the talking mouth uses a fixed rhythm. Nothing reacts to real sound.
+- **Talking (AGREED):** cartoon-style, not realistic. The mouth follows the **loudness** of Max's own voice (closed in
+  pauses, small / open / wide / "O" on long loud sounds, closes with a small smile at the end); a small body bounce on
+  stressed words, eyes squint a little on loud words. Loudness only = works with any voice (stays swappable).
+- Next, one state at a time with a live preview: listening (reacts to the room's voices, eyes to the speaker, breathing,
+  blinks) -> "heard you" (perk-up hop + an orange light sweep round the tile) -> thinking -> talked over -> paused /
+  wake -> join / leave. Research on how the best voice assistants animate: in progress.
+- In a real call Max's tile is a video stream Max sends: every animation must also work as video (to verify).
