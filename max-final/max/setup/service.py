@@ -617,6 +617,7 @@ class Setup:
         if jobs is not None:
             from max.agent import sweeps
             sweeps.ensure(jobs)
+            jobs.rewind()                          # Reset world puts the clock back: forget the travelled future
         return {"ok": True, "places": len(keys), "limits": sorted(fields)}
 
 

@@ -520,6 +520,36 @@ class Jobs:
         return {"jobs": jobs, "job_runs": runs, "private_sent": sent, "chases": ps.purge_chases(self.conn, cut),
                 "job_cards": cs.purge_job_cards(self.conn, cut_cards)}
 
+    # ------------------------------------------------ simulator only: the clock went back
+    def rewind(self, now: datetime | None = None) -> dict:
+        """The simulator's time travel was undone (Back, Reset world): what Max did in that travelled future is
+        forgotten (its "done once" keys, private-message counts, chase records) and repeating jobs go back to their
+        next real time, so the same day can be travelled to again. A real wait (outside hours, over a limit) and
+        one-off jobs stay. Real time never goes back: only the simulator calls this."""
+        now = utc(now or self.clock.now())
+        cut = iso(now)
+        report = {"job_runs": self.conn.execute("DELETE FROM job_runs WHERE due_at > ?", (cut,)).rowcount,
+                  "private_sent": self.conn.execute("DELETE FROM private_sent WHERE at > ?", (cut,)).rowcount,
+                  "chases": self.conn.execute("DELETE FROM chases WHERE at > ?", (cut,)).rowcount, "moved": 0}
+        rows = self.conn.execute("SELECT * FROM jobs WHERE status IN ('pending', 'paused') AND repeat != '' "
+                                 "AND due_at > ?", (cut,)).fetchall()
+        for r in rows:
+            job = _row(r)
+            first = job["data"].get("first_due")
+            if first and first <= cut:
+                continue                                    # a real wait: it keeps its time
+            last = self.conn.execute("SELECT MAX(due_at) FROM job_runs WHERE job_id = ?", (job["id"],)).fetchone()[0]
+            after = max(now - timedelta(seconds=1), parse(last)) if last else now - timedelta(seconds=1)
+            back = next_time(job["repeat"], ZoneInfo(job["tz"]), after)   # never one that already ran
+            if back is not None and back < parse(job["due_at"]):
+                data = json.dumps({k: v for k, v in job["data"].items() if k != "first_due"}, ensure_ascii=False)
+                self.conn.execute("UPDATE jobs SET due_at = ?, data = ?, updated_at = ? WHERE id = ?",
+                                  (iso(back), data, cut, job["id"]))
+                report["moved"] += 1
+        if any(report.values()):
+            log.info("time travel undone: %s", report)
+        return report
+
     # ------------------------------------------------ the "Later" button
     def later(self, job_id: int, choice: str, now: datetime | None = None) -> dict:
         """Later on a reminder: 'hour' ([jobs] later_min) or 'tomorrow' (the next work day's start). A new one-off

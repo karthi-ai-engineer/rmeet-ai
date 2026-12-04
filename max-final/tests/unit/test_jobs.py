@@ -331,6 +331,49 @@ def test_system_jobs_stay_in_working_hours_and_run_late_only_on_the_same_work_da
     assert eng.ensure_system("test_sweep", at="09:00")["id"] == job["id"]   # once only
 
 
+def test_undone_time_travel_is_forgotten_so_the_same_day_runs_again(eng):
+    """Bug (Step 10 browser round): one browser test travelled to Monday 09:44, the sweep ran there (nothing to do) and
+    moved on to Tuesday; Reset world put the clock back, but Max kept "Monday done" and "next: Tuesday", so the next
+    test's trip to Monday 09:00 never ran it. Back in the simulator = that future is forgotten."""
+    from max.store import plans as ps
+    job = eng.ensure_system("test_sweep", at="09:00")
+    eng.conn.execute("UPDATE jobs SET conversation = 'c1' WHERE id = ?", (job["id"],))
+    wait = remind(eng, tokyo(2026, 12, 2, 7))                             # a real wait: never moved
+    eng.conn.execute("UPDATE jobs SET data = ? WHERE id = ?",
+                     ('{"first_due": "2026-12-01T22:00:00Z"}', wait["id"]))
+    later = remind(eng, tokyo(2026, 12, 20, 9))                           # a one-off in the future: never moved
+    tick(eng, tokyo(2026, 12, 7, 9, 44))                                  # travel: Monday's run
+    assert eng.sender.sent[-1] == ("conv:c1", "sweep")
+    eng.count_private("rachitaa", "chase", tokyo(2026, 12, 7, 9, 44))
+    ps.set_chase(eng.conn, task_id=1, stage="before", due="2026-12-08", person="rachitaa", state="sent",
+                 day="2026-12-07", at=iso(tokyo(2026, 12, 7, 9, 44)))
+    eng.count_private("rachitaa", "chase", tokyo(2026, 12, 1, 9))          # the real past stays
+    assert parse(eng.get(job["id"])["due_at"]) == tokyo(2026, 12, 8, 9)
+
+    eng.clock.t = tokyo(2026, 12, 2, 8)                                    # back to the real time
+    report = eng.rewind()
+    assert report["job_runs"] >= 1 and report["moved"] == 1
+    assert parse(eng.get(job["id"])["due_at"]) == tokyo(2026, 12, 2, 9)   # the next real one
+    assert eng.private_today("rachitaa", tokyo(2026, 12, 7, 10)) == 0
+    assert eng.private_today("rachitaa", tokyo(2026, 12, 1, 10)) == 1
+    assert ps.chase_rows(eng.conn, 1, "2026-12-08") == {}
+    assert eng.get(wait["id"])["due_at"] == iso(tokyo(2026, 12, 2, 7))
+    assert eng.get(later["id"])["due_at"] == iso(tokyo(2026, 12, 20, 9))
+    assert eng.rewind()["moved"] == 0                                      # twice: nothing more
+
+    n = len(eng.sender.sent)
+    tick(eng, tokyo(2026, 12, 7, 9))                                       # the same Monday again: runs again
+    assert eng.sender.sent[n:].count(("conv:c1", "sweep")) == 1
+
+
+def test_going_forward_never_rewinds_anything(eng):
+    job = eng.ensure_system("test_sweep", at="09:00")
+    eng.conn.execute("UPDATE jobs SET conversation = 'c1' WHERE id = ?", (job["id"],))
+    tick(eng, tokyo(2026, 12, 2, 9))
+    assert eng.rewind() == {"job_runs": 0, "private_sent": 0, "chases": 0, "moved": 0}
+    assert parse(eng.get(job["id"])["due_at"]) == tokyo(2026, 12, 3, 9)
+
+
 def test_a_system_job_due_outside_working_hours_waits_for_the_start(eng):
     job = eng.add("test_sweep", due_at=tokyo(2026, 12, 2, 7), conversation="c1")
     tick(eng, tokyo(2026, 12, 2, 7, 1))

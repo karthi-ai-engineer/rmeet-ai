@@ -173,6 +173,7 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None)
         if answers.jobs is None:
             return JSONResponse({"error": "no jobs"}, status_code=404)
         now = answers.jobs.clock.now()
+        answers.jobs.rewind(now)                 # "Back": what Max did in the undone future is forgotten
         report = await answers.jobs.tick(now)
         return {"now": now.isoformat(timespec="seconds"), **report}
 
