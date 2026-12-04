@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -118,7 +119,8 @@ def limit_this_process(cpus: int = TEST_CPUS) -> None:
 def _is_target(arg: str) -> bool:
     """A test file, folder or single test given on the command line (not an option or an option's value)."""
     a = arg.replace("\\", "/")
-    return not a.startswith("-") and ("::" in a or a.endswith(".py") or a.rstrip("/").startswith("tests"))
+    head = a.split("::", 1)[0]      # "file.py::test" is a test; "ignore::DeprecationWarning" (a -W value) is not
+    return not a.startswith("-") and (head.endswith(".py") or head.rstrip("/").startswith("tests"))
 
 
 def pytest_args(kind: str, args: list[str]) -> list[str]:
@@ -227,8 +229,16 @@ def start() -> int:
     build_screens()
     logs = ROOT / "data" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
+    from teams_sim.cloud.bot_connector import guid
+
     env = {**child_env(), "TEAMS_SIM_PORT": str(SIM_PORT), "BOT_PORT": str(BOT_PORT),
            "MAX_BOT_URL": f"http://127.0.0.1:{BOT_PORT}/api/messages"}
+    # the simulated Teams: Max's home team is Product Planning (Prince sets Max up), Karthi is an extra admin;
+    # your own .env wins (a set environment variable would override it, so only when .env has none)
+    own = (ROOT / ".env").read_text(encoding="utf-8") if (ROOT / ".env").exists() else ""
+    for name, value in (("MAX_HOME_TEAM", guid("team", "planning")), ("MAX_SETUP_ADMINS", guid("user", "karthi"))):
+        if not re.search(rf"^\s*{name}\s*=\s*\S", own, re.M):      # a real value (not the commented example)
+            env.setdefault(name, value)
     flags = (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS) if os.name == "nt" else 0
     for name, module in (("teams_sim", "teams_sim.server"), ("max", "max.app")):
         out = open(logs / f"{name}.out", "a", encoding="utf-8")

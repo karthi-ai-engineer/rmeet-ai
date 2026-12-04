@@ -49,6 +49,7 @@ def wait_until_up(url: str, proc: subprocess.Popen, log: Path, seconds: float = 
 def running(tmp_path_factory):
     """Starts both programs once for the whole e2e run. Yields the simulator's base URL."""
     import run
+    from teams_sim.cloud.bot_connector import guid
     from tests.e2e import fake_ai
 
     run.build_screens()  # always test the current screens, never an old build
@@ -63,7 +64,9 @@ def running(tmp_path_factory):
            "GRAPH_URL": f"http://127.0.0.1:{sim_port}/graph/v1.0",
            "LLM_PROVIDER": "openai_compatible", "LLM_BASE_URL": f"http://127.0.0.1:{ai_port}/v1",
            "LLM_API_KEY": "fake", "LLM_MODEL": "fake", "LLM_FALLBACK_MODEL": "", "LLM_EMBED_MODEL": "",
-           "AI_USAGE_DIR": str(folder / "ai_usage"), "SIM_CLOCK_FILE": str(folder / "sim_clock.json")}
+           "AI_USAGE_DIR": str(folder / "ai_usage"), "SIM_CLOCK_FILE": str(folder / "sim_clock.json"),
+           # Step 10: Max's home team (its owners set Max up) = Product Planning; Karthi is an extra admin
+           "MAX_HOME_TEAM": guid("team", "planning"), "MAX_SETUP_ADMINS": guid("user", "karthi")}
     # free runs: Max reads everything but uses no AI for it (keyword search; pictures by OCR)
     (folder / "limits.toml").write_text("[knowledge]\nai_vision = false\nmeaning_search = false\n", encoding="utf-8")
     procs, logs = [], []

@@ -373,6 +373,9 @@ def test_run_py_builds_the_right_pytest_command():
     assert run.pytest_args("unit", ["-n", "2"]) == [*one, "-n", "2"]         # your own -n wins
     assert run.pytest_args("e2e", []) == [*one, "tests/e2e"]                 # browser tests: always one process
     assert run.pytest_args("e2e", ["-x"]) == [*one, "tests/e2e", "-x"]
+    w = ["-W", "ignore::DeprecationWarning"]                                    # an option value, not a test
+    assert run.pytest_args("e2e", w) == [*one, "tests/e2e", *w]
+    assert run.pytest_args("unit", w)[2:4] == ["-n", "4"]
     assert run.pytest_args("e2e", ["tests/e2e/test_hello_e2e.py"]) == [*one, "tests/e2e/test_hello_e2e.py"]
     with pytest.raises(SystemExit):
         run.pytest_args("unit", ["--workers", "0"])
