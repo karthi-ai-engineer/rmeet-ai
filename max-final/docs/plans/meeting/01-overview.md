@@ -33,7 +33,7 @@ confirm (`../09-cards.md` Part 3).
 ## Parts
 | # | Part | Status |
 |---|---|---|
-| 0 | What Max does in a meeting (shared, for everyone) | 🔄 Discussing |
+| 0 | What Max does in a meeting (shared, for everyone) | ✅ Agreed 4 Dec |
 | 1 | How Max joins and hears the call | 🔄 Proposed |
 | 2 | Speech → text: which live transcription model, boundaries, hearing "Max" | ⬜ |
 | 3 | Understanding live: "was Max called?", meeting state, "what did I miss?" | ⬜ |
@@ -42,13 +42,29 @@ confirm (`../09-cards.md` Part 3).
 | 6 | Testing | ⬜ |
 | 7 | Module boundary: what Max Meeting owns vs the shared Max brain; code layout | ⬜ |
 
+## Part 0: what Max does in a meeting (AGREED, Karthi 4 Dec 2026)
+Base rule: a meeting is shared. Max answers for the room and uses only what **everyone in the meeting may see** (the
+same audience rule as group chats).
+| When | What Max does |
+|---|---|
+| Before | The brief with a countdown in the meeting chat (built, Step 9) |
+| During, called by name | A short **spoken** answer + the full answer with sources in the **meeting chat**; numbers and files; "note that" -> decision / task card people confirm; books the follow-up |
+| During, late joiner | "What did I miss?" goes to **that person's own 1:1 chat** with Max (private, the room is not interrupted) |
+| After | Notes, decisions, tasks with review before saving; follow-up email draft (`../09-cards.md` Part 3) |
+- Max speaks **only when called**, never on his own (agreed).
+- Not in the first version: speaking up uninvited, meeting coaching, live translation.
+
 ## Part 1: how Max joins and hears (PROPOSED 26 Nov 2026)
 - **Max joins the call as a participant** ("Max (bot)" tile). Added by the organizer, in channel meetings of its
   team, or in meetings it booked (agreed: people add Max; it doesn't add itself).
 - **Media gateway:** a small C# program (Microsoft's real-time media kit exists only for .NET on Windows). Its only
   job: join the call, pass audio in and out. Everything after the audio is Python and ours.
-- **Each speaker arrives as a separate audio stream** (Teams gives a bot the up-to-4 loudest speakers unmixed, each
-  labelled), so who-said-what comes for free.
+- **Each speaker as a separate audio stream** (the media kit is said to give a bot a few loudest speakers unmixed,
+  each labelled) **(not verified, `meetings-live.md` §2: test first)**; if not, speaker labels come from our own
+  speech-to-text (diarisation).
+- Facts to plan around (`meetings-live.md`): C#/.NET only; production on a Windows Server VM in Azure (on-prem
+  Windows only for dev/test: the HP Omen can host it); admin consent once; the platform is still a preview; Max must
+  show the recording state (`updateRecordingStatus`) before using live audio.
 - Until a real tenant exists, the **simulated Teams plays each person's voice as its own stream**; the C# gateway is
   added later.
 - The meeting chat is still used: full answers, sources, cards, and "@Max" typed there as a backup.
