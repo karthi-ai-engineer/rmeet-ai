@@ -58,6 +58,7 @@ import { OutboundCounter } from "./DevTools";
 import { CardsGallery } from "./CardsGallery";
 import { EmojiCompare } from "./EmojiCompare";
 import { AvatarLab } from "./avatar/AvatarLab";
+import { MeetingDemo } from "./MeetingDemo";
 
 const THEMES = { light: teamsLightTheme, dark: teamsDarkTheme, contrast: teamsHighContrastTheme };
 type ThemeName = keyof typeof THEMES;
@@ -531,10 +532,11 @@ export function App() {
           {view === "mail" && <MailScreen me={me} key={`${me}-${resetKey}`} real={real} />}
           {view === "emoji" && <EmojiCompare />}
           {view === "avatar" && <AvatarLab />}
+          {view === "meeting" && <MeetingDemo />}
           {view === "cards" && <CardsGallery dark={themeName !== "light"} only={q.get("cards")?.split(",")} />}
           {view === "max" && <MaxApp me={me} key={me} initialTab={nav.mtab} initialStep={Number(q.get("step") ?? 0)} onOpen={open} />}
           {view === "activity" && <ActivityScreen me={me} key={me} />}
-          {!["chat", "teams", "calendar", "mail", "activity", "max", "cards", "emoji", "avatar"].includes(view) && <div className={s.empty} style={{ flex: 1 }}>The {view} screen is designed in a later mock-up.</div>}
+          {!["chat", "teams", "calendar", "mail", "activity", "max", "cards", "emoji", "avatar", "meeting"].includes(view) && <div className={s.empty} style={{ flex: 1 }}>The {view} screen is designed in a later mock-up.</div>}
           {view === "teams" && <>
           {/* 3. Teams and channels */}
           <aside className={s.list}>

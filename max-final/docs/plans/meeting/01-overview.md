@@ -97,3 +97,8 @@ after-meeting transcript API. Dropped by Karthi on 26 Nov (too dependent on Micr
 | 9 | Late joiner | - | - | "what you missed" in that person's 1:1 chat |
 | 10 | Ends | waves, leaves | silent | organizer: "Notes ready to review" |
 Open: a small sound when Max hears his name (like Alexa) or visual only.
+
+**Live demo (4 Dec 2026):** `python run.py start` -> http://localhost:5100/?view=meeting (branch `meeting-design`):
+the 10 moments on mock data with the agreed animated character; Next / Back / Replay / Play all; **Chime** on/off
+(the "heard you" sound) and **Voice** on/off (the browser reads Max's lines; the real voice will be Kokoro).
+Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
