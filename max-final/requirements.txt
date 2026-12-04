@@ -6,6 +6,9 @@ google-genai==3.6.1
 httpx==0.28.1
 httpx2==2.16.2
 
+# Max's agent loop (Step 5): Pydantic AI, used only in max/agent/runner.py (swappable)
+pydantic-ai-slim==2.74.0
+
 # Settings from .env
 pydantic==2.14.4
 pydantic-settings==2.16.3
