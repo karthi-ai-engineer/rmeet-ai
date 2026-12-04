@@ -178,7 +178,7 @@ interrupt himself), the recording notice, the lobby, Confirm buttons for guests,
   may read it live (Part 5 §6).
 
 ---------------------------------------------------------------------------------------------------------------------
-## Part 5: answering in a meeting
+## Part 5: answering in a meeting - ✅ AGREED (Karthi, 4 Dec 2026)
 Research: Alexa "be brief" (one or two breaths, details to the screen); Google conversation design (lists on
 screen); **Jarvis** (Univ. of Washington, Oct 2026: a speaking AI in group talks; spoken answers capped at ~25 words;
 showing the source on screen raised trust from 2.5 to 4.7 of 5; the top complaint was **repeating himself**);
@@ -231,9 +231,12 @@ answer, voice only for spoken questions. Merging similar questions: not now.
 - Meeting mode has its **own tighter budget** (about 12 s, fewer steps; settings); no "Working on it", "Continue" or
   "I'll answer after the current one" in the call; no "please ask again" after the meeting ends.
 
-**5. Talked over:** see Part 3 §4 (stop, oops, listen; full answer in the chat).
+**Max's voice: AGREED (Karthi, 4 Dec): Kokoro `af_heart`** (calm, clear; local, free; sent at 16 kHz). Chosen from
+`max-voice-options.html`.
 
-**6. "What did I miss?"** -> a new tool reads the stored meeting transcript, allowed only if the asker is in or
+**5. Talked over (AGREED 4 Dec):** see Part 3 §4 (stop, oops, listen; full answer in the chat).
+
+**6. "What did I miss?" (AGREED 4 Dec)** -> a new tool reads the stored meeting transcript, allowed only if the asker is in or
 invited to the meeting; the answer goes to their **1:1 chat**; nothing is said in the room.
 
 **7. Switching Max off:** the existing **Pause** button in the meeting chat (anyone in the meeting, socially

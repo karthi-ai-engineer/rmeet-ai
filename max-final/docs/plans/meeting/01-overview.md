@@ -30,17 +30,19 @@ confirm (`../09-cards.md` Part 3).
 - Plan first: how Max connects, what he can do, how it helps everyone, then the pipeline.
 - Same agent loop as the chat Max, with a "meeting mode" (`../r2-ideas.md` idea 4).
 
-## Parts
+## Parts (renumbered 4 Dec 2026: Max's side first; details in `02-max-side.md`)
 | # | Part | Status |
 |---|---|---|
 | 0 | What Max does in a meeting (shared, for everyone) | ✅ Agreed 4 Dec |
 | 1 | How Max joins and hears the call | ✅ Agreed 4 Dec |
-| 2 | Speech → text: which live transcription model, boundaries, hearing "Max" | ⬜ |
-| 3 | Understanding live: "was Max called?", meeting state, "what did I miss?" | ⬜ |
-| 4 | How Max acts and looks: the 10 moments (tile, voice, chat), never over people, confirm before acting | 🔄 Discussing (Karthi: do the UI first) |
-| 5 | After the meeting: notes from our own transcript | ⬜ |
-| 6 | Testing | ⬜ |
-| 7 | Module boundary: what Max Meeting owns vs the shared Max brain; code layout | ⬜ |
+| 2 | Max's side + the loose connection (voice in/out, face; meeting chat stays on the chat path) | ✅ Agreed 4 Dec |
+| 3 | Hearing: transcription (✅ Gemini 3.1 flash-lite); sentence cutting and "was Max called?" | ⏸ On hold: own discussion later |
+| 4 | How Max acts and looks: all animations | ✅ Locked 4 Dec |
+| 5 | Answering: 2 sentences by voice + full chat answer, "note that" card (human in the loop), one at a time with "One moment", stops when talked over, "what did I miss?" privately, voice Kokoro `af_heart` | ✅ Agreed 4 Dec |
+| 6 | After the meeting: notes, decisions, tasks to review; what is kept and forgotten | ⬜ |
+| 7 | Testing: does Max work end to end in the simulator | ⬜ Next |
+| 8 | Code layout | ⬜ (proposal in `02-max-side.md`) |
+| 9 | Teams side later: the simulator's call, then the C# gateway with the real tenant (failures, guests, limits there) | ⬜ After Max's side |
 
 ## Part 0: what Max does in a meeting (AGREED, Karthi 4 Dec 2026)
 Base rule: a meeting is shared. Max answers for the room and uses only what **everyone in the meeting may see** (the
