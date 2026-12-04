@@ -39,7 +39,7 @@ confirm (`../09-cards.md` Part 3).
 | 3 | Hearing: transcription (✅ Gemini 3.1 flash-lite); sentence cutting and "was Max called?" | ⏸ On hold: own discussion later |
 | 4 | How Max acts and looks: all animations | ✅ Locked 4 Dec |
 | 5 | Answering: 2 sentences by voice + full chat answer, "note that" card (human in the loop), one at a time with "One moment", stops when talked over, "what did I miss?" privately, voice Kokoro `af_heart` | ✅ Agreed 4 Dec |
-| 6 | After the meeting: notes, decisions, tasks to review; what is kept and forgotten | ⬜ |
+| 6 | After the meeting: summary (fixed format) in the meeting chat; "Save decisions" button + owner task cards; transcript 30 days; no email | ✅ Agreed 4 Dec |
 | 7 | Testing: does Max work end to end in the simulator | ⬜ Next |
 | 8 | Code layout | ⬜ (proposal in `02-max-side.md`) |
 | 9 | Teams side later: the simulator's call, then the C# gateway with the real tenant (failures, guests, limits there) | ⬜ After Max's side |

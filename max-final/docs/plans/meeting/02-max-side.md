@@ -243,7 +243,7 @@ invited to the meeting; the answer goes to their **1:1 chat**; nothing is said i
 neutral). Not in this version: a separate "chat only" mode (decide after real use).
 
 ---------------------------------------------------------------------------------------------------------------------
-## Part 6: after the meeting (in progress, 4 Dec 2026)
+## Part 6: after the meeting - ✅ AGREED (Karthi, 4 Dec 2026)
 Research (our code + outside): products give a short recap + next steps; short summaries are more accurate (CJR,
 Aug 2025: ~200 words almost no invented facts, ~500 words missed half); people want links back to the transcript;
 tools that email everyone by default get complaints. Reuse: decisions log, task owner cards (OK / Change date / Not
@@ -252,6 +252,12 @@ mine), jobs, forgetting. Missing: transcript store, notes maker, transcript line
   a what / who / by table ("not clear" when no owner was said), ❓ Still open; every item links to its transcript
   moment; "AI summary" label. Fixed format (`max-summary-options.html`, first box).
 - **Where: the meeting chat, straight away** (Karthi, 4 Dec; no organizer review step first).
+- **Saving (AGREED, Karthi 4 Dec; human in the loop):** tasks -> each owner's existing card (OK / Change date / Not
+  mine); decisions -> one **"Save decisions"** button on the summary card, anyone from the meeting, first click wins.
+  Nothing is saved without a person agreeing.
+- **Transcript kept 30 days** (setting), then deleted (AGREED).
+- **No email** (AGREED): the Teams meeting chat is enough; no follow-up email.
+- Part 6 status: ✅ AGREED (4 Dec 2026).
 - **Next extension after meetings work: 1:1 calls with Max** (Karthi, 4 Dec): the same call pipeline with two people;
   audience = that person.
 
