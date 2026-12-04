@@ -30,6 +30,30 @@ def remembered_ocr():
         yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def reads_from_the_pinned_day():
+    """With a pinned day (TEAMS_SIM_TODAY), Max's reading window counts back from the end of that day, not from the
+    real date: otherwise the pinned world slides out of the 30-day window a little more every real day and tests
+    that passed yesterday fail today. A test that passes its own `now` keeps it."""
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+
+    from max.knowledge import read
+
+    real = read.read_all
+
+    async def read_all(*args, now=None, **kw):
+        pinned = os.environ.get("TEAMS_SIM_TODAY")
+        if now is None and pinned:
+            day = datetime.fromisoformat(pinned).date()
+            now = datetime.combine(day, time(23, 59), ZoneInfo("Asia/Tokyo"))
+        return await real(*args, now=now, **kw)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(read, "read_all", read_all)
+        yield
+
+
 class FakeClock:
     def __init__(self):
         self.now = 1000.0

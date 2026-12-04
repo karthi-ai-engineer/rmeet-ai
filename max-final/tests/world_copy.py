@@ -60,7 +60,7 @@ def fingerprint(root: Path = ROOT, day: str = DAY, today: str | None = None) -> 
         rel = Path(folder).relative_to(root)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (rel == Path(".") and d in SKIP_TOP))
         found += [Path(folder) / f for f in files if f.endswith((".py", ".yaml", ".yml", ".toml"))]
-    found += [root / "requirements.txt", root / "tests" / "world_copy.py"]
+    found += [root / "requirements.txt", root / "tests" / "world_copy.py", root / "tests" / "unit" / "conftest.py"]
     for p in sorted(set(found)):
         if p.is_file():
             h.update(p.relative_to(root).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
