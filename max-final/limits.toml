@@ -34,6 +34,13 @@ work_days = "Mon,Tue,Wed,Thu,Fri"
 
 [approvals]
 expire_after_h = 24              # then: "Expired, nothing was done"
+# Who approves (the setup page, Step 10): asker = the person who asked (a change to a plan: its owner) | lead = the
+# team lead (the owners of the place's team) | either. Emails and meetings: always the asker's own click.
+post_elsewhere = "asker"         # a post in another channel or chat
+tasks = "asker"                  # a plan's tasks, and a task change someone else asked for
+
+[style]
+emoji = true                     # off: no emoji in anything Max sends (answers and cards)
 
 [search]
 max_searches_per_question = 3
@@ -170,7 +177,8 @@ long_task_max_clicks = 1         # Continue clicks per long task
 generation_budget_usd = 3.0      # one-time cost cap for writing the simulated world's messages (python run.py world-write)
 
 [knowledge]
-history_window_days = 30         # how far back Max reads a chat when it joins (15 / 30 / 60 / 90)
+history_window_days = 30         # how far back Max reads a chat when it joins (each place can have its own: setup page)
+history_choices = [15, 30, 60, 90]   # the history choices per place on the setup page (days)
 chat_gap_min = 45                # a plain chat is split into conversations where it was quiet this long
 ai_vision = true                 # charts, photos and pictures in files are read by the AI model (~$0.001 each),
                                  # plus a short AI summary per file

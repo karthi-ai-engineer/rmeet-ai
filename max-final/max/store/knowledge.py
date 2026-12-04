@@ -25,30 +25,37 @@ def _now() -> str:
 # ---------------------------------------------------------------- places and who may see them
 
 def upsert_place(conn, *, key: str, kind: str, graph_id: str, name: str, members: list[str],
-                 team_id: str | None = None, private: bool = False) -> None:
+                 team_id: str | None = None, private: bool = False, chat_type: str = "") -> None:
     conn.execute(
-        """INSERT INTO places (key, kind, team_id, graph_id, name, private, members, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """INSERT INTO places (key, kind, team_id, graph_id, name, private, members, updated_at, chat_type)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET name = excluded.name, private = excluded.private,
-             members = excluded.members, updated_at = excluded.updated_at""",
-        (key, kind, team_id, graph_id, name, int(private), json.dumps(sorted(members)), _now()))
+             members = excluded.members, updated_at = excluded.updated_at, chat_type = excluded.chat_type""",
+        (key, kind, team_id, graph_id, name, int(private), json.dumps(sorted(members)), _now(), chat_type))
 
 
 def places(conn) -> list[dict]:
     return [{**dict(r), "members": json.loads(r["members"])} for r in conn.execute("SELECT * FROM places ORDER BY name")]
 
 
+def off_places(conn) -> set[str]:
+    """Places the team lead turned off on the setup page (Step 10): never read, never used anywhere."""
+    return {r[0] for r in conn.execute("SELECT place_key FROM place_settings WHERE reading_on = 0")}
+
+
 def visible_places(conn, user_id: str) -> set[str]:
-    """The places this person may see (privacy filter: it runs before any search)."""
-    return {p["key"] for p in places(conn) if user_id in p["members"]}
+    """The places this person may see (privacy filter: it runs before any search). A place turned off: none."""
+    off = off_places(conn)
+    return {p["key"] for p in places(conn) if user_id in p["members"] and p["key"] not in off}
 
 
 def places_for_audience(conn, audience: set[str] | frozenset[str]) -> set[str]:
     """The places EVERY person in the audience may see: an answer everyone in a conversation reads may only use
-    these (R-8). An empty audience sees nothing."""
+    these (R-8). An empty audience sees nothing. A place turned off on the setup page: never."""
     if not audience:
         return set()
-    return {p["key"] for p in places(conn) if set(audience) <= set(p["members"])}
+    off = off_places(conn)
+    return {p["key"] for p in places(conn) if set(audience) <= set(p["members"]) and p["key"] not in off}
 
 
 def place(conn, key: str) -> dict | None:
@@ -71,6 +78,64 @@ def messages_in(conn, place_key: str) -> list[dict]:
            WHERE r.deleted = 0""", (len(prefix), prefix)).fetchall()
     msgs = [json.loads(r["payload"]) for r in rows]
     return sorted((m for m in msgs if m.get("createdDateTime")), key=lambda m: m["createdDateTime"])
+
+
+def forget_messages(conn, place_key: str, *, before: str | None = None, source: str = "setup") -> int:
+    """Max forgets what he read in a place (turned off on the setup page), or only its messages from before `before`
+    (a shorter history; a channel thread counts by its newest message, as when reading): each gets a 'deleted' version
+    in raw (never a real deletion: its decision stays). Returns how many."""
+    prefix = place_key + "#"
+    rows = conn.execute(
+        """SELECT r.item_id, r.payload FROM raw_items r
+           JOIN (SELECT item_id, MAX(seq) AS seq FROM raw_items WHERE kind = 'message' AND substr(item_id, 1, ?) = ?
+                 GROUP BY item_id) m ON m.seq = r.seq WHERE r.deleted = 0""", (len(prefix), prefix)).fetchall()
+    msgs = [(r["item_id"], json.loads(r["payload"])) for r in rows]
+    if before is not None:
+        def when(p):
+            return p.get("lastModifiedDateTime") or p.get("createdDateTime") or ""
+        newest: dict[str, str] = {}
+        chat = place_key.startswith("chat:")
+        for _, p in msgs:
+            group = p.get("id") if chat else (p.get("replyToId") or p.get("id"))
+            newest[group] = max(newest.get(group, ""), when(p))
+        keep_after = _iso_z(before)
+        msgs = [(i, p) for i, p in msgs
+                if _iso_z(newest[p.get("id") if chat else (p.get("replyToId") or p.get("id"))]) < keep_after]
+    stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    from max.store.db import put_raw
+    for item_id, p in msgs:
+        put_raw(conn, "message", item_id, {**p, "deletedDateTime": stamp, "body": {"contentType": "html", "content": ""},
+                                           "attachments": []}, source=source, deleted=True)
+    return len(msgs)
+
+
+def _iso_z(text: str) -> str:
+    """A Graph time as a comparable UTC string."""
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+    except (ValueError, AttributeError):
+        return ""
+
+
+def files_of_place(conn, place_key: str) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM file_versions WHERE place_key = ?", (place_key,))]
+
+
+def forget_file_versions(conn, item_id: str) -> list[str]:
+    """A file of a place turned off: its versions and readings go (Max reads it again if the place comes back).
+    Returns the saved files' paths (the caller deletes them)."""
+    paths = [r[0] for r in conn.execute("SELECT path FROM file_versions WHERE item_id = ?", (item_id,))]
+    conn.execute("DELETE FROM extractions WHERE item_id = ?", (item_id,))
+    conn.execute("DELETE FROM file_versions WHERE item_id = ?", (item_id,))
+    return paths
+
+
+def drop_pieces_of_place(conn, place_key: str) -> int:
+    """Every search piece of a place goes at once (with their meaning vectors)."""
+    items = {r[0] for r in conn.execute("SELECT DISTINCT item_key FROM pieces WHERE place_key = ?", (place_key,))}
+    for item in items:
+        replace_pieces(conn, item, [])
+    return len(items)
 
 
 def wipe_message_text(conn, item_id: str) -> int:

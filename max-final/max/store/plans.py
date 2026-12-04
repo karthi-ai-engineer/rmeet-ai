@@ -45,19 +45,45 @@ def decision(conn, decision_id: int) -> dict | None:
 
 
 def decisions(conn, places, *, state: str | None = None) -> list[dict]:
-    """Decisions said in these places, newest first."""
+    """Decisions said in these places, newest first. Removed ones never (Step 10: kept for audit only)."""
     marks, args = _in(places)
-    sql = f"SELECT * FROM decisions WHERE place_key IN ({marks})"
+    sql = f"SELECT * FROM decisions WHERE place_key IN ({marks}) AND state != 'removed'"
     if state:
         sql, args = sql + " AND state = ?", args + [state]
     return [dict(r) for r in conn.execute(sql + " ORDER BY decided_at DESC, id DESC", args)]
 
 
 def logged(conn, place_key: str, message_id: str, what: str) -> dict | None:
-    """The same decision from the same message, already in the log."""
-    r = conn.execute("SELECT * FROM decisions WHERE place_key = ? AND message_id = ? AND lower(what) = lower(?)",
-                     (place_key, message_id, what)).fetchone()
+    """The same decision from the same message, already in the log (a removed one doesn't count: it may be logged
+    again)."""
+    r = conn.execute("SELECT * FROM decisions WHERE place_key = ? AND message_id = ? AND lower(what) = lower(?) "
+                     "AND state != 'removed'", (place_key, message_id, what)).fetchone()
     return dict(r) if r else None
+
+
+def of_message(conn, place_key: str, message_id: str) -> list[dict]:
+    """The decisions said in one message (not removed), oldest first."""
+    return [dict(r) for r in conn.execute("SELECT * FROM decisions WHERE place_key = ? AND message_id = ? AND "
+                                          "state != 'removed' ORDER BY id", (place_key, message_id))]
+
+
+def mark_removed(conn, decision_id: int, *, by: str, by_name: str, why: str) -> bool:
+    """state = removed (kept for audit). False if it already was (the second of two clicks)."""
+    return conn.execute("UPDATE decisions SET state = 'removed', removed_by = ?, removed_by_name = ?, removed_at = ?, "
+                        "removed_why = ? WHERE id = ? AND state != 'removed'",
+                        (by, by_name, _now(), why, decision_id)).rowcount == 1
+
+
+def relink(conn, *, older: int | None, newer: int | None) -> None:
+    """A removed decision in the middle of a chain: the newer one now replaces the older one."""
+    if newer:
+        conn.execute("UPDATE decisions SET replaces = ? WHERE id = ?", (older, newer))
+    if older:
+        conn.execute("UPDATE decisions SET replaced_by = ? WHERE id = ?", (newer, older))
+
+
+def make_active(conn, decision_id: int) -> None:
+    conn.execute("UPDATE decisions SET state = 'active', replaced_by = NULL WHERE id = ?", (decision_id,))
 
 
 def words(text: str) -> set[str]:
@@ -159,7 +185,7 @@ def open_tasks_with_dates(conn) -> list[dict]:
     """Every open task with a due date, with its plan's title, owner and Teams address (for the chase sweep)."""
     return [dict(r) for r in conn.execute(
         """SELECT t.*, p.title AS plan_title, p.owner AS plan_owner, p.owner_name AS plan_owner_name,
-                  p.service_url AS plan_service_url, p.bot_id AS plan_bot_id
+                  p.service_url AS plan_service_url, p.bot_id AS plan_bot_id, p.place_key AS plan_place_key
            FROM tasks t JOIN plans p ON p.id = t.plan_id
            WHERE t.status = 'open' AND t.due IS NOT NULL AND t.due != '' ORDER BY t.due, t.id""")]
 
