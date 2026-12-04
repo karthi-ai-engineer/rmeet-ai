@@ -303,6 +303,11 @@ $0.004 each (Step 9 run: ~$0.50 for 121).
    (every price a setting). *Recommended: yes to all three.*
 
 
+## Karthi's answers (4 Dec 2026): yes to all 5 recommendations
+(1) "3 in a row" = 3 free scripted-AI runs + the real-AI round passing once; (2) fewer edited/deleted/two-source/latest
+questions in exchange for the new kinds; (3) Karthi marks 40 judged answers; (4) the group-chat late-joiner gap is
+closed in Step 11; (5) weekly test budget $12 for that week, a round budget setting, model prices moved into settings.
+
 ## Plan review fixes (4 Dec 2026; these win over the parts above where they differ)
 1. **A round reads the world fresh, on today's date**, in its own folders (about 2.5 min, ~$0.05-0.10: in the cost
    table). `run.py quality` sets its own `TEAMS_SIM_DB`, `MAX_DATA_DIR`, `WORLD_CACHE_DIR`, `SIM_CLOCK_FILE` (time

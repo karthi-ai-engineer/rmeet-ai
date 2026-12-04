@@ -55,6 +55,7 @@ def test_team_lead_sets_up_max_and_it_applies_at_once(browser, ready):
                                                             "changes": {field: -5}}, timeout=30)
     assert bad.status_code == 400 and field in bad.json()["fields"]
     box.fill("3")
+    box.press("Tab")                                                       # the box takes its value when left
     save(page)
 
     # 5. Style: emoji off
