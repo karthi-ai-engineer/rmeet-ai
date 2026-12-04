@@ -34,10 +34,10 @@ confirm (`../09-cards.md` Part 3).
 | # | Part | Status |
 |---|---|---|
 | 0 | What Max does in a meeting (shared, for everyone) | ✅ Agreed 4 Dec |
-| 1 | How Max joins and hears the call | 🔄 Proposed |
+| 1 | How Max joins and hears the call | ✅ Agreed 4 Dec |
 | 2 | Speech → text: which live transcription model, boundaries, hearing "Max" | ⬜ |
 | 3 | Understanding live: "was Max called?", meeting state, "what did I miss?" | ⬜ |
-| 4 | Speaking: chat vs voice, never over people, confirm before acting | ⬜ |
+| 4 | How Max acts and looks: the 10 moments (tile, voice, chat), never over people, confirm before acting | 🔄 Discussing (Karthi: do the UI first) |
 | 5 | After the meeting: notes from our own transcript | ⬜ |
 | 6 | Testing | ⬜ |
 | 7 | Module boundary: what Max Meeting owns vs the shared Max brain; code layout | ⬜ |
@@ -54,7 +54,8 @@ same audience rule as group chats).
 - Max speaks **only when called**, never on his own (agreed).
 - Not in the first version: speaking up uninvited, meeting coaching, live translation.
 
-## Part 1: how Max joins and hears (PROPOSED 26 Nov 2026)
+## Part 1: how Max joins and hears (AGREED, Karthi 4 Dec 2026: people add Max, simulator first + the C# gateway
+with the real tenant, a visible "Max is listening / recording" notice for everyone)
 - **Max joins the call as a participant** ("Max (bot)" tile). Added by the organizer, in channel meetings of its
   team, or in meetings it booked (agreed: people add Max; it doesn't add itself).
 - **Media gateway:** a small C# program (Microsoft's real-time media kit exists only for .NET on Windows). Its only
@@ -81,3 +82,18 @@ is billed for speaking time only, not 4 x 60 minutes.
 
 **Superseded (history):** first plan = text mode via meeting chat + Microsoft "Work IQ" live transcript + the
 after-meeting transcript API. Dropped by Karthi on 26 Nov (too dependent on Microsoft services).
+
+## Part 4 draft: the 10 moments (PROPOSED 4 Dec 2026; reuses the agreed character, `../14-avatar.md`)
+| # | Moment | Tile | Voice | Meeting chat |
+|---|---|---|---|---|
+| 1 | Joins | appears, small wave | silent | "Max is listening. Say 'Max, ...' to ask." + Pause; Teams shows recording |
+| 2 | Listening | calm breathing | silent | - |
+| 3 | Hears "Max, ..." | eyes light up, look at the speaker | silent (no "Yes?") | - |
+| 4 | Thinking (> ~2 s) | pulse ring | "One moment..." once | status line ("Checking the decisions log...") |
+| 5 | Answers | mouth moves with the voice | 1-2 sentences | full answer + sources |
+| 6 | Talked over | stops at once | stops | full answer stays in chat |
+| 7 | "Max, note that..." | small nod | "I've put it in the chat to confirm." | decision / task card: Confirm / Edit |
+| 8 | Paused | grey, asleep | silent | "Paused. Nothing is heard until Resume." |
+| 9 | Late joiner | - | - | "what you missed" in that person's 1:1 chat |
+| 10 | Ends | waves, leaves | silent | organizer: "Notes ready to review" |
+Open: a small sound when Max hears his name (like Alexa) or visual only.
