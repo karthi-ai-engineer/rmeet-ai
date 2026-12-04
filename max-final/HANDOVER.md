@@ -149,8 +149,14 @@ Notes:
   Estimate: 10-14 h of work, much of it machine time.
 - Office laptop only (later): remove the old `.claude/worktrees/` copies; Karthi reviews the Step 8 "decided while
   away" items (`step-8.md`).
-- **After R1: Max Meeting discussion** (Karthi, 4 Dec): Max joins the Teams meeting and answers when called by name
-  (like Alexa), two sides: meeting chat (text) and the meeting itself (voice); shared, not personal. Then the pipeline.
+- **Max Meeting planning (4 Dec, branch `meeting-design`, pushed; plan only, build after R1).** Plan:
+  `docs/plans/meeting/01-overview.md` (parts table) + `02-max-side.md` (details). Agreed: Parts 0, 1, 2 (connection),
+  4 (all animations locked; options pages `docs/plans/meeting/max-*-options.html`, the meeting demo `?view=meeting`),
+  5 (answering: 2 spoken sentences + full chat answer, voice Kokoro `af_heart`), 6 (summary in the meeting chat,
+  fixed format, "Save decisions", transcript 30 days, no email). Transcription: Gemini 3.1 flash-lite.
+  **Open:** Part 7 testing (Karthi: decide later, keep it short), Part 8 code layout, Part 3 hearing (sentence ends,
+  "was Max called?": own discussion, last). Next extension after meetings: 1:1 calls with Max.
+  New way of working (CLAUDE.md steps 0 and 3): research agents before big plans, a scout before building.
 - R2 ideas + extension catalogue (research): `docs/plans/r2-ideas.md`; showcase workflows:
   `docs/research/showcase-workflows.md`.
 
