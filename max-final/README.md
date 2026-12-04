@@ -29,13 +29,13 @@ Plans tab, private chases, the weekly digest; the simulator's time travel) built
 
 | Command | What |
 |---|---|
-| `python run.py test` | All offline tests (free, no key needed) |
+| `python run.py test` | All offline tests (free, no key needed): 4 test processes on 4 CPUs at low priority, ~3 min. `--workers N` changes the 4 (1 = one process); `python run.py test tests/unit/test_x.py` runs one file |
 | `python run.py check` | Live check with the real key: main model, backup model, fallback drill, today's cost |
 | `python run.py settings` | Shows the AI provider, models and every limit in use (keys hidden) |
 | `python run.py dashboard` | AI usage dashboard on http://localhost:8600 (daily budget, pause switch) |
 | `python run.py start` | Starts the simulated Teams and Max in the background. Open **http://localhost:5100** |
 | `python run.py stop` | Stops them |
-| `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (a few minutes) |
+| `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (~18 min, light). One file: `python run.py e2e tests/e2e/test_x.py`. All test temp files are in `data/test-tmp/` (the one folder to exclude from the virus scanner, if IT agrees) |
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
 | `python run.py followup-quality` | Max's "is this message for me?" check on ~60 messages with the real AI (target: quiet on >= 98% not for him) |
 | `python run.py memory-quality` | With `start` running: Max learns the planted memory scenarios (facts, changes, summaries, forgetting, lessons) with the real AI, 3 runs, the worst counts (~$0.20 from the weekly test budget, ~15 min) |

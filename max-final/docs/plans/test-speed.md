@@ -1,6 +1,6 @@
 # Test speed plan: lighter, faster tests (before Step 10)
 
-**Status: PLAN v2 (4 Dec 2026), after the plan review; waiting for Karthi's OK.** Branch: `test-speed` (on
+**Status: DONE (4 Dec 2026).** Branch: `test-speed` (on
 `max-final`). The 4 parts were agreed with Karthi one by one on 4 Dec 2026. The plan review (read-only, against the
 code) found 15 gaps; all are built in below (marked "review").
 
@@ -126,3 +126,16 @@ in total, at low priority). No 1-hour "before" run: the old times are known (uni
 4. Code review (separate reviewer, once).
 5. Final run with Karthi's OK; times and results noted here.
 6. Docs: README (`--workers`, running one file, the ESET folder), `CLAUDE.md` (how to run only the changed tests).
+
+## Results (final run, 4 Dec 2026, light: 4 CPUs, low priority, while Karthi worked)
+| | Before | After | Tests |
+|---|---|---|---|
+| `run.py test` (unit) | ~12 min, 12 cores | **3.2 min** | 1,250 passed (1,235 as before + 15 new edge tests), 0 failed, 0 skipped |
+| `run.py e2e` (browser) | ~45 min | **18.2 min** | 38 passed (same list as before), 0 failed, 0 skipped |
+| Whole round | ~1 hour, laptop frozen | **~21 min**, laptop usable | same tests as `data/test-speed/before-*.txt` |
+
+Also fixed on the way: 7 `test_agent` tests had started failing on 4 Dec only because the real date moved (Max's
+30-day window counted from the real date while the test world is pinned to 27 Nov); now counted from the pinned day.
+Code review findings fixed (one fingerprint per run, no lock takeover from a live builder, the shared world cache
+never edited by a test, `run.py` target detection, CPU mask, OCR cache per engine version, no limit left behind).
+Left for later: Max's Excel reader keeps files open until garbage collection (harmless in real use).
