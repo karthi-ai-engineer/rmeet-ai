@@ -186,7 +186,7 @@ Microsoft Facilitator (chat only, tasks need a human "Accept", outside guests ex
 (private catch-up for late joiners); CHI '25 / '26 (ask before acting, private by default, easy to switch off).
 No product clearly **speaks** answers in Teams today: that is Max's difference, and his risk.
 
-**1. Two outputs from one answer (no second AI call)**
+**1. Two outputs from one answer (no second AI call)** - spoken length AGREED (Karthi, 4 Dec): 2 sentences, ~35 words; voice/chat split + spoken numbers checked AGREED (4 Dec)
 | | Voice | Meeting chat |
 |---|---|---|
 | What | The main point + where it's from: "Launch moved to 8 January; Prince decided it on 1 December. Details are in the chat." | The full answer, sources, AI label, files, cards (as today) |
@@ -211,7 +211,7 @@ No product clearly **speaks** answers in Teams today: that is Max's difference, 
   that person may see and goes to their **1:1 chat**. Said neutrally in the room: "I'll send you the details
   directly." Nothing private is ever said aloud.
 
-**3. Actions by voice ("Max, note that ...")** - **(Karthi to decide: lean scope)**
+**3. Actions by voice ("Max, note that ...")** - AGREED (Karthi, 4 Dec: "we need human in the loop"): only "note that" by voice, always a confirm card
 - Proposal for the first version: **only "note that"** (a decision or task) by voice; "assign" and "book a
   follow-up" by voice later (they work in the chat already).
 - Always a **card in the meeting chat** that shows the transcript line it came from; **a spoken "yes" is never an
@@ -221,7 +221,9 @@ No product clearly **speaks** answers in Teams today: that is Max's difference, 
 - A decision may cite a transcript line as its source (today `check_decision` needs a chat message's exact words).
 - The after-meeting notes skip decisions already confirmed during the meeting (no double logging).
 
-**4. Several questions at once**
+**4. Several questions at once** - AGREED (Karthi, 4 Dec): one at a time, first come first served; **Max says "One
+moment, Rachitaa" aloud** when someone has to wait; still waiting after ~20 s -> chat only; typed "@Max" -> chat
+answer, voice only for spoken questions. Merging similar questions: not now.
 - One at a time, first come first served; a question still waiting after ~20 s (setting) is answered in the chat
   only. (Lean: no "One moment, Rachitaa" line and no "newer question replaces older" in the first version.)
 - A question both typed ("@Max") and spoken: the typed one is a normal chat answer; voice answers only spoken ones.
