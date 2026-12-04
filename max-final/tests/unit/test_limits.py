@@ -27,6 +27,8 @@ def test_defaults_file_has_every_agreed_limit():
     assert lim.search.max_searches_per_question == 3
     assert lim.knowledge.history_window_days == 30
     assert lim.ai.model_timeout_s == 20 and lim.ai.answer_deadline_s == 60
+    assert (lim.setup.changes_shown, lim.setup.place_check_every_s, lim.setup.place_retry_s,
+            lim.setup.place_retry_max_s) == (200, 3600, 1, 300)        # Step 10 review: settings, not fixed in code
 
 
 def test_own_file_changes_only_the_lines_given(tmp_path):

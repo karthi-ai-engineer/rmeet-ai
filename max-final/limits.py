@@ -134,6 +134,13 @@ class Style(_Section):
     emoji: bool                                      # Step 10: off = no emoji in anything Max sends
 
 
+class Setup(_Section):
+    changes_shown: int = Field(ge=1, le=10000)
+    place_check_every_s: float = Field(ge=1)
+    place_retry_s: float = Field(gt=0)
+    place_retry_max_s: float = Field(gt=0)
+
+
 class Knowledge(_Section):
     history_window_days: int = Field(ge=1)
     history_choices: list[int] = Field(min_length=1)   # the per-place history choices on the setup page (days)
@@ -320,6 +327,7 @@ class Limits(_Section):
     time: Time
     approvals: Approvals
     style: Style
+    setup: Setup
     search: Search
     knowledge: Knowledge
     world: World

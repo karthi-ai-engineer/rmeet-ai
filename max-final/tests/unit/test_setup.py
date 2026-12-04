@@ -6,6 +6,7 @@ test_decision_remove.py.)"""
 import asyncio
 import json
 import threading
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -18,19 +19,22 @@ from limits import LimitsInvalid, LimitsSaveError, LimitsStore
 from max.agent import service, tools
 from max.agent.jobs import Jobs
 from max.clock import Clock
+from max.graph.client import GraphError
 from max.knowledge.service import Knowledge
 from max.llm import LLM
 from max.setup import routes
-from max.setup.service import NOT_ALLOWED, NOT_CONFIGURED, WHO_DOWN, Setup
+from max.setup import service as setup_service
+from max.setup.service import NOT_ALLOWED, NOT_CONFIGURED, WHO_DOWN, Refused, Setup
 from max.store import cards as cs
 from max.store import knowledge as kn
+from max.store import plans as ps
 from max.store import runs as rs
 from max.store import setup as ss
 from max.teams.style import no_emoji, strip_card, strip_emoji
 from teams_sim.cloud.bot_connector import guid
 from tests.unit.test_agent import (ID, Brain, Out, card_of, json_text, last_tool, limits_with, personal, place, say,
                                    tool_call, world)  # noqa: F401 (world: the fixture)
-from tests.unit.test_plans import ask, click, in_place, make, plan_steps, fresh
+from tests.unit.test_plans import ask, click, in_place, make, plan_steps, fresh  # noqa: F401
 
 HOME = guid("team", "planning")
 
@@ -137,6 +141,7 @@ def test_guests_are_never_admins(tmp_path):
     k = Knowledge(load_teams_settings(_env_file=None, teams_mode="sim", tenant_id="t1"), tmp_path, LimitsStore(None),
                   transport=httpx.MockTransport(graph))
     assert asyncio.run(k.owners_of_team("team1")) == ["real"]           # made owner, but a guest: never counted
+    assert [m["userId"] for m in members if k.is_guest(m)] == ["guest", "outside"]   # (a group chat's guests too)
     s = Setup(k, None, SimpleNamespace(max_home_team="team1", setup_admins=set()))
 
     async def owner_of(person):
@@ -243,27 +248,55 @@ def test_home_team_not_configured(world, su):
     assert get(world, gone, "prince")["home_team"] == {"name": "", "ok": False, "problem": NOT_CONFIGURED}
 
 
-def test_setup_reset_undoes_everything(world, su):
+def test_setup_reset_undoes_everything(world, su, monkeypatch):
     su.limits.update({"ai": {"daily_budget_usd": 3.0}})                    # an own edit from before the setup page
     budget = key_of(world, "Product Planning > Budget")
+    pricing = key_of(world, "Product Planning > Pricing")
     assert save(world, su, "prince", "limits", {"ai.daily_budget_usd": 2.0})[0] == 200
     assert save(world, su, "prince", "approvals", {"tasks": "lead"})[0] == 200
     assert save(world, su, "prince", "style", {"emoji": False})[0] == 200
-    assert save(world, su, "prince", "places", {"places": [{"key": budget, "history_days": 60}]})[0] == 200
-    reads = []
+    assert save(world, su, "prince", "places", {"places": [{"key": budget, "history_days": 60},
+                                                           {"key": pricing, "reading": False}]})[0] == 200
+    reads, trims = [], []
 
     async def read_place(key, days, locked=False):
         reads.append((key, days))
-    world["k"].read_place = read_place                                       # (the reading itself: test_places_setting)
-    try:
-        out = run(world, su.reset())
-    finally:
-        del world["k"].read_place
+
+    async def refresh_index(locked=False):
+        pass
+    monkeypatch.setattr(world["k"], "read_place", read_place, raising=False)   # (the work itself: test_places_setting)
+    monkeypatch.setattr(world["k"], "refresh_index", refresh_index)
+    monkeypatch.setattr(setup_service, "forget_place", lambda k, key, before=None: trims.append((key, before)))
+    out = run(world, su.reset())
     lim = su.limits.get()
     assert lim.ai.daily_budget_usd == 3.0 and lim.approvals.tasks == "asker" and lim.style.emoji is True
     assert "approvals" not in su.limits.user_file.read_text(encoding="utf-8")       # the setup keys are gone
     assert ss.changes(world["k"].conn) == [] and ss.place_settings(world["k"].conn) == {}
-    assert reads == [(budget, 30)] and out["places"] == 1
+    assert reads == [(pricing, 30)] and out["places"] == 2                         # off: read back with the default
+    assert [k for k, _ in trims] == [budget] and trims[0][1] is not None           # 60 days: older than 30 forgotten
+
+
+def test_setup_reset_keeps_the_log_when_the_file_fails(world, su, monkeypatch):
+    assert save(world, su, "prince", "style", {"emoji": False})[0] == 200
+    real = su.limits.remove
+
+    def locked(names):
+        raise LimitsSaveError("limits.toml is in use by another program")
+    monkeypatch.setattr(su.limits, "remove", locked)
+    with pytest.raises(Refused) as e:
+        run(world, su.reset())
+    assert e.value.status == 503 and "try again" in e.value.body["error"]
+    assert len(ss.changes(world["k"].conn)) == 1 and su.limits.get().style.emoji is False   # nothing half undone
+
+    async def by_route():
+        web = FastAPI()
+        routes.register(web, su)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://max") as c:
+            return await c.post("/setup/reset", json={})
+    answer = run(world, by_route())
+    assert answer.status_code == 503 and "try again" in answer.json()["error"]          # a clear answer, not a 500
+    monkeypatch.setattr(su.limits, "remove", real)
+    assert run(world, su.reset())["ok"] and ss.changes(world["k"].conn) == [] and su.limits.get().style.emoji is True
 
 
 # ---------------------------------------------------------------- bad, past and far input
@@ -386,7 +419,7 @@ class Private(Out):
         self.where = []
 
 
-def post_run(world, tmp_path, meter, who, **approvals):
+def post_run(world, tmp_path, meter, who, prepare=None, **approvals):
     brain = Brain([tool_call("post_message", text="Team lunch on Friday.", place="Product Planning > General"),
                    lambda turns: say(f"{last_tool(turns)}\nSTATUS: answered")])
     answers = service.Answers(world["k"], LLM(brain, meter, ["main"]),
@@ -401,6 +434,8 @@ def post_run(world, tmp_path, meter, who, **approvals):
     async def open_personal(person, service_url=""):
         return f"a:{person}"
     answers.out_to, answers.open_personal = out_to, open_personal
+    if prepare is not None:
+        prepare(answers)
     out, inc = Out(), personal(world["k"], who, "Tell Product Planning General: team lunch on Friday")
     inc.asker_mri = f"29:{who}"
 
@@ -505,3 +540,250 @@ def test_max_points_to_setup():
     assert not any(w in n for n in names for w in ("setting", "setup", "limit", "config", "emoji"))
     text = service.instructions()
     assert "Setup page" in text and "point them there" in text
+
+
+# ---------------------------------------------------------------- code review fixes (Step 10)
+
+def test_lead_approves_in_own_chat_plan_card_goes_to_the_channel(world, tmp_path, meter, monkeypatch):
+    fresh(world)
+    k = world["k"]
+    answers, brain, private = make(world, tmp_path, meter, plan_steps())
+    _approvals(tmp_path, tasks="lead")
+    outs: dict[str, Out] = {}
+    answers.out_to = lambda run_, conversation: outs.setdefault(conversation, Out())
+    real_intake = service.intake
+
+    async def lead_not_here(inc, knowledge, limits):              # Prince (the lead) isn't in this conversation now
+        s = await real_intake(inc, knowledge, limits)
+        s.audience = frozenset(s.audience - {ID("prince")})
+        return s
+    monkeypatch.setattr(service, "intake", lead_not_here)
+    inc = in_place(k, "karthi", "Product Planning > New models", "@Max make a plan from this")
+    rid, out = ask(world, answers, inc)
+    approval = cs.for_run(k.conn, rid, "task_approval")[0]
+    from max.store import memory as mem
+    lead_chat = mem.personal_chat(k.conn, ID("prince"))["conversation"]           # Prince's 1:1 chat with Max
+    assert approval["conversation"] == lead_chat and approval["allowed"] == [ID("prince")]
+
+    async def press():
+        got = await answers.card_action(approval["id"], "approve", ID("prince"), "Prince", outs[lead_chat],
+                                        conversation=lead_chat)
+        await answers.wait()
+        return got
+    assert run(world, press())[0] == "card"
+    plan = ps.plans_in(k.conn, {place(k, "Product Planning > New models")["key"]})[0]
+    card = cs.get(k.conn, plan["card_id"])
+    assert card["conversation"] == inc.conversation_id and card["message_id"]
+    channel = outs[inc.conversation_id]
+
+    def plan_cards_in(o):
+        return [a for a in o.posted if card_of(a) and "Raptor X9 launch" in json_text(card_of(a))
+                and "📅" in json_text(card_of(a))]
+    assert plan_cards_in(channel) and not plan_cards_in(outs[lead_chat])      # the living plan card: in the channel
+    assert len(outs[lead_chat].posted) == 1                                    # Prince's chat: only the approval card
+    assert ID("karthi") in card["allowed"]
+    answer = rs.get(k.conn, rid)["answer"]
+    assert "Approved by Prince" in answer and "in this conversation" in answer  # true: the run goes on in the channel
+    assert channel.posted[-1].text and "Approved by Prince" in channel.posted[-1].text
+    fresh(world)
+
+
+def test_emoji_strip_keeps_text_symbols_code_and_spaces():
+    assert strip_emoji("Intel® Core™ i7, ©2026 ‼ ⁉ ℹ") == "Intel® Core™ i7, ©2026 ‼ ⁉ ℹ"   # text, not emoji
+    assert strip_emoji("Read ℹ️ this") == "Read this"                                    # ... unless shown as emoji
+    assert strip_emoji("Done ✅ now") == "Done now"
+    assert strip_emoji("✅ Done") == "Done"
+    assert strip_emoji("Done✅ now") == "Done now"
+    assert strip_emoji("Done ✅") == "Done" and strip_emoji("Done ✅.") == "Done."
+    assert strip_emoji("line one\n📌 line two\n⚠️ late") == "line one\nline two\nlate"
+    assert strip_emoji("Step 1️⃣ first, 2⃣ second") == "Step first, second"               # keycaps
+    assert strip_emoji("👨‍👩‍👧 family 👍🏽 ok") == "family ok"
+    keep = 'Room 12, "quoted 3" and 2026 · 15 → 16 ✓'
+    assert strip_emoji(keep) == keep                                                   # numbers, quotes, arrows
+    assert strip_emoji("`a  b ✅`  and ✅ x") == "`a  b ✅`  and x"                       # code is never touched
+    block = "```\nx  = 1   # ✅ aligned\ny  = 22  # 📌\n```"
+    assert strip_emoji("✅ Code:\n" + block) == "Code:\n" + block
+    card = {"type": "TextBlock", "text": "Intel® ✅ ok", "id": "✅x", "verb": "✅", "url": "http://x/✅",
+            "data": {"t": "✅"}}
+    assert strip_card(card) == {**card, "text": "Intel® ok"}
+
+
+def test_one_team_not_found_does_not_break_setup(world, su, monkeypatch, caplog):
+    real = world["k"].owners_of_team
+    procurement = guid("team", "procurement")
+
+    def failing(status):
+        async def owners(team_id):
+            if team_id == procurement:
+                raise GraphError(status, "team not found" if status == 404 else "server error")
+            return await real(team_id)
+        return owners
+    monkeypatch.setattr(world["k"], "owners_of_team", failing(404))       # e.g. a team deleted, Max removed from it
+    caplog.set_level("INFO", logger="max.setup")
+    v = get(world, su, "prince")
+    assert v["viewer"]["role"] == "admin" and v["problem"] is None and v["places"]
+    assert get(world, su, "praga")["viewer"]["role"] == "member"           # that team has no owners now
+    assert "not found" in caplog.text
+    assert save(world, su, "prince", "time", {"work_start": "08:00"})[0] == 200
+    monkeypatch.setattr(world["k"], "owners_of_team", failing(500))       # any other error: never allowed by default
+    assert get(world, su, "prince")["problem"] == WHO_DOWN
+    assert save(world, su, "prince", "time", {"work_start": "08:30"}) == (503, {"error": WHO_DOWN})
+
+
+def test_task_change_nobody_here_can_approve_is_refused(world, tmp_path, meter):
+    fresh(world)
+    k = world["k"]
+    sync = place(k, "New model sync")
+    outside = next(p for p in ("lena", "sven", "aiko", "kenji", "praga", "prince") if ID(p) not in sync["members"])
+    asker = next(p for p in ("rachitaa", "prince", "praga") if ID(p) in sync["members"] and p != outside)
+    pid = ps.new_plan(k.conn, title="Stock plan", place_key=sync["key"], conversation=sync["graph_id"], owner=ID(outside),
+                      owner_name=outside.capitalize())
+    tid = ps.add_task(k.conn, plan_id=pid, title="Stock check", owner=ID(outside), owner_name=outside.capitalize(),
+                      due=None, confirmed=True, confirm_by=None, offered=False)
+    answers, brain, _ = make(world, tmp_path, meter, [tool_call("update_task", task=tid, status="done", why="finished"),
+                                                      lambda turns: say(f"{last_tool(turns)}\nSTATUS: answered")])
+    _approvals(tmp_path, tasks="lead")                       # a group chat has no team lead: the plan's owner approves
+    rid, out = ask(world, answers, in_place(k, asker, "New model sync", "@Max mark the stock check done"))
+    assert cs.for_run(k.conn, rid, "task_approval") == []                   # no card nobody here could press
+    assert "can change this" in last_tool(brain.turns[-1]) and ps.task(k.conn, tid)["status"] != "done"
+    fresh(world)
+
+
+def test_lead_chat_gone_when_the_card_is_made_ends_clearly(world, tmp_path, meter):
+    def flaky(answers):
+        real, calls = answers._personal_out, []
+
+        async def personal_out(person, service_url="", bot_id=""):
+            calls.append(person)                              # reachable when asked, gone when the card is made
+            return await real(person, service_url, bot_id) if len(calls) == 1 else (None, None)
+        answers._personal_out = personal_out
+    p = post_run(world, tmp_path, meter, "rachitaa", prepare=flaky, post_elsewhere="lead")
+    assert p["card"] is None and p["elsewhere"].posted == []
+    r = rs.get(world["k"].conn, p["rid"])
+    assert r["state"] == "failed" and "can't reach Prince" in r["answer"]
+    assert "can't reach Prince" in p["out"].posted[-1].text
+
+
+def test_place_work_backs_off_and_never_waits_under_the_lock(world, su):
+    su.limits.update({"setup": {"place_retry_s": 1, "place_retry_max_s": 5}})
+    failing, once = key_of(world, "Product Planning > Pricing"), key_of(world, "Product Planning > General")
+    for key in (failing, once):
+        ss.set_place(world["k"].conn, key, reading_on=True, history_days=60, pending="read", by="", by_name="")
+
+    async def do(s):
+        if s["place_key"] == failing:
+            raise RuntimeError("Teams down")
+    su._do = do
+    waits = []
+
+    async def pause(seconds):
+        assert not world["k"].lock.locked()                   # never waiting while holding Max's reading lock
+        waits.append(seconds)
+        if len(waits) == 6:
+            raise asyncio.CancelledError
+    su._pause = pause
+    with pytest.raises(asyncio.CancelledError):
+        run(world, su.work())
+    assert waits == [1, 1, 2, 4, 5, 5]               # progress: 1 s; then growing waits up to the cap
+    ss.done(world["k"].conn, failing, "read")
+    waits.clear()
+
+    async def stop_after_one(seconds):
+        waits.append(seconds)
+        raise asyncio.CancelledError
+    su._pause = stop_after_one
+    with pytest.raises(asyncio.CancelledError):
+        run(world, su.work())
+    assert waits == [su.limits.get().setup.place_check_every_s]               # nothing left: the long wait
+
+
+def test_settings_save_keeps_the_loop_running(world, su, monkeypatch):
+    real_update, real_remove = su.limits.update, su.limits.remove
+
+    def slow_update(changes, **kw):
+        time.sleep(0.3)
+        return real_update(changes, **kw)
+
+    def slow_remove(names):
+        time.sleep(0.3)
+        return real_remove(names)
+    monkeypatch.setattr(su.limits, "update", slow_update)
+    monkeypatch.setattr(su.limits, "remove", slow_remove)
+    ticks = []
+
+    async def go():
+        async def tick():
+            while True:
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.01)
+        t = asyncio.create_task(tick())
+        saved = await su.save(ID("prince"), "time", {"changes": {"work_start": "08:00"}})
+        during_save = len(ticks)
+        await su.reset()
+        t.cancel()
+        return saved, during_save, len(ticks)
+    saved, during_save, total = run(world, go())
+    assert saved[0] == 200 and during_save >= 10 and total - during_save >= 10    # the loop ran while saving
+    assert su.limits.get().time.work_start == "09:00"
+
+
+def test_guests_in_a_group_chat_may_not_change_it(world, su, monkeypatch):
+    sync = key_of(world, "New model sync")
+    graph = world["k"].graph
+    real = graph.all
+
+    def all_(url, *a, **kw):
+        async def gen():
+            async for m in real(url, *a, **kw):
+                if url.startswith("/chats/") and m.get("userId") == ID("rachitaa"):
+                    m = {**m, "roles": ["guest"]}
+                yield m
+        return gen()
+    monkeypatch.setattr(graph, "all", all_)
+    row = next(p for p in get(world, su, "rachitaa")["places"] if p["key"] == sync)
+    assert row["can_change"] is False
+    status, body = save(world, su, "rachitaa", "places", {"places": [{"key": sync, "reading": False}]})
+    assert status == 403 and body["error"] == NOT_ALLOWED and sync not in kn.off_places(world["k"].conn)
+
+
+def test_conflict_answer_never_500(world, su, monkeypatch):
+    v = get(world, su, "prince")["version"]
+    assert save(world, su, "karthi", "time", {"nightly_check_at": "03:00"})[0] == 200
+    real, calls = su.who, []
+
+    async def who(user):
+        calls.append(user)
+        if len(calls) > 1:
+            raise Refused(503, {"error": WHO_DOWN})               # Teams gone between the check and the answer
+        return await real(user)
+    monkeypatch.setattr(su, "who", who)
+    status, body = save(world, su, "prince", "time", {"nightly_check_at": "04:00"}, version=v)
+    assert status == 409 and body["setup"]["version"] > v and len(calls) == 1
+
+
+def test_more_than_zero_is_shown_and_checked_as_such(world, su):
+    v = get(world, su, "prince")["limits"]
+    rows = {r["field"]: r for r in v["main"] + v["all"]}
+    assert (rows["ai.model_timeout_s"]["min"], rows["ai.model_timeout_s"]["min_exclusive"]) == (0, True)
+    assert rows["approvals.expire_after_h"]["min_exclusive"] is True
+    assert rows["ai.daily_budget_usd"]["min_exclusive"] is False and rows["ai.daily_budget_usd"]["min"] == 0
+    status, body = save(world, su, "prince", "limits", {"ai.model_timeout_s": 0})
+    assert status == 400 and body["fields"]["ai.model_timeout_s"] == "must be more than 0"
+
+
+def test_untouched_default_history_saves(world, su):
+    su.limits.update({"knowledge": {"history_choices": [15, 60, 90]}})       # the default 30 is no longer a choice
+    pricing = key_of(world, "Product Planning > Pricing")
+    status, body = save(world, su, "prince", "places", {"places": [{"key": pricing, "reading": False,
+                                                                     "history_days": 30}]})
+    assert status == 200, body                                               # untouched: still 30, fine
+    assert save(world, su, "prince", "places", {"places": [{"key": pricing, "history_days": 45}]})[0] == 400
+    assert save(world, su, "prince", "places", {"places": [{"key": pricing, "history_days": 60}]})[0] == 200
+
+
+def test_change_list_length_is_a_setting(world, su):
+    su.limits.update({"setup": {"changes_shown": 2}})
+    for t in ("07:00", "07:30", "08:00"):
+        assert save(world, su, "prince", "time", {"work_start": t})[0] == 200
+    shown = run(world, su.changes(ID("prince")))[1]["changes"]
+    assert [c["new"] for c in shown] == ["08:00", "07:30"]

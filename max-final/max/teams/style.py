@@ -3,25 +3,43 @@ Emoji off (Step 10, the setup page's [style] emoji = false): everything Max send
 answers and card texts alike. Teams' own 👍/👎 feedback buttons are not Max's text and stay.
 
   if not limits.get().style.emoji: no_emoji(activity)
+
+What stays: text symbols (© ® ™ ‼ ⁉ ℹ, unless written as emoji with U+FE0F), arrows (→), ticks (✓ ✗), bullets,
+numbers, quotes, and code (`inline` and ``` blocks are never touched). A space next to a removed emoji goes only where
+two would be left ("Done ✅ now" → "Done now", "✅ Done" → "Done"); other spaces are never changed.
 """
 
 from __future__ import annotations
 
 import re
 
-# pictographs, symbols and their joiners / variation selectors; arrows (→), ticks (✓ ✗) and bullets stay: they are text
-EMOJI = re.compile(
-    "(?:[\U0001F000-\U0001FAFF☀-✒✔✕✖✘-➿⬀-⯿⌚⌛⏩-⏺"
-    "Ⓜ〰〽㊗㊙©®‼⁉™ℹ]"
-    "[️‍\U0001F3FB-\U0001F3FF]*)+[ \t]?")
+_PICTURE = "[\U0001F000-\U0001FAFF☀-✒✔✕✖✘-➿⬀-⯿⌚⌛⏩-⏺Ⓜ〰〽㊗㊙]"   # emoji by default
+_TEXT_AS_EMOJI = "[©®‼⁉™ℹ]️"                                     # text symbols, only when shown as emoji
+_KEYCAP = "[0-9#*]️?⃣"                                         # 1️⃣
+_JOINERS = "[︎️‍\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]*"   # variation, joiner, skin tone, tags
+EMOJI = re.compile(f"(?:(?:{_KEYCAP}|{_TEXT_AS_EMOJI}|{_PICTURE}){_JOINERS})+")
+CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.S)       # code blocks and inline code: never changed
 CARD_TEXT = {"text", "title", "placeholder", "label", "altText", "fallbackText", "value", "speak"}
 
 
 def strip_emoji(text: str) -> str:
     if not text:
         return text
-    out = EMOJI.sub("", text)
-    return re.sub(r"(?<=\S)  +(?=\S)", " ", out)
+    out, pos = "", 0
+    code = [(m.start(), m.end()) for m in CODE.finditer(text)] + [(len(text), len(text))]
+    for code_start, code_end in code:
+        for m in EMOJI.finditer(text, pos, code_start):
+            out += text[pos:m.start()]
+            pos = m.end()
+            before = out[-1] if out else "\n"
+            after = text[pos] if pos < len(text) else "\n"
+            if before in " \t\n" and after in " \t":
+                pos += 1                                  # "Done ✅ now" / "✅ Done": one space, not two
+            elif before in " \t" and (after == "\n" or after in ".,;:!?)"):
+                out = out[:-1]                            # "Done ✅." → "Done."
+        out += text[pos:code_end]                         # the rest, then the code as it is
+        pos = code_end
+    return out
 
 
 def strip_card(node):

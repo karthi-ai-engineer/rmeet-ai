@@ -54,9 +54,10 @@ def log_change(conn, *, by: str, by_name: str, screen: str, field: str, what: st
         (_now(), by, by_name, screen, field, what, place_key, str(old), str(new))).lastrowid
 
 
-def changes(conn, limit: int = 200) -> list[dict]:
-    """Newest first."""
-    return [dict(r) for r in conn.execute("SELECT * FROM setup_changes ORDER BY seq DESC LIMIT ?", (limit,))]
+def changes(conn, limit: int | None = None) -> list[dict]:
+    """Newest first; `limit` newest only (the setup page: [setup] changes_shown), None = all."""
+    return [dict(r) for r in conn.execute("SELECT * FROM setup_changes ORDER BY seq DESC LIMIT ?",
+                                          (-1 if limit is None else limit,))]
 
 
 def changes_since(conn, version: int) -> list[dict]:

@@ -113,6 +113,21 @@ def test_who_may_remove_a_decision(world, su):
     assert run(world, routes.remove(su, ID("prince"), 999999, None, "asked"))[0] == 404
 
 
+def test_logger_or_decider_removes_without_asking_teams_who_owns_what(world, su, monkeypatch):
+    conn = world["k"].conn
+    models = place(world["k"], "Product Planning > New models")
+
+    async def down(team_id):
+        raise httpx.ConnectError("Teams down")
+    monkeypatch.setattr(world["k"], "owners_of_team", down)       # owners unknown: only the setup check needs them
+    d = add(conn, models["key"], "Logged by Sven", "m-sven", by="aiko", logged="sven")
+    assert run(world, routes.remove(su, ID("sven"), d, models["graph_id"], "asked"))[0] == 200
+    d = add(conn, models["key"], "Made by Aiko", "m-aiko", by="aiko", logged="sven")
+    assert run(world, routes.remove(su, ID("aiko"), d, models["graph_id"], "asked"))[0] == 200
+    d = add(conn, models["key"], "Someone else's", "m-lena", by="aiko", logged="sven")
+    assert run(world, routes.remove(su, ID("lena"), d, models["graph_id"], "asked"))[0] == 503   # never by default
+
+
 # ---------------------------------------------------------------- a real deletion only
 
 def _human_message(k, name):

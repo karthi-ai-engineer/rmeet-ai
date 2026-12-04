@@ -854,6 +854,12 @@ class Answers(MemoryCards, PlanCards, MailCards, MeetingCards):
                                                        run_row.get("bot_id") or "")
                 if there is not None:
                     out, conversation, allowed = there, conv, [lead]
+                elif not any(a in job.situation.audience for a in allowed):   # gone meanwhile: no card nobody
+                    who = job.pending.get("approver_name") or "the team lead"     # could press
+                    return await self._end(job.run_id, "failed", error="approver unreachable",
+                                           text=f"I can't reach {who} (the team lead) in a chat with me to ask for "
+                                                "the approval, so nothing was done. Try again in a moment.",
+                                           out=job.out, steps=job.total_steps, cost=meter.total, job=job)
             mris = await self._mris_of(out, allowed)
         card = cs.new(self.conn, run_id=job.run_id, kind=job.pending.get("card_kind", "approval"),
                       conversation=conversation,

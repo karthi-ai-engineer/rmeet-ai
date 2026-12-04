@@ -152,12 +152,23 @@ class Knowledge:
         owner (Step 10). Raises if Teams can't say (never "nobody" by mistake)."""
         out = []
         async for m in self.graph.all(path("teams", team_id, "members")):
-            roles = m.get("roles") or []
-            outside = self.tenant_id and m.get("tenantId") and m["tenantId"] != self.tenant_id
-            if m.get("userId") and "owner" in roles and "guest" not in roles and not outside:
+            if m.get("userId") and "owner" in (m.get("roles") or []) and not self.is_guest(m):
                 out.append(m["userId"])
                 self.names.setdefault(m["userId"], m.get("displayName", ""))
         return out
+
+    def is_guest(self, member: dict) -> bool:
+        """A Graph conversation member who is a guest: role "guest", or someone of another tenant."""
+        outside = self.tenant_id and member.get("tenantId") and member["tenantId"] != self.tenant_id
+        return "guest" in (member.get("roles") or []) or bool(outside)
+
+    async def guests_in(self, place_key: str) -> set[str]:
+        """The guests among a chat's members NOW (Graph). Raises if Teams can't say."""
+        p = kn.place(self.conn, place_key)
+        if p is None or p["kind"] != "chat":
+            return set()
+        return {m["userId"] async for m in self.graph.all(path("chats", p["graph_id"], "members"))
+                if m.get("userId") and self.is_guest(m)}
 
     # ---------------------------------------------------------------- Step 10: the setup page's place settings
     def settings_event(self) -> asyncio.Event:
