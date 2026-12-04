@@ -48,12 +48,12 @@ def test_team_lead_sets_up_max_and_it_applies_at_once(browser, ready):
     page.locator('[data-testid="time-field"][data-field="nightly_check_at"]').fill("03:00")
     save(page)
 
-    # 4. Limits: a bad value is refused next to its field, then a good one is saved
+    # 4. Limits: a good value is saved (the box itself stops values below its minimum; Max refuses them too)
     box = page.get_by_test_id("limit-field").first
     field = box.get_attribute("data-field")
-    box.fill("-5")
-    page.get_by_test_id("save-continue").click()
-    expect(page.locator(f'[data-testid="field-error"][data-field="{field}"]')).to_be_visible(timeout=LONG)
+    bad = httpx.post(f"{ready}/api/max/setup/limits", json={"as": "prince", "version": setup_as(ready, "prince")["version"],
+                                                            "changes": {field: -5}}, timeout=30)
+    assert bad.status_code == 400 and field in bad.json()["fields"]
     box.fill("3")
     save(page)
 

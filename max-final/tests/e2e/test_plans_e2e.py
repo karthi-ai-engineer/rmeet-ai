@@ -58,17 +58,17 @@ def test_a_decision_said_to_max_is_logged_and_found(browser, ready):
 def test_a_wrong_decision_is_removed_from_the_plans_tab(browser, ready):
     """Step 10: the person who said it removes a wrong decision (confirm first); it is gone from the log."""
     page = open_as(browser, ready, "rachitaa", "channel=pp-models")
-    page.get_by_test_id("post-box").fill("@Max we decided: the price sheet goes out on Friday")
+    page.get_by_test_id("post-box").fill("@Max we decided: the price sheet uses euros")
     page.get_by_test_id("post-send").click()
     expect(max_card(page, "Recorded as a decision")).to_be_visible(timeout=LONG)
     page.get_by_role("tab", name="Plans").click()
-    row = page.get_by_test_id("decision").filter(has_text="price sheet goes out on Friday")
+    row = page.get_by_test_id("decision").filter(has_text="price sheet uses euros")
     expect(row).to_have_count(1, timeout=LONG)
     row.get_by_test_id("decision-remove").click()
     row.get_by_test_id("cancel-remove").click()                         # changed her mind: still there
     expect(row).to_have_count(1)
     row.get_by_test_id("decision-remove").click()
     row.get_by_test_id("confirm-remove").click()
-    expect(page.get_by_test_id("decision").filter(has_text="price sheet goes out on Friday")).to_have_count(
+    expect(page.get_by_test_id("decision").filter(has_text="price sheet uses euros")).to_have_count(
         0, timeout=LONG)
     page.close()

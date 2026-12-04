@@ -69,7 +69,9 @@ def _plans(text: str, results: list[dict], body: dict) -> dict | None:
     decided = re.search(r"\bwe decided:\s*(.+?)\s*$", text, re.I)
     if decided:
         if not results:
-            return _call("record_decision", {"what": decided.group(1), "topic": "launch post",
+            topic = re.search(r"\bthe (\w+ \w+)", decided.group(1))      # "the launch post goes out…" → launch post
+            return _call("record_decision", {"what": decided.group(1),
+                                             "topic": topic.group(1) if topic else "launch post",
                                              "quote": decided.group(1)})
         return {"content": f"{last.split(' Tell')[0]}\nSTATUS: answered"}
     about = re.search(r"what have we decided about (.+?)\?", text, re.I)
