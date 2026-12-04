@@ -194,6 +194,8 @@ export interface ApiLimit {
   field: string; label: string; value: LimitValue; unit?: string | null;
   kind: "number" | "int" | "bool" | "text" | "list";
   min?: number | null; max?: number | null; step?: number | null; why?: string | null; section?: string;
+  /** true: "more than min" / "less than max" (min itself is not allowed) */
+  min_exclusive?: boolean; max_exclusive?: boolean;
 }
 export interface ApiSetupTime {
   team_timezone: string; work_days: string[]; work_start: string; work_end: string; nightly_check_at: string;

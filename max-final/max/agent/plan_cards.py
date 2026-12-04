@@ -49,6 +49,16 @@ def approvers_of(who: dict, asker: str) -> dict:
     return {"approvers": [list(a) for a in who["approvers"]], "lead_chat": who["lead_chat"], "approver_name": names}
 
 
+def nobody_can_approve(who: dict, job) -> bool:
+    """No approver is in this conversation and none gets the card in their 1:1 chat: a card nobody could press."""
+    here = job.situation.audience if job.situation is not None else frozenset()
+    return not who["lead_chat"] and not any(a in here for a, _ in who["approvers"])
+
+
+def _thread_base(conversation: str) -> str:
+    return (conversation or "").split(";messageid=", 1)[0]
+
+
 class PlanCards:
     """Mixed into Answers: uses its conn, knowledge, limits, out_to, _personal_out, _post, _update, _deciders, _start,
     _locked, _run and view()."""
@@ -231,7 +241,7 @@ class PlanCards:
         approver, approver_name = (plan["owner"], plan["owner_name"]) if plan else \
             (job.inc.asker_id, job.inc.asker_name)                  # an existing plan: its owner approves
         who = await self.who_approves(job, "tasks", [(approver, approver_name)], run.place_key)   # setup page
-        if self.limits.get().approvals.tasks == "asker" and approver not in job.situation.audience:
+        if nobody_can_approve(who, job):
             raise tools.ToolError(f"Only {approver_name} (the plan's owner) can add tasks to it; ask them here.")
         job.pending = {"card_kind": "task_approval", "action": "tasks", "title": title,
                        "plan_id": plan["id"] if plan else None, "place": place["name"], "place_key": run.place_key,
@@ -312,13 +322,18 @@ class PlanCards:
                                    offered=i["offered"], source_message=i["source_message"], source_quote=i["quote"]))
         ps.changed(conn, pid, f"{len(ids)} tasks added, approved by {approver_name}")
         rs.audit(conn, card["run_id"], "act", tool="propose_tasks", note=f"plan {pid}: {len(ids)} tasks")
-        await self._post_plan_card(pid, out, run_id=card["run_id"])
+        target = out                                 # the plan card goes where the plan was asked for: a team lead
+        if _thread_base(card["conversation"]) != _thread_base(d["conversation"]):   # may have approved in their 1:1
+            target = self.out_to(run_row, d["conversation"]) if self.out_to is not None else None
+        posted = await self._post_plan_card(pid, target, run_id=card["run_id"]) if target is not None else None
         sent = await self._owner_cards(pid, ids, members, approver, run_row)
         d["plan_id"], d["made"] = pid, len(ids)
         cs.set_data(conn, card["id"], d)
         extra = f" {sent} owner(s) got a private card to confirm their tasks." if sent else ""
-        return (f"Approved by {approver_name}: plan \"{d['title']}\" (plan {pid}) has {len(ids)} tasks; its card is "
-                f"in this conversation.{extra} Tell the person it's done, in one line.")
+        where = "its card is in this conversation" if posted and posted.get("message_id") else \
+            "but its card could not be posted here (Teams didn't take it)"
+        return (f"Approved by {approver_name}: plan \"{d['title']}\" (plan {pid}) has {len(ids)} tasks; {where}."
+                f"{extra} Tell the person it's done, in one line.")
 
     # ---------------------------------------------------------------- the living plan card
 
@@ -633,8 +648,7 @@ class PlanCards:
         if job.pending is not None:
             raise tools.ToolError("Another action is already waiting for approval. Do one action at a time.")
         who = await self.who_approves(job, "tasks", [(p["owner"], p["owner_name"])], p["place_key"])   # setup page
-        if self.limits.get().approvals.tasks == "asker" and \
-                (job.situation is None or p["owner"] not in job.situation.audience):
+        if nobody_can_approve(who, job):
             raise tools.ToolError(f"Only {t['owner_name'] or 'the owner'} or {p['owner_name']} (the plan's owner) "
                                   "can change this; ask them, or ask me where they can approve it.")
         place = kn.place(conn, p["place_key"]) or {"name": "here"}

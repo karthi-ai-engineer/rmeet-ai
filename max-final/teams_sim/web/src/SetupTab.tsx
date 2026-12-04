@@ -178,12 +178,24 @@ function changesOf(screen: SetupScreen, drafts: Drafts): Record<string, unknown>
 }
 const hasDraft = (screen: SetupScreen, drafts: Drafts) => changesOf(screen, drafts) !== null;
 
-/** Checks the page can make itself before asking Max: a number box must hold a number. Ranges are Max's job. */
+/** The follow-up window as Max describes it (its kind, min and max come from the API, never fixed here). */
+const FOLLOW_UP = "messages.follow_up_window_min";
+function followUpLimit(setup: ApiSetup): ApiLimit {
+  const row = setup.limits?.main.find((l) => l.field === FOLLOW_UP) ?? setup.limits?.all.find((l) => l.field === FOLLOW_UP);
+  return {
+    kind: "number", min: 0, step: 1, unit: "minutes",
+    why: "Max answers follow-ups without @Max for this long after it answered the same person",
+    ...row, field: "follow_up_window_min", label: "Follow-up window", value: setup.style?.follow_up_window_min ?? row?.value ?? 10,
+  };
+}
+
+/** Checks the page can make itself before asking Max: a number box must hold a number (a whole number where the
+ * field's kind says so). Ranges are Max's job (the page shows them, Max checks them). */
 function localErrors(screen: SetupScreen, setup: ApiSetup, drafts: Drafts): Record<string, string> {
   const errors: Record<string, string> = {};
   const kinds: Record<string, string> = {};
   for (const l of [...(setup.limits?.main ?? []), ...(setup.limits?.all ?? [])]) kinds[l.field] = l.kind;
-  if (screen === "style") kinds.follow_up_window_min = "int";
+  if (screen === "style") kinds.follow_up_window_min = followUpLimit(setup).kind;
   if (screen !== "limits" && screen !== "style") return errors;
   for (const [field, v] of Object.entries(drafts[screen])) {
     const kind = kinds[field];
@@ -439,6 +451,7 @@ function LimitInput({ l, value, editable, testid, onChange }: {
     <SpinButton {...common} style={{ width: 104 }}
       value={typeof value === "number" ? value : null} displayValue={typeof value === "number" ? undefined : String(value ?? "")}
       min={l.min ?? undefined} max={l.max ?? undefined} step={l.step ?? 1}
+      precision={l.kind === "number" ? 2 : 0}
       onChange={(_, d) => {
         if (typeof d.value === "number") return onChange(d.value);
         const t = (d.displayValue ?? "").trim();
@@ -448,8 +461,13 @@ function LimitInput({ l, value, editable, testid, onChange }: {
   );
 }
 
-const range = (l: ApiLimit) =>
-  l.min != null && l.max != null ? `${l.min} to ${l.max}` : l.min != null ? `${l.min} or more` : l.max != null ? `up to ${l.max}` : "";
+/** The allowed range as Max sent it: "more than 0" (min_exclusive) is not "0 or more". */
+function range(l: ApiLimit): string {
+  const lo = l.min != null ? (l.min_exclusive ? `more than ${l.min}` : `${l.min} or more`) : "";
+  const hi = l.max != null ? (l.max_exclusive ? `less than ${l.max}` : `up to ${l.max}`) : "";
+  if (l.min != null && l.max != null && !l.min_exclusive && !l.max_exclusive) return `${l.min} to ${l.max}`;
+  return [lo, hi].filter(Boolean).join(", ");
+}
 
 function LimitBox({ l, value, editable, error, testid, onChange }: {
   l: ApiLimit; value: unknown; editable: boolean; error?: string; testid: string; onChange: (v: unknown) => void;
@@ -512,12 +530,11 @@ function LimitsScreen({ setup, values, editable, errors, onChange }: {
 }
 
 // ------------------------------------------------------------------ 5. style
-function StyleScreen({ values, editable, errors, onChange }: {
-  values: Record<string, unknown>; editable: boolean; errors: Record<string, string>; onChange: (field: string, v: unknown) => void;
+function StyleScreen({ setup, values, editable, errors, onChange }: {
+  setup: ApiSetup; values: Record<string, unknown>; editable: boolean; errors: Record<string, string>; onChange: (field: string, v: unknown) => void;
 }) {
   const s = useStyles();
-  const followUp: ApiLimit = { field: "follow_up_window_min", label: "Follow-up window", value: 10, unit: "minutes", kind: "int", min: 0, step: 1,
-    why: "Max answers follow-ups without @Max for this long after it answered the same person" };
+  const followUp = followUpLimit(setup);
   return (
     <>
       <div className={s.h2}>Style</div>
@@ -750,7 +767,7 @@ export function SetupTab({ me, setup, onSetup, initialStep = 0 }: {
   else if (screen === "approvals") content = <ApprovalsScreen setup={setup} values={values("approvals")} onChange={(f, v) => edit("approvals", f, v)} {...props} />;
   else if (screen === "time") content = <TimeScreen values={values("time")} onChange={(f, v) => edit("time", f, v)} {...props} />;
   else if (screen === "limits") content = <LimitsScreen setup={setup} values={values("limits")} onChange={(f, v) => edit("limits", f, v)} {...props} />;
-  else if (screen === "style") content = <StyleScreen values={values("style")} onChange={(f, v) => edit("style", f, v)} {...props} />;
+  else if (screen === "style") content = <StyleScreen setup={setup} values={values("style")} onChange={(f, v) => edit("style", f, v)} {...props} />;
   else content = <ReviewScreen me={me} setup={setup} drafts={drafts} values={values} onGo={goScreen}
     screens={steps.map((st) => st.screen).filter((x): x is SetupScreen => x !== "review")} />;
 
@@ -848,7 +865,7 @@ export function sampleSetup(admin: boolean): ApiSetup {
         lim("chases.per_task_day", "Chases per task", 1, "per day", "int", "Never more than one reminder a day", 5),
         lim("timers.per_person", "Timers and jobs per person", 40, "active", "int", "Reminders and repeating jobs", 200, 5),
         lim("approvals.expire_hours", "Approval cards expire after", 24, "hours", "int", "Then: \"Expired, nothing was done\"", 168),
-        lim("chat.follow_up_window_min", "Follow-up window", 10, "minutes", "int", "Max answers follow-ups without @Max", 60),
+        lim("messages.follow_up_window_min", "Follow-up window", 10, "minutes", "number", "Max answers follow-ups without @Max", 240, 1),
         lim("agent.searches_per_question", "Searches per question", 3, "max", "int", "Max digs deeper at most this often", 10),
       ],
       all: [

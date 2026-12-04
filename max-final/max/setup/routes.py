@@ -53,7 +53,10 @@ def register(web: FastAPI, setup: Setup) -> None:
 
     @web.post("/setup/reset")          # simulator only: tests and the simulator's Reset world
     async def setup_reset():
-        return await setup.reset()
+        try:
+            return await setup.reset()
+        except Refused as e:                       # the limits file could not be restored: the change log stays
+            return _answer(e.status, e.body)
 
     @web.post("/setup/{screen}")
     async def setup_save(screen: str, request: Request):
@@ -100,10 +103,13 @@ async def remove(setup: Setup, user: str, decision_id: int, channel: str | None,
         return 503, {"error": "Teams can't say who is in this channel right now: try again"}
     if user not in members:
         return 403, {"error": "not a member of this channel"}
-    try:
-        allowed = await may_remove(setup, user, d, who=await setup.who(user))
-    except Refused as e:
-        return e.status, e.body
+    if user in (d["logged_by"], d["decided_by"]):        # their own: no need to ask Teams who owns what
+        allowed = True
+    else:
+        try:
+            allowed = await may_remove(setup, user, d, who=await setup.who(user))
+        except Refused as e:
+            return e.status, e.body
     if not allowed:
         return 403, {"error": "Only the team lead, the person who logged it or the person who decided can remove it"}
     name = setup.knowledge.names.get(user, "")

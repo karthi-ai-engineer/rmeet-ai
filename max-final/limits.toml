@@ -42,6 +42,12 @@ tasks = "asker"                  # a plan's tasks, and a task change someone els
 [style]
 emoji = true                     # off: no emoji in anything Max sends (answers and cards)
 
+[setup]
+changes_shown = 200              # the setup page's change list shows this many of the newest changes
+place_check_every_s = 3600       # the work for places (forget / read back) looks again at least this often
+place_retry_s = 1                # a place's work failed: tried again after this, then twice as long each time ...
+place_retry_max_s = 300          # ... but never waiting longer than this
+
 [search]
 max_searches_per_question = 3
 

@@ -144,16 +144,18 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None)
         from max.setup.routes import may_remove
         from max.setup.service import Refused
         from max.store import plans as ps
-        who = None
-        if setup is not None:
-            try:
-                who = await setup.who(user)
-            except Refused:
-                who = None
+        who, asked = None, False
         out = []
         for d in ps.decisions(knowledge.conn, {place["key"]}):
-            can = setup is not None and (user in (d["logged_by"], d["decided_by"]) or
-                                         (who is not None and await may_remove(setup, user, d, who=who)))
+            can = setup is not None and user in (d["logged_by"], d["decided_by"])   # their own: Teams not asked
+            if setup is not None and not can:
+                if not asked:
+                    asked = True
+                    try:
+                        who = await setup.who(user)
+                    except Refused:
+                        who = None
+                can = who is not None and await may_remove(setup, user, d, who=who)
             day = datetime.fromisoformat(d["decided_at"].replace("Z", "+00:00")).astimezone(knowledge.tz).date()
             out.append({"id": d["id"], "what": d["what"], "topic": d["topic"], "decided_by_name": d["decided_by_name"],
                         "logged_by_name": d["logged_by_name"], "decided_at": d["decided_at"],

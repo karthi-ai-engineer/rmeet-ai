@@ -27,10 +27,13 @@ Max's routes live in `max/setup/routes.py`, registered in sim mode only (Step 10
           "work_start": "09:00", "work_end": "18:00", "nightly_check_at": "02:00",
           "digest": {"on": true, "day": "Mon", "time": "09:00"}},
  "limits": {"main": [{"field": "ai.daily_budget_usd", "label": "Daily AI budget", "value": 1.0, "unit": "$ / day",
-                      "kind": "number|int|bool|text|list", "min": 0, "max": 100, "step": 0.5, "why": "..."}],
+                      "kind": "number|int|bool|text|list", "min": 0, "max": 100, "step": 0.5, "why": "...",
+                      "min_exclusive": false, "max_exclusive": false}],
             "all": [{"...": "same shape, every other limit, grouped by its section", "section": "chases"}]},
  "style": {"emoji": true, "follow_up_window_min": 10}}
 ```
+- `min_exclusive` / `max_exclusive` (added after the code review): `true` = "more than min" / "less than max"
+  (e.g. a timeout must be more than 0); the page shows the range that way.
 - `places`: only those the viewer may see. `approvals`, `time`, `limits`, `style` are `null` for non-admins.
 - `can_open = false` → the page shows no Setup tab. Health / Costs tabs show when `viewer.role == "admin"`.
 
@@ -67,6 +70,8 @@ Body `{"as": "prince", "channel": "<sim channel id>"}`; Max receives `{"why": "a
 404 unknown · 409 `{"error": "already removed"}`.
 
 ## 6. Sim only: `POST /setup/reset` (tests and the simulator's Reset world)
+200 `{"ok": true, "places": 2, "limits": [...]}` · 503 `{"error": "The settings file could not be restored (...)"}`
+(nothing was reset; the change log stays, so it can be tried again).
 
 ## Test ids (`data-testid`)
 Setup: `setup-tab`, `setup-step` (+ `data-step` 1-6), `place-row` (+ `data-key`), `place-switch`, `place-history`,

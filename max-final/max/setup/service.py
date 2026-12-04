@@ -11,8 +11,9 @@ Guests (role "guest", or another tenant) are never admins or owners. Teams can't
 
 Where values live: places in Max's database (max/store/setup.py); everything else in the limits file
 (LimitsStore.update: checked, all or nothing). Every change goes to the change log. Applied at once: a place off is
-hidden at once and forgotten in the background (Setup.work, also after a restart); on again or a longer history: read
-back at once; times: the nightly loops wake up and the system jobs are set again.
+hidden at once and forgotten in the background (Setup.work, also after a restart; a place that fails is tried again
+with growing waits, [setup] place_retry_s up to place_retry_max_s); on again or a longer history: read back at once;
+times: the nightly loops wake up and the system jobs are set again.
 
   setup = Setup(knowledge, answers, settings)
   status, body = await setup.get(user)            # GET /setup
@@ -83,6 +84,7 @@ class Who:
     admin: bool = False
     owner_of: set[str] = field(default_factory=set)      # Graph team ids
     home: dict = field(default_factory=dict)              # {"name", "ok", "problem"}
+    guest_in: set[str] = field(default_factory=set)       # group chats where this person is a guest (or Teams can't say)
 
     @property
     def role(self) -> str:
@@ -123,12 +125,20 @@ def _kind(info) -> str:
 
 
 def _bounds(info) -> tuple:
+    """(min, max, min_exclusive, max_exclusive): "more than 0" (gt) is not "0 or more" (ge)."""
     lo = hi = None
+    lo_ex = hi_ex = False
     for m in info.metadata:
-        lo = getattr(m, "ge", None) if getattr(m, "ge", None) is not None else \
-            (getattr(m, "gt", None) if getattr(m, "gt", None) is not None else lo)
-        hi = getattr(m, "le", None) if getattr(m, "le", None) is not None else hi
-    return lo, hi
+        for name, exclusive, is_lo in (("ge", False, True), ("gt", True, True), ("le", False, False),
+                                       ("lt", True, False)):
+            v = getattr(m, name, None)
+            if v is None:
+                continue
+            if is_lo:
+                lo, lo_ex = v, exclusive
+            else:
+                hi, hi_ex = v, exclusive
+    return lo, hi, lo_ex, hi_ex
 
 
 def _shown(v):
@@ -157,7 +167,8 @@ class Setup:
 
     # ---------------------------------------------------------------- who is asking
     async def who(self, user: str) -> Who:
-        """Raises Refused(503) when Teams can't say who owns what (never "allowed" by default)."""
+        """Raises Refused(503) when Teams can't say who owns what (never "allowed" by default). A team Teams doesn't
+        know (404: deleted, or Max removed from it) has no owners: it never blocks Setup for everyone else."""
         w = Who(id=user, name=self.knowledge.names.get(user, ""), admin=user in self.admins)
         teams = {p["team_id"] for p in kn.places(self.conn) if p["kind"] == "channel" and p.get("team_id")}
         home_name = next((p["name"].split(" > ")[0] for p in kn.places(self.conn)
@@ -168,15 +179,26 @@ class Setup:
                 try:
                     owners = await self.knowledge.owners_of_team(team)
                 except GraphError as e:
-                    if team == self.home_team and e.status == 404:    # unknown home team, or Max was removed
+                    if e.status != 404:
+                        raise
+                    if team == self.home_team:                        # unknown home team, or Max was removed
                         w.home["ok"] = False
-                        continue
-                    raise
+                    else:
+                        log.info("setup: team %s not found in Teams: no owners", team)
+                    continue
                 if user in owners:
                     w.owner_of.add(team)
         except Exception as e:
             log.warning("setup: owners unknown: %s", e)
             raise Refused(503, {"error": WHO_DOWN})
+        for p in self._listed():                          # group chats: guests never change a chat's setting
+            if p["kind"] == "chat" and user in p["members"]:
+                try:
+                    if user in await self.knowledge.guests_in(p["key"]):
+                        w.guest_in.add(p["key"])
+                except Exception as e:                    # Teams can't say: no changes there (never allowed by default)
+                    log.warning("setup: members of %s unknown: %s", p["name"], e)
+                    w.guest_in.add(p["key"])
         if not w.home["ok"]:
             w.home["problem"] = NOT_CONFIGURED
         if self.home_team and self.home_team in w.owner_of and w.home["ok"]:
@@ -204,7 +226,7 @@ class Setup:
     @staticmethod
     def _may_change(w: Who, p: dict) -> bool:
         if p["kind"] == "chat":
-            return w.id in p["members"]
+            return w.id in p["members"] and p["key"] not in w.guest_in
         if p["private"] and w.id not in p["members"]:
             return False
         return w.admin or p.get("team_id") in w.owner_of
@@ -275,10 +297,10 @@ class Setup:
         def row(dotted: str, label: str, unit: str = "", step=None) -> dict:
             section, name = dotted.split(".", 1)
             info = _field_info(section, name)
-            lo, hi = _bounds(info)
+            lo, hi, lo_ex, hi_ex = _bounds(info)
             kind = _kind(info)
             return {"field": dotted, "label": label, "value": getattr(getattr(lim, section), name), "unit": unit,
-                    "kind": kind, "min": lo, "max": hi,
+                    "kind": kind, "min": lo, "max": hi, "min_exclusive": lo_ex, "max_exclusive": hi_ex,
                     "step": step if step is not None else (1 if kind == "int" else 0.1 if kind == "number" else None),
                     "why": why.get(dotted, ""), "section": section}
 
@@ -300,7 +322,7 @@ class Setup:
             return e.status, e.body
         seen = {p["key"] for p in self._listed() if self._sees(w, p)}
         rows = []
-        for c in ss.changes(self.conn):
+        for c in ss.changes(self.conn, limit=self.limits.get().setup.changes_shown):
             if c["place_key"] and c["place_key"] not in seen:
                 continue
             if not c["place_key"] and not w.admin:
@@ -319,6 +341,7 @@ class Setup:
         if not isinstance(changes, dict) or not changes:
             return 400, {"error": "Some values are not right", "fields": {"": "nothing to save"}}
         async with self._save:
+            w = None
             try:
                 w = await self.who(user)
                 if screen == "places":
@@ -329,8 +352,8 @@ class Setup:
                     done, note = await self._save_settings(w, screen, changes, version)
             except Refused as e:
                 body_ = dict(e.body)
-                if e.status == 409:
-                    body_["setup"] = self._view(await self.who(user)) if "setup" not in body_ else body_["setup"]
+                if e.status == 409 and "setup" not in body_ and w is not None:
+                    body_["setup"] = self._view(w)          # who is asking: as checked for this save (no 2nd call)
                 return e.status, body_
             if done:
                 self._applied(screen, done)
@@ -384,7 +407,7 @@ class Setup:
         self._conflict(w, version, screen, set(keys))
         old = {d: getattr(getattr(lim, d.split(".")[0]), d.split(".")[1]) for d in keys}
         try:
-            new = self.limits.update(update)
+            new = await asyncio.to_thread(self.limits.update, update)   # file locks may wait: never block the loop
         except LimitsInvalid as e:
             fields = {keys.get(f, f): m for f, m in e.fields.items()} or {"": str(e)}
             raise Refused(400, {"error": "Some values are not right", "fields": fields})
@@ -429,7 +452,8 @@ class Setup:
             if not isinstance(reading, bool):
                 errors[key] = "reading must be on or off"
                 continue
-            if isinstance(days, bool) or not isinstance(days, int) or days not in lim.history_choices:
+            if isinstance(days, bool) or not isinstance(days, int) or \
+                    (days != days_was and days not in lim.history_choices):   # untouched: fine even if no longer a choice
                 errors[key] = "history must be one of " + " / ".join(str(d) for d in lim.history_choices) + " days"
                 continue
             plan.append((p, s, reading_was, days_was, reading, days))
@@ -485,21 +509,35 @@ class Setup:
             self.working = asyncio.get_running_loop().create_task(self.work())
 
     async def work(self) -> None:
+        """Never stops for good. Nothing left: waits for a save (or [setup] place_check_every_s). Work left after
+        some progress: again after place_retry_s; no progress (Teams down?): growing waits up to place_retry_max_s.
+        Waiting never holds knowledge.lock (work_once takes it per place only)."""
+        wait = 0.0
         while True:
             self._wake.clear()
+            lim = self.limits.get().setup
             try:
-                await self.work_once()
-                left = ss.pending_places(self.conn)
-            except Exception:                   # never stops for good: tried again at the next wake or in an hour
+                done = await self.work_once()
+                left = bool(ss.pending_places(self.conn))
+            except Exception:
                 log.exception("setup: the work for places failed")
-                left = []
+                done, left = 0, True
             if not left:
-                try:
-                    await asyncio.wait_for(self._wake.wait(), 3600)
-                except asyncio.TimeoutError:
-                    pass
+                wait = 0.0
+                await self._pause(lim.place_check_every_s)
+            elif done:
+                wait = 0.0
+                await self._pause(lim.place_retry_s)
             else:
-                await asyncio.sleep(1)          # a place that failed: not in a tight loop
+                wait = min(max(wait * 2, lim.place_retry_s), lim.place_retry_max_s)
+                await self._pause(wait)
+
+    async def _pause(self, seconds: float) -> None:
+        """Until the next save wakes the work, or `seconds` at most."""
+        try:
+            await asyncio.wait_for(self._wake.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
 
     async def work_once(self) -> int:
         """Every place with work still to do (also after a restart). One at a time with Max's other reading."""
@@ -539,10 +577,9 @@ class Setup:
         again with the default."""
         async with self._save:
             fields: dict[str, str] = {}
-            for c in reversed(ss.changes(self.conn, limit=100000)):     # oldest first: the value before setup
+            for c in reversed(ss.changes(self.conn, limit=None)):     # oldest first: the value before setup
                 if not c["place_key"] and c["field"] not in fields:
                     fields[c["field"]] = c["old"]
-            keys = ss.reset(self.conn)
             put, remove = {}, {}
             defaults = self.limits._defaults
             for dotted, old in fields.items():
@@ -552,12 +589,26 @@ class Setup:
                     remove.setdefault(section, []).append(name)
                 else:
                     put.setdefault(section, {})[name] = value
-            if remove:
-                self.limits.remove(remove)
-            if put:
-                self.limits.update(put)
+            try:                                     # the limits file first: on failure the change log stays
+                if remove:
+                    await asyncio.to_thread(self.limits.remove, remove)
+                if put:
+                    await asyncio.to_thread(self.limits.update, put)
+            except (LimitsBroken, LimitsInvalid, LimitsSaveError, OSError) as e:
+                log.warning("setup reset: the limits file was not restored: %s", e)
+                raise Refused(503, {"error": f"The settings file could not be restored ({e}): nothing was reset; "
+                                             "try again"}) from None
+            before = ss.place_settings(self.conn)
+            keys = ss.reset(self.conn)
+            default = self.limits.get().knowledge.history_window_days
             for key in keys:
-                ss.set_place(self.conn, key, reading_on=True, history_days=None, pending="read", by="", by_name="")
+                s = before.get(key) or {}
+                if s.get("reading_on", 1) and (s.get("history_days") or default) > default:   # a longer history:
+                    pending = "trim"                                                        # forget the older part
+                else:
+                    pending = "read"                                 # off, or a shorter history: read back
+                ss.set_place(self.conn, key, reading_on=True, history_days=default if pending == "trim" else None,
+                             pending=pending, by="", by_name="")
         if keys:
             await self.work_once()
             self.conn.execute("DELETE FROM place_settings WHERE pending = ''")
