@@ -105,6 +105,9 @@ Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
 
 ## Part 4: animations (Karthi, 4 Dec 2026: the first demo is "too flat", plan each state again)
 - Problem: listening barely moves; the talking mouth uses a fixed rhythm. Nothing reacts to real sound.
+- **Listening (AGREED, Karthi 4 Dec 2026): style 2 "body ripples with the voice"**: a calm face that turns to
+  whoever talks; Max's own cloud outline ripples softly with their voice (inside his shape, no rings or glow). Chosen
+  from 4 styles shown side by side (`max-listening-styles.html` in this folder); rejected: a glowing ring.
 - **Talking (AGREED):** cartoon-style, not realistic. The mouth follows the **loudness** of Max's own voice (closed in
   pauses, small / open / wide / "O" on long loud sounds, closes with a small smile at the end); a small body bounce on
   stressed words, eyes squint a little on loud words. Loudness only = works with any voice (stays swappable).

@@ -404,7 +404,7 @@ export function MeetingDemo() {
             <div ref={tileRef("max")} data-testid="max-tile" data-state={maxState} className={mergeClasses(s.tile, s.maxTile,
               (maxTalks || scene.heard) && !scene.grey && s.maxLit, scene.grey ? s.grey : s.awake, scene.maxHere ? s.maxIn : s.gone)}>
               <div className={s.inner}>
-                <MaxCharacter state={maxState} size={220} level={maxState === "listening" ? hearing : undefined} gaze={gaze} move={move} />
+                <MaxCharacter state={maxState} size={220} listenStyle="ripple" level={maxState === "listening" ? hearing : undefined} gaze={gaze} move={move} />
                 <span className={s.name}>Max (bot){scene.grey ? " · paused" : maxState === "thinking" ? " · thinking" : maxTalks ? " · speaking" : scene.maxHere ? " · listening" : ""}</span>
               </div>
             </div>
