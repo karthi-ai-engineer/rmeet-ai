@@ -95,7 +95,8 @@ Last updated: 4 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
    ```
    git clone https://github.com/karthi-ai-engineer/rmeet-ai.git
    cd rmeet-ai
-   git checkout max-final        # or the newest step branch (step-2, step-3, ...)
+   git checkout max-final        # Steps 0-10 are all in it (4 Dec 2026)
+   git checkout -b step-11       # Step 11 is built on its own branch
    cd max-final
    ```
 3. Copy `.env.example` to `.env` and paste your **AI key** (`LLM_API_KEY`; the old `GEMINI_API_KEY` also works). Never commit `.env`.
@@ -110,18 +111,44 @@ Last updated: 4 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
 
 Notes:
 - `data/` (cost log, logs, database) is per machine and not in git. The daily cost cap ($1) counts per machine.
-- Pydantic AI was installed on the office PC for inspection only. It gets pinned in `requirements.txt` when the
-  agent is built.
-- Claude's own notes ("memory") live per machine. Everything important is in `CLAUDE.md` and this file,
-  so a new session on another machine has the same rules.
+- **Not in git, redo by hand on a new machine:** (1) `.env` with your AI key (bring it from your password manager,
+  never by chat or git); (2) `data/limits.toml` for the Step 11 week (Karthi OK'd $12 for that week):
+  ```
+  [ai]
+  daily_requests = 2000
+  test_budget_usd_per_week = 12.0
+  ```
+  Delete it after Step 11 to go back to the defaults.
+- The first `run.py test` on a new machine is slower (~5-10 min): the fake company is built once and cached, file
+  reading (OCR) is remembered after the first run. Then ~3 min unit, ~18 min browser.
+- **Claude's own notes ("memory") stay on the office laptop.** Everything important is in `CLAUDE.md` and this file.
+  Rules that lived only in that memory:
+  - UI: Claude decides the design, builds it and shows PNG screenshots (no Figma round trips).
+  - Light test runs (`run.py test` / `run.py e2e`) need no permission; ask only for heavy runs (no CPU limit,
+    several heavy jobs at once, long real-AI runs), with the expected time.
+  - Commits only as `karthi-ai-engineer` (repo-local `git config user.name karthi-ai-engineer` and
+    `git config user.email 296384397+karthi-ai-engineer@users.noreply.github.com`: set both on the new clone).
+- **Start Claude Code on the Omen** in the `max-final` folder and say: "Read HANDOVER.md and continue Step 11".
 
 ## 5. Next session: start here (4 Dec 2026)
 
 **Where we stopped (4 Dec):**
 - **Step 10 DONE** (branch `step-10`): unit 1,302 + browser 41 pass. Waiting for Karthi's OK to merge into
   `max-final` and push.
-- **Next: Step 11 (R1 ready)**: plan `docs/plans/step-11.md` (reviewed; Karthi said yes to all 5 answers). Start with
-  `step-11-contract.md`, then 2 builders (question set / behaviour scenarios + `run.py quality`).
+- **Next: Step 11 (R1 ready), on the HP Omen at home** (branch `step-11` from `max-final`). Plan:
+  `docs/plans/step-11.md`: read all of it, the "Plan review fixes" and "Karthi's answers (4 Dec)" sections win over
+  the draft. Order:
+  1. Write `docs/plans/step-11-contract.md` first (file names, formats, who owns which file).
+  2. Groundwork (Claude): quality runs on a copy of the data, the simulator's "delete a message", the group-chat
+     late-joiner privacy gap, model prices and the round budget as settings.
+  3. Two builders in parallel, never on the same files: A = question set 121 -> ~255 + world additions;
+     B = behaviour scenarios 37 -> ~62 + `run.py quality`.
+  4. First real-AI round (~$1.75, alone, light) -> fix each failure with a test -> code review once.
+  5. 3 free scripted-AI runs in a row passing + the final real-AI round passing once.
+  6. Karthi marks 40 AI-judged answers (~20 min). Docs. R1 done.
+  Estimate: 10-14 h of work, much of it machine time.
+- Office laptop only (later): remove the old `.claude/worktrees/` copies; Karthi reviews the Step 8 "decided while
+  away" items (`step-8.md`).
 - **After R1: Max Meeting discussion** (Karthi, 4 Dec): Max joins the Teams meeting and answers when called by name
   (like Alexa), two sides: meeting chat (text) and the meeting itself (voice); shared, not personal. Then the pipeline.
 - R2 ideas + extension catalogue (research): `docs/plans/r2-ideas.md`; showcase workflows:
