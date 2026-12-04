@@ -11,7 +11,11 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   POST /api/card-action                      {as, message_id, verb, data, trigger: manual|automatic}: a card button
                                              (or a card refreshing for this person) -> Max; returns Max's answer
   GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
-  POST /api/reset                            back to the start set (?fresh=1: always rebuilt from the world)
+  POST /api/reset                            back to the start set (?fresh=1: always rebuilt from the world);
+                                             also undoes the setup page's changes in Max (POST /setup/reset)
+  GET  /api/max/setup?as=  | POST /api/max/setup/{screen} {as, version, changes}   the setup page (Step 10), relayed
+  GET  /api/max/setup/changes?as=            to Max as the person (X-Max-User), status and JSON unchanged
+  POST /api/max/plans/decisions/{id}/remove  {as, channel}: "Remove" on a decision in the Plans tab
   GET  /api/clock | POST /api/clock          time travel: {to: hour|tomorrow_9|monday_9|back|before_meeting, as?}
                                              or {at: iso} (forward only)
   GET  /api/calendar?as=&from=&to=           the person's meetings (Calendar screen)
@@ -398,9 +402,36 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
                 start_set[:] = [saved]
         await live.send_all({"type": "reset"})
         await notifier.missed()  # everything changed at once: subscribers catch up
+        if max_base is not None:  # Step 10: the setup page's changes in Max go too (best effort: Max may be off)
+            try:
+                async with httpx.AsyncClient(timeout=120) as client:
+                    await client.post(f"{max_base}/setup/reset", json={})
+            except httpx.HTTPError:
+                pass
         return {"ok": True}
 
     max_base = bot_url.rsplit("/api/", 1)[0] if bot_url else None
+
+    async def relay(method: str, path_: str, as_: str, body: dict | None = None,
+                    params: dict | None = None) -> JSONResponse:
+        """Step 10: the setup page and "Remove" ask Max as this person (header X-Max-User: their AAD id; a body never
+        carries who); Max's status code and JSON come back unchanged (the page shows its {error, fields})."""
+        if max_base is None:
+            return JSONResponse({"error": "Max is not connected"}, status_code=503)
+        need_person(as_)
+        headers = {"X-Max-User": bot_connector.guid("user", as_)}
+        try:
+            async with httpx.AsyncClient(timeout=120) as client:
+                r = await client.request(method, f"{max_base}{path_}", headers=headers, params=params,
+                                         json=body if method != "GET" else None)
+        except httpx.HTTPError:
+            return JSONResponse({"error": "Max is not reachable (is it running? python run.py start)"},
+                                status_code=503)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"error": r.text[:200]}
+        return JSONResponse(data, status_code=r.status_code)
 
     async def ask_max(path_: str, params: dict) -> dict:
         """The search page asks Max (like a Teams tab would): the person as their AAD user id, never a name."""
@@ -536,6 +567,27 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         need_access(as_, "channel", channel)
         return await ask_max("/plans", {"user": bot_connector.guid("user", as_),
                                         "channel": f"19:{channel}@thread.tacv2"})
+
+    @app.get("/api/max/setup")
+    async def max_setup(as_: str = Query(alias="as")):
+        return await relay("GET", "/setup", as_)
+
+    @app.get("/api/max/setup/changes")
+    async def max_setup_changes(as_: str = Query(alias="as")):
+        return await relay("GET", "/setup/changes", as_)
+
+    @app.post("/api/max/setup/{screen}")
+    async def max_setup_save(screen: str, body: dict):
+        return await relay("POST", f"/setup/{screen}", str(body.get("as") or ""),
+                           {"version": body.get("version"), "changes": body.get("changes")})
+
+    @app.post("/api/max/plans/decisions/{decision_id}/remove")
+    async def max_remove_decision(decision_id: int, body: dict):
+        as_ = str(body.get("as") or "")
+        channel = str(body.get("channel") or "")
+        need_access(as_, "channel", channel)
+        return await relay("POST", f"/plans/decisions/{decision_id}/remove", as_,
+                           {"why": "asked", "channel": f"19:{channel}@thread.tacv2"})
 
     @app.websocket("/api/live")
     async def live_updates(ws: WebSocket, as_: str = Query(alias="as")):
