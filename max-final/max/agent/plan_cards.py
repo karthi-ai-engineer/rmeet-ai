@@ -41,6 +41,14 @@ BLOCKED_TEXT = "⛔ {who} marked \"{task}\" in {plan} as blocked: {reason}"
 NOT_MINE_TEXT = "{who} says \"{task}\" in {plan} isn't theirs. It shows \"owner needed\" on the plan card."
 
 
+def approvers_of(who: dict, asker: str) -> dict:
+    """The approval card's people (Step 10) as saved with the run. Only the asker: nothing extra (today's card)."""
+    if [a for a, _ in who["approvers"]] == [asker] and not who["lead_chat"]:
+        return {}
+    names = " or ".join(n for _, n in who["approvers"])
+    return {"approvers": [list(a) for a in who["approvers"]], "lead_chat": who["lead_chat"], "approver_name": names}
+
+
 class PlanCards:
     """Mixed into Answers: uses its conn, knowledge, limits, out_to, _personal_out, _post, _update, _deciders, _start,
     _locked, _run and view()."""
@@ -112,12 +120,13 @@ class PlanCards:
                        place=place["name"], place_key=new["place_key"], who=new["decided_by_name"],
                        when=tools._day(new["decided_at"], run.tz), quote=new["quote"][:300],
                        location={"kind": "messages", "place": new["place_key"], "messages": [new["message_id"]]})
-        text = (f"[{src.sid}] 📌 Recorded as a decision: {new['what']} (said by {new['decided_by_name']}, "
+        pin = "📌 " if self.limits.get().style.emoji else ""          # Step 10: emoji off on the setup page
+        text = (f"[{src.sid}] {pin}Recorded as a decision: {new['what']} (said by {new['decided_by_name']}, "
                 f"{tools._day(new['decided_at'], run.tz)}).")
         if old:
             text += f" Replaces \"{old['what']}\" ({tools._day(old['decided_at'], run.tz)}); both stay in the history."
         run.evidence.append(text)
-        return text + " Tell the person exactly this in one or two lines, with the 📌."
+        return text + " Tell the person exactly this in one or two lines" + (", with the 📌." if pin else ".")
 
     def _attach_offer(self, job, activity, text: str, cites: list) -> dict | None:
         """A "Log it?" offer (offer_decision) rides on this reply: never a separate message."""
@@ -161,6 +170,8 @@ class PlanCards:
         lim = self._plans_limits()
         if not run.place_key:
             raise tools.ToolError("I haven't read this conversation yet, so I can't make a plan here.")
+        if run.place_key in kn.off_places(conn):          # Step 10: turned off on the setup page
+            raise tools.ToolError(pt.NOT_READING)
         if len(args.items) > lim.batch_max_tasks:
             raise tools.ToolError(f"At most {lim.batch_max_tasks} tasks in one plan card: propose the most important "
                                   "ones, or split it.")
@@ -219,12 +230,17 @@ class PlanCards:
         title = plan["title"] if plan else args.plan_title.strip()
         approver, approver_name = (plan["owner"], plan["owner_name"]) if plan else \
             (job.inc.asker_id, job.inc.asker_name)                  # an existing plan: its owner approves
-        if approver not in job.situation.audience:
+        who = await self.who_approves(job, "tasks", [(approver, approver_name)], run.place_key)   # setup page
+        if self.limits.get().approvals.tasks == "asker" and approver not in job.situation.audience:
             raise tools.ToolError(f"Only {approver_name} (the plan's owner) can add tasks to it; ask them here.")
         job.pending = {"card_kind": "task_approval", "action": "tasks", "title": title,
                        "plan_id": plan["id"] if plan else None, "place": place["name"], "place_key": run.place_key,
                        "conversation": job.inc.conversation_id, "items": items, "warnings": warnings,
-                       "approver": approver, "approver_name": approver_name, "call_id": call_id}
+                       "approver": approver, "approver_name": approver_name, "call_id": call_id,
+                       # the new plan's owner stays the asker, whoever approves (Step 10)
+                       "owner": plan["owner"] if plan else job.inc.asker_id,
+                       "owner_name": plan["owner_name"] if plan else job.inc.asker_name,
+                       **approvers_of(who, approver)}
         job.waiting_call = call_id
         rs.audit(conn, job.run_id, "gate", tool="propose_tasks", note=f"needs approval: {len(items)} tasks")
         raise Halt("approval")
@@ -280,8 +296,9 @@ class PlanCards:
         conn, lim = self.conn, self._plans_limits()
         run_row = rs.get(conn, card["run_id"]) or {}
         approver, approver_name = card["done_by"], card["done_name"]
+        owner, owner_name = d.get("owner") or approver, d.get("owner_name") or approver_name
         pid = d.get("plan_id") or ps.new_plan(conn, title=d["title"], place_key=d["place_key"],
-                                              conversation=d["conversation"], owner=approver, owner_name=approver_name,
+                                              conversation=d["conversation"], owner=owner, owner_name=owner_name,
                                               service_url=run_row.get("service_url") or "",
                                               bot_id=run_row.get("bot_id") or "")
         now = self._now().astimezone(self.knowledge.tz)
@@ -289,7 +306,7 @@ class PlanCards:
             .isoformat(timespec="seconds")
         ids = []
         for i in d["items"]:
-            sure = not i["owner"] or i["owner"] == approver or i["offered"]
+            sure = not i["owner"] or i["owner"] in (approver, owner) or i["offered"]
             ids.append(ps.add_task(conn, plan_id=pid, title=i["title"], owner=i["owner"], owner_name=i["owner_name"],
                                    due=i["due"], confirmed=sure, confirm_by=None if sure else confirm_by,
                                    offered=i["offered"], source_message=i["source_message"], source_quote=i["quote"]))
@@ -613,16 +630,18 @@ class PlanCards:
                 await self._new_owner(t["id"])
             rs.audit(conn, job.run_id, "act", tool="update_task", note=change_text)
             return f"Changed: {change_text}. The plan card shows it. Say so in one line."
-        if job.situation is None or p["owner"] not in job.situation.audience:
-            raise tools.ToolError(f"Only {t['owner_name'] or 'the owner'} or {p['owner_name']} (the plan's owner) "
-                                  "can change this; ask them, or ask me where they can approve it.")
         if job.pending is not None:
             raise tools.ToolError("Another action is already waiting for approval. Do one action at a time.")
+        who = await self.who_approves(job, "tasks", [(p["owner"], p["owner_name"])], p["place_key"])   # setup page
+        if self.limits.get().approvals.tasks == "asker" and \
+                (job.situation is None or p["owner"] not in job.situation.audience):
+            raise tools.ToolError(f"Only {t['owner_name'] or 'the owner'} or {p['owner_name']} (the plan's owner) "
+                                  "can change this; ask them, or ask me where they can approve it.")
         place = kn.place(conn, p["place_key"]) or {"name": "here"}
         job.pending = {"card_kind": "task_approval", "action": "update", "title": p["title"], "place": place["name"],
                        "place_key": p["place_key"], "task_id": t["id"], "rev": t["rev"], "changes": changes,
                        "change_text": change_text, "items": [], "warnings": [], "approver": p["owner"],
-                       "approver_name": p["owner_name"], "call_id": call_id}
+                       "approver_name": p["owner_name"], "call_id": call_id, **approvers_of(who, p["owner"])}
         job.waiting_call = call_id
         rs.audit(conn, job.run_id, "gate", tool="update_task", note=f"needs {p['owner_name']}'s approval")
         raise Halt("approval")
@@ -776,5 +795,6 @@ class PlanCards:
             return
         resume = with_result(saved, saved.get("waiting_call") or card["data"].get("call_id", ""), result)
         inc = Incoming(**rs.incoming(self.conn, run_id))
+        out = self._run_out(card, out, inc)                   # a lead may have clicked in their own chat with Max
         self._start(self._locked(inc.conversation_id, self._run(run_id, inc, out, saved.get("test", False),
                                                                 resume=resume, card=None)), run_id)

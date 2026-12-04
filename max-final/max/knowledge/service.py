@@ -28,6 +28,7 @@ from max.knowledge.search import search
 from max.knowledge.sync import Sync
 from max.store import connect
 from max.store import knowledge as kn
+from max.store import setup as ss
 
 log = logging.getLogger("max.knowledge")
 
@@ -46,6 +47,8 @@ class Knowledge:
         self.sync = Sync(self, notify_url)
         self.names: dict[str, str] = {}      # AAD id -> display name, as Teams gave them with the members
         self._directory: tuple[float, list[dict]] | None = None
+        self.tenant_id = getattr(settings, "tenant_id", "") or ""   # people of another tenant are guests (Step 10)
+        self._settings_events: list[asyncio.Event] = []
         if getattr(settings, "client_id", ""):  # real Teams: Max's app id is his registration's client id
             kn.add_own_app(self.conn, settings.client_id)
 
@@ -79,7 +82,8 @@ class Knowledge:
             try:
                 lim = self.limits.get().knowledge
                 self.state["read"] = await read.read_all(self.graph, self.conn, self.files_dir,
-                                                         window_days=lim.history_window_days)
+                                                         window_days=lim.history_window_days,
+                                                         window_for=self.window_for)
                 await self._refresh(lim)
                 self.state.update(state="ready", error=None, last_update=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                   seconds=round(time.monotonic() - t0, 1))
@@ -141,8 +145,53 @@ class Knowledge:
         p = kn.place(self.conn, place_key) if place_key else None
         if p is None or p["kind"] != "channel":
             return []
-        return [m["userId"] async for m in self.graph.all(path("teams", p["team_id"], "members"))
-                if m.get("userId") and "owner" in (m.get("roles") or [])]
+        return await self.owners_of_team(p["team_id"])
+
+    async def owners_of_team(self, team_id: str) -> list[str]:
+        """A team's owners by its Graph id. Guests (role "guest", or another tenant) are never counted, even if made
+        owner (Step 10). Raises if Teams can't say (never "nobody" by mistake)."""
+        out = []
+        async for m in self.graph.all(path("teams", team_id, "members")):
+            roles = m.get("roles") or []
+            outside = self.tenant_id and m.get("tenantId") and m["tenantId"] != self.tenant_id
+            if m.get("userId") and "owner" in roles and "guest" not in roles and not outside:
+                out.append(m["userId"])
+                self.names.setdefault(m["userId"], m.get("displayName", ""))
+        return out
+
+    # ---------------------------------------------------------------- Step 10: the setup page's place settings
+    def settings_event(self) -> asyncio.Event:
+        """An event set whenever the setup page saved something (each waiting loop has its own)."""
+        e = asyncio.Event()
+        self._settings_events.append(e)
+        return e
+
+    def settings_changed(self) -> None:
+        """The setup page saved: the nightly check and the nightly learning work out their times again at once."""
+        for e in self._settings_events:
+            e.set()
+
+    def window_for(self, place_key: str) -> int | None:
+        """A place's reading window in days (its own from the setup page, else the default); None = turned off."""
+        s = ss.place_setting(self.conn, place_key)
+        if s is not None and not s["reading_on"]:
+            return None
+        return (s or {}).get("history_days") or self.limits.get().knowledge.history_window_days
+
+    def reading_now(self) -> datetime:
+        """The time reading windows count back from (tests pin it)."""
+        return datetime.now(timezone.utc)
+
+    async def read_place(self, place_key: str, days: int, locked: bool = False) -> dict:
+        """One place read back to `days` (turned on again, or a longer history), then the index. One at a time with
+        the other reads (locked=True: the caller holds self.lock)."""
+        if not locked:
+            async with self.lock:
+                return await self.read_place(place_key, days, locked=True)
+        report = await read.read_place(self.graph, self.conn, self.files_dir, place_key, window_days=days,
+                                       now=self.reading_now())
+        await self._refresh(self.limits.get().knowledge)
+        return report
 
     async def live_members(self, place_key: str) -> list[str]:
         """Who is in a place NOW, asked from Teams (not Max's copy). Max's copy is updated when it changed."""

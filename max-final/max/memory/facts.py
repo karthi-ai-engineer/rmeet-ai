@@ -272,8 +272,9 @@ class FactsMemory:
             cap = self.limits.get().memory.learn_max_usd_per_night
             roster = await self.roster()
             forgotten = mem.forgotten_messages(self.conn)
+            off = kn.off_places(self.conn)           # turned off on the setup page: never learned from
             for p in kn.places(self.conn):
-                if places is not None and p["key"] not in places:
+                if (places is not None and p["key"] not in places) or p["key"] in off:
                     continue
                 if cap and report["cost_usd"] >= cap:
                     report["stopped"] = "learn_max_usd_per_night reached: the rest goes on next time"
@@ -587,8 +588,13 @@ class FactsMemory:
         if forgotten is None:
             forgotten = cache["forgotten"] = mem.forgotten_messages(self.conn)
         known = cache.setdefault("places", {})
+        off = cache.setdefault("off", None)
+        if off is None:
+            off = cache["off"] = kn.off_places(self.conn)
         out = []
         for s in mem.sources(self.conn, fact_id):
+            if s["place_key"] in off:                  # a place turned off on the setup page counts for nothing
+                continue
             if not self._alive(s, forgotten):
                 continue
             if s["message_key"].startswith("correction:"):
@@ -710,9 +716,15 @@ class FactsMemory:
         """Every night at [memory] learn_facts_at (team time): learn, then the housekeeping (forgetting rules). Each
         runs even if the other failed."""
         from max.knowledge.sync import seconds_until
+        changed = self.knowledge.settings_event() if hasattr(self.knowledge, "settings_event") else asyncio.Event()
         while True:
-            at = self.limits.get().memory.learn_facts_at
-            await asyncio.sleep(seconds_until(at, datetime.now(self.knowledge.tz)))
+            at = self.limits.get().memory.learn_facts_at      # time and zone read again every round (Step 10)
+            changed.clear()
+            try:
+                await asyncio.wait_for(changed.wait(), seconds_until(at, datetime.now(self.knowledge.tz)))
+                continue                                      # the setup page saved: work the time out again
+            except asyncio.TimeoutError:
+                pass
             try:
                 await self.learn()
             except Exception:

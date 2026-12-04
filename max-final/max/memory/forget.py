@@ -74,10 +74,13 @@ async def forget_message(knowledge, place_key: str, message_id: str, *, by: str 
     if item is not None:                                       # search: the thread / chat is rebuilt without it
         await knowledge.refresh_index(only={item})
     copies = scrub_copies(conn, place_key, message_id, text, lines)
-    log.info("forgot message %s (by %s): %d fact(s) gone, %d summary line(s) gone, %d other copies wiped", key,
-             by or "Teams", len(emptied), len(lines), copies)
+    from max.plans.decisions import remove_with_message      # Step 10: a decision said in it leaves the log too
+    decisions = remove_with_message(conn, place_key, message_id, "forgotten", by=by,
+                                    by_name=getattr(knowledge, "names", {}).get(by, "") if by else "Teams")
+    log.info("forgot message %s (by %s): %d fact(s) gone, %d summary line(s) gone, %d other copies wiped, "
+             "%d decision(s) removed", key, by or "Teams", len(emptied), len(lines), copies, len(decisions))
     return {"message": key, "facts_removed": len(emptied), "summary_lines": len(lines), "search_item": item,
-            "copies_wiped": copies}
+            "copies_wiped": copies, "decisions_removed": len(decisions)}
 
 
 def prune_threads(conn, place_key: str, message_id: str) -> list[str]:

@@ -400,7 +400,7 @@ class Briefs:
                 continue
             out = self.answers.out_to({"service_url": self._service_url(), "bot_id": ""}, b["chat_id"])
             try:
-                await out.update(b["message_id"], card_activity(self.view(card, now=now)))
+                await out.update(b["message_id"], self.answers._styled(card_activity(self.view(card, now=now))))
             except Exception as e:
                 log.warning("brief countdown edit failed (tried again next tick): %s", e)
                 continue

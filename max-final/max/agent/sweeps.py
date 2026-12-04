@@ -66,7 +66,10 @@ async def sweep(engine: Jobs, answers, now: datetime) -> str:
     today, day = now.astimezone(tz).date(), engine._day(now)
     work_days, per_task = lim.time.days, lim.messages.chases_per_task_per_day
     wanted: dict[str, list[tuple[dict, str]]] = {}
+    off = kn.off_places(conn)                           # a plan of a place turned off is hidden: not chased either
     for t in ps.open_tasks_with_dates(conn):
+        if t.get("plan_place_key") in off:
+            continue
         try:
             now_stage = ch.stage_of(t, today, work_days, lim.chases.owner_note_after_working_days,
                                     stale_after=lim.chases.stale_after_working_days)
@@ -181,10 +184,11 @@ async def weekly_digest(engine: Jobs, job: dict, due: Due) -> str:
 
 
 def _teams(conn) -> dict[str, list[dict]]:
-    """Each team's channels (the places a digest is about)."""
+    """Each team's channels (the places a digest is about). Channels turned off on the setup page: none of theirs."""
     out: dict[str, list[dict]] = {}
+    off = kn.off_places(conn)
     for p in kn.places(conn):
-        if p["kind"] == "channel" and p.get("team_id"):
+        if p["kind"] == "channel" and p.get("team_id") and p["key"] not in off:
             out.setdefault(p["team_id"], []).append(p)
     return out
 

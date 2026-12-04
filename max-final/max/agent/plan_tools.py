@@ -61,12 +61,18 @@ class DecisionArgs(BaseModel):
                                                          "decisions on the same topic: the id it replaces, or 0 for none")
 
 
+NOT_READING = ("I'm not reading this place (the team lead turned it off on the setup page), so I can't log "
+               "decisions or make plans here.")
+
+
 def check_decision(run: Run, args: DecisionArgs, places: set[str]) -> tuple[dict, list[dict]]:
     """(the message it was said in, active decisions on the same topic). Raises if it can't be logged."""
     ctx = _ctx(run)
     conn = run.knowledge.conn
     if not run.place_key:
         raise ToolError("I haven't read this conversation yet, so I can't log a decision from it.")
+    if run.place_key in kn.off_places(conn):           # Step 10: turned off on the setup page
+        raise ToolError(NOT_READING)
     msg = dec.said_in(conn, run.place_key, args.quote, ctx.incoming)
     if msg is None:
         raise ToolError("The quote must be the exact words of a person's message in this conversation. Quote them "

@@ -35,68 +35,129 @@ async def _members(graph: Graph, url: str) -> list[str]:
 
 
 async def _keep(conn, key: str, msg: dict) -> bool:
-    return put_raw(conn, "message", f"{key}#{msg['id']}", msg, deleted=bool(msg.get("deletedDateTime")))
+    deleted = bool(msg.get("deletedDateTime"))
+    if deleted:                     # really deleted in Teams: a decision said in it leaves the log (Step 10)
+        from max.plans.decisions import remove_with_message
+        remove_with_message(conn, key, msg["id"])
+    return put_raw(conn, "message", f"{key}#{msg['id']}", msg, deleted=deleted)
 
 
-async def read_all(graph: Graph, conn, files_dir: Path, *, window_days: int, now: datetime | None = None) -> dict:
-    horizon = (now or datetime.now(timezone.utc)) - timedelta(days=window_days)
+async def read_all(graph: Graph, conn, files_dir: Path, *, window_days: int, now: datetime | None = None,
+                   window_for=None) -> dict:
+    """window_for: place key -> its own reading window in days (the setup page), None = turned off (not read; Max
+    already forgot it). Without it: window_days for every place."""
+    now = now or datetime.now(timezone.utc)
     report = {"places": 0, "messages": 0, "files": 0, "file_versions": 0, "skipped_old": 0, "vanished": 0}
     seen: set[str] = set()          # every message Teams lists now (to find what vanished)
     files_seen: set[str] = set()
+    skipped: set[str] = set()       # places turned off: their copy isn't compared (it is already forgotten)
+
+    def horizon_of(key: str):
+        days = window_for(key) if window_for is not None else window_days
+        if days is None:
+            skipped.add(key)
+            return None
+        return now - timedelta(days=days)
 
     # ---- teams and their channels
     async for team in graph.all("/teams"):
         tid = team["id"]
         async for ch in graph.all(path("teams", tid, "channels")):
-            cid, key = ch["id"], f"channel:{tid}/{ch['id']}"
-            kn.upsert_place(conn, key=key, kind="channel", team_id=tid, graph_id=cid,
-                            # a shared channel has its own members like a private one: never the whole team's
-                            name=f"{team['displayName']} > {ch['displayName']}",
-                            private=ch.get("membershipType") in ("private", "shared"),
-                            members=await _members(graph, path("teams", tid, "channels", cid, "members")))
+            key = await _channel_place(graph, conn, tid, team["displayName"], ch)
             report["places"] += 1
-            async for root in graph.all(path("teams", tid, "channels", cid, "messages") + "?$top=50"):
-                replies = [r async for r in graph.all(path("teams", tid, "channels", cid, "messages", root["id"], "replies") + "?$top=50")]
-                if _latest(root, *replies) < horizon:
-                    report["skipped_old"] += 1 + len(replies)
-                    continue
-                for m in [root, *replies]:
-                    seen.add(f"{key}#{m['id']}")
-                    report["messages"] += await _keep(conn, key, m)
-            await _read_files(graph, conn, files_dir, tid, cid, key, horizon, report, files_seen)
+            horizon = horizon_of(key)
+            if horizon is not None:
+                await _channel_content(graph, conn, files_dir, tid, ch["id"], key, horizon, report, seen, files_seen)
 
     # ---- chats Max is in
     async for chat in graph.all("/chats"):
-        key = f"chat:{chat['id']}"
-        members = [m async for m in graph.all(path("chats", chat["id"], "members"))]
-        name = chat.get("topic") or "Chat: " + ", ".join(sorted(m["displayName"] for m in members))
-        kn.upsert_place(conn, key=key, kind="chat", graph_id=chat["id"], name=name,
-                        members=[m["userId"] for m in members if m.get("userId")])
+        key = await _chat_place(graph, conn, chat)
         report["places"] += 1
-        async for m in graph.all(path("chats", chat["id"], "messages") + "?$top=50"):
-            if _latest(m) < horizon:
-                report["skipped_old"] += 1
-                continue
-            seen.add(f"{key}#{m['id']}")
-            report["messages"] += await _keep(conn, key, m)
-    report["vanished"] = _forget_vanished(conn, seen, files_seen)
+        horizon = horizon_of(key)
+        if horizon is not None:
+            await _chat_content(graph, conn, chat["id"], key, horizon, report, seen)
+    report["vanished"] = _forget_vanished(conn, seen, files_seen, skipped)
     log.info("read: %s", report)
     return report
 
 
-def _forget_vanished(conn, seen: set[str], files_seen: set[str]) -> int:
+async def read_place(graph: Graph, conn, files_dir: Path, place_key: str, *, window_days: int,
+                     now: datetime | None = None) -> dict:
+    """Step 10: only one place, back to `window_days` (a place turned on again, or a longer history). Nothing else is
+    compared (that is the nightly check's job)."""
+    now = now or datetime.now(timezone.utc)
+    horizon = now - timedelta(days=window_days)
+    report = {"places": 1, "messages": 0, "files": 0, "file_versions": 0, "skipped_old": 0, "vanished": 0}
+    p = kn.place(conn, place_key)
+    if p is None:
+        return {**report, "places": 0}
+    if p["kind"] == "channel":
+        await _channel_content(graph, conn, files_dir, p["team_id"], p["graph_id"], place_key, horizon, report, set(),
+                               set())
+    else:
+        await _chat_content(graph, conn, p["graph_id"], place_key, horizon, report, set())
+    log.info("read %s back to %d days: %s", p["name"], window_days, report)
+    return report
+
+
+async def _channel_place(graph: Graph, conn, tid: str, team_name: str, ch: dict) -> str:
+    cid, key = ch["id"], f"channel:{tid}/{ch['id']}"
+    kn.upsert_place(conn, key=key, kind="channel", team_id=tid, graph_id=cid,
+                    # a shared channel has its own members like a private one: never the whole team's
+                    name=f"{team_name} > {ch['displayName']}",
+                    private=ch.get("membershipType") in ("private", "shared"),
+                    members=await _members(graph, path("teams", tid, "channels", cid, "members")))
+    return key
+
+
+async def _channel_content(graph: Graph, conn, files_dir: Path, tid: str, cid: str, key: str, horizon: datetime,
+                           report: dict, seen: set[str], files_seen: set[str]) -> None:
+    async for root in graph.all(path("teams", tid, "channels", cid, "messages") + "?$top=50"):
+        replies = [r async for r in graph.all(path("teams", tid, "channels", cid, "messages", root["id"], "replies") + "?$top=50")]
+        if _latest(root, *replies) < horizon:
+            report["skipped_old"] += 1 + len(replies)
+            continue
+        for m in [root, *replies]:
+            seen.add(f"{key}#{m['id']}")
+            report["messages"] += await _keep(conn, key, m)
+    await _read_files(graph, conn, files_dir, tid, cid, key, horizon, report, files_seen)
+
+
+async def _chat_place(graph: Graph, conn, chat: dict) -> str:
+    key = f"chat:{chat['id']}"
+    members = [m async for m in graph.all(path("chats", chat["id"], "members"))]
+    name = chat.get("topic") or "Chat: " + ", ".join(sorted(m["displayName"] for m in members))
+    kn.upsert_place(conn, key=key, kind="chat", graph_id=chat["id"], name=name,
+                    members=[m["userId"] for m in members if m.get("userId")], chat_type=chat.get("chatType") or "")
+    return key
+
+
+async def _chat_content(graph: Graph, conn, chat_id: str, key: str, horizon: datetime, report: dict,
+                        seen: set[str]) -> None:
+    async for m in graph.all(path("chats", chat_id, "messages") + "?$top=50"):
+        if _latest(m) < horizon:
+            report["skipped_old"] += 1
+            continue
+        seen.add(f"{key}#{m['id']}")
+        report["messages"] += await _keep(conn, key, m)
+
+
+def _forget_vanished(conn, seen: set[str], files_seen: set[str], skipped: set[str] = frozenset()) -> int:
     """What Max has but Teams no longer lists (removed, or now older than the window) leaves Max's copy too:
-    messages get a 'deleted' version in raw, files stop being current. Returns how many."""
+    messages get a 'deleted' version in raw, files stop being current. Places turned off are left alone (already
+    forgotten). Returns how many."""
     gone = 0
     stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     for row in latest_all(conn, "message"):
+        if row["item_id"].rsplit("#", 1)[0] in skipped:
+            continue
         if row["item_id"] not in seen and not row["deleted"]:
             put_raw(conn, "message", row["item_id"], {**row["payload"], "deletedDateTime": stamp,
                                                        "body": {"contentType": "html", "content": ""}},
                     source="vanished", deleted=True)
             gone += 1
     for f in kn.current_files(conn):
-        if f["item_id"] not in files_seen:
+        if f["item_id"] not in files_seen and f["place_key"] not in skipped:
             kn.forget_file(conn, f["item_id"])
             gone += 1
     return gone
