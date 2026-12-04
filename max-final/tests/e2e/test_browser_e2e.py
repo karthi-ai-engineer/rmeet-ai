@@ -46,6 +46,8 @@ def test_post_survives_reload_and_reset_clears_it(browser, sim):
     expect(saved).to_be_visible()
     page.reload()
     expect(saved).to_be_visible()
+    # the button's reset rebuilds the world for real here (other tests' resets restore the simulator's saved copy)
+    page.route("**/api/reset", lambda route: route.continue_(url=route.request.url + "?fresh=1"))
     page.get_by_test_id("reset-world").click()
     expect(saved).to_have_count(0, timeout=RESET_S * 1000)
     page.close()

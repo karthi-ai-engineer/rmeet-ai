@@ -75,5 +75,5 @@ def test_reset_means_catch_up(ready):
     httpx.post(f"{ready}/api/messages", json={"as": "prince", "kind": "channel", "where": "pp-models",
                                               "text": "Temporary yak note"})
     assert wait_until(lambda: "yak" in search(ready, "yak note", "prince"))
-    httpx.post(f"{ready}/api/reset", json={}, timeout=RESET_S).raise_for_status()   # "missed" -> catch-up
+    httpx.post(f"{ready}/api/reset?fresh=1", json={}, timeout=RESET_S).raise_for_status()   # "missed" -> catch-up
     assert wait_until(lambda: "yak" not in search(ready, "yak note", "prince"), 120)

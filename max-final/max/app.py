@@ -443,7 +443,7 @@ def main() -> None:
     except ConfigError as e:
         raise SystemExit(str(e))
     secrets = [settings.client_secret.get_secret_value()] if settings.client_secret else []
-    setup_logging("max", ROOT / "data", secrets=secrets)
+    setup_logging("max", data_dir(), secrets=secrets)     # data/logs, or MAX_DATA_DIR/logs (tests: never the real one)
     logging.getLogger("microsoft_teams").setLevel(logging.ERROR)  # hides the SDK's expected warnings in sim mode
     log.info("Max starting (%s mode) on %s:%s", settings.teams_mode, settings.bot_host, settings.bot_port)
     asyncio.run(serve(settings))

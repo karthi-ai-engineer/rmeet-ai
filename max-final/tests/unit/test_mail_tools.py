@@ -20,6 +20,7 @@ from max.store import mail as ms
 from teams_sim.cloud import store as sim_store
 from teams_sim.cloud.bot_connector import guid
 from teams_sim.server import create_app
+from tests import world_copy
 
 ID = lambda p: guid("user", p)  # noqa: E731
 
@@ -83,7 +84,7 @@ def mailworld(tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("TEAMS_SIM_TODAY", "2026-11-27")
         mp.setenv("LIMITS_FILE", str(tmp / "limits.toml"))
-        sim = create_app(db_path=tmp / "sim.db", bot_url=None)
+        sim = create_app(db_path=world_copy.copy_sim(tmp / "sim.db"), bot_url=None)   # the start set, copied
         settings = load_teams_settings(_env_file=None, teams_mode="sim")
         k = Knowledge(settings, tmp / "max", LimitsStore(), transport=httpx.ASGITransport(app=sim))
         k.graph.base = "http://sim/graph/v1.0"

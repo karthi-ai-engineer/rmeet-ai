@@ -7,26 +7,20 @@ import json
 import re
 import uuid
 
-import httpx
 import pytest
-from docx import Document
-from pypdf import PdfReader
 
 from limits import LimitsStore
 from max.agent import checks, runner, service, tools
 from max.agent.intake import Incoming
 from max.agent.service import Answers
-from max.config import load_teams_settings
-from max.knowledge import extract
 from max.knowledge.pieces import plain_text
-from max.knowledge.service import Knowledge
 from max.llm import LLM, BackendError, Result, ToolCall
 from max.store import knowledge as kn
 from max.store import cards as cs
 from max.store import memory as mem
 from max.store import runs as rs
 from teams_sim.cloud.bot_connector import guid
-from teams_sim.server import create_app
+from tests import world_copy
 
 ID = lambda p: guid("user", p)  # noqa: E731
 
@@ -35,25 +29,15 @@ ID = lambda p: guid("user", p)  # noqa: E731
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
+    """The simulated world after Max's first full read: a copy of master A (tests/world_copy.py), made once a day."""
     tmp = tmp_path_factory.mktemp("agent")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("TEAMS_SIM_TODAY", "2026-11-27")
         mp.setenv("LIMITS_FILE", str(tmp / "limits.toml"))
-        mp.setattr(extract, "read_docx", lambda p: [
-            {"title": "text", "where": {"section": ""}, "text": "\n".join(x.text for x in Document(p).paragraphs)}])
-
-        async def pdf(p, name, see):
-            pages = [pg.extract_text() or "" for pg in PdfReader(p).pages]
-            return [{"title": f"page {n}", "where": {"page": n}, "text": t} for n, t in enumerate(pages, 1) if t.strip()], "ok", "", 0
-        mp.setattr(extract, "read_pdf", pdf)
-        sim = create_app(db_path=tmp / "sim.db", bot_url=None)
-        settings = load_teams_settings(_env_file=None, teams_mode="sim")
-        k = Knowledge(settings, tmp / "max", LimitsStore(), transport=httpx.ASGITransport(app=sim))
-        k.graph.base = "http://sim/graph/v1.0"
-        loop = asyncio.new_event_loop()
-        loop.run_until_complete(k.update())
-        yield {"sim": sim, "k": k, "loop": loop}
-        loop.close()
+        world_copy.quick_readers(mp)
+        w = world_copy.open_a(tmp)
+        yield w
+        w["loop"].close()
 
 
 def place(k, name):

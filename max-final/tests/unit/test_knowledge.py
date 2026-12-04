@@ -5,19 +5,15 @@ import asyncio
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-import httpx
 import pytest
-from docx import Document
-from pypdf import PdfReader
 
-from max.graph.client import Graph
-from max.knowledge import extract, index, read
+from max.knowledge import index, read
 from max.knowledge.search import fts_query, search
 from max.store import connect
 from max.store import knowledge as kn
 from teams_sim.cloud import store as sim_store
 from teams_sim.cloud.bot_connector import guid
-from teams_sim.server import create_app
+from tests import world_copy
 
 TOKYO = ZoneInfo("Asia/Tokyo")
 KEYWORD_FLOOR = 0.70  # measured 72% on 30 Nov 2026 with the strict scorer (keyword only, quick readers, no AI vision:
@@ -33,27 +29,15 @@ def user(pid):
 @pytest.fixture
 def quick_readers(monkeypatch):
     """Word and PDF read with python-docx / pypdf (fast); the real Docling runs are tested in tests/e2e."""
-    monkeypatch.setattr(extract, "read_docx", lambda p: [
-        {"title": "text", "where": {"section": ""}, "text": "\n".join(x.text for x in Document(p).paragraphs)}])
-
-    async def pdf(p, name, see):
-        pages = [pg.extract_text() or "" for pg in PdfReader(p).pages]
-        return [{"title": f"page {n}", "where": {"page": n}, "text": t} for n, t in enumerate(pages, 1) if t.strip()], "ok", "", 0
-    monkeypatch.setattr(extract, "read_pdf", pdf)
+    world_copy.quick_readers(monkeypatch)
 
 
 @pytest.fixture
 def world(tmp_path, quick_readers):
-    sim = create_app(db_path=tmp_path / "sim.db", bot_url=None)
-    graph = Graph("http://sim/graph/v1.0", transport=httpx.ASGITransport(app=sim))
-    conn = connect(tmp_path / "max.db")
-
-    async def build():
-        r = await read.read_all(graph, conn, tmp_path / "files", window_days=30, now=NOW)
-        return r, await index.refresh(conn, tz=TOKYO, gap_min=45)
-
-    report, built = asyncio.run(build())
-    return {"sim": sim, "graph": graph, "conn": conn, "report": report, "built": built, "tmp": tmp_path}
+    """The first read (window 30 days at NOW, gap_min=45) with its report: a copy of master B (tests/world_copy.py,
+    read the same way, made once a day), so every test still gets its own fresh, fully read world."""
+    assert datetime.fromisoformat(world_copy.B_NOW) == NOW
+    return world_copy.open_b(tmp_path)
 
 
 def find(w, question, pid):

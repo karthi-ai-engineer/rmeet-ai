@@ -7,28 +7,20 @@ import time
 
 import httpx
 import pytest
-from docx import Document
 from fastapi.testclient import TestClient
-from pypdf import PdfReader
 
 from limits import LimitsStore
 from max.app import build_app
 from max.config import load_teams_settings
-from max.knowledge import extract
 from max.knowledge.service import Knowledge
 from teams_sim.cloud import notify
 from teams_sim.cloud.bot_connector import guid
 from teams_sim.server import create_app
+from tests import world_copy
 
 
 def _quick_readers(monkeypatch):
-    monkeypatch.setattr(extract, "read_docx", lambda p: [
-        {"title": "text", "where": {"section": ""}, "text": "\n".join(x.text for x in Document(p).paragraphs)}])
-
-    async def pdf(p, name, see):
-        pages = [pg.extract_text() or "" for pg in PdfReader(p).pages]
-        return [{"title": f"page {n}", "where": {"page": n}, "text": t} for n, t in enumerate(pages, 1) if t.strip()], "ok", "", 0
-    monkeypatch.setattr(extract, "read_pdf", pdf)
+    world_copy.quick_readers(monkeypatch)
 
 
 @pytest.fixture
@@ -38,26 +30,10 @@ def quick_readers(monkeypatch):
 
 @pytest.fixture(scope="session")
 def synced(tmp_path_factory, world_cache):
-    """Speed (Step 8): building the simulated world and Max's first full read takes ~20 s. It is done ONCE per test
-    run here; each test starts from a copy (both databases + Max's files), so every test still gets its own fresh,
-    fully read world."""
-    base = tmp_path_factory.mktemp("synced")
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("TEAMS_SIM_TODAY", "2026-11-27")
-        mp.setenv("WORLD_CACHE_DIR", str(world_cache))
-        mp.setenv("LIMITS_FILE", str(base / "limits.toml"))
-        mp.setenv("SIM_CLOCK_FILE", str(base / "sim_clock.json"))
-        _quick_readers(mp)
-        sim = create_app(db_path=base / "sim.db", bot_url=None)
-        k = Knowledge(load_teams_settings(_env_file=None, teams_mode="sim"), base / "max", LimitsStore(),
-                      transport=httpx.ASGITransport(app=sim), notify_url="http://max/graph/notify")
-        k.graph.base = "http://sim/graph/v1.0"
-        loop = asyncio.new_event_loop()
-        loop.run_until_complete(k.update())
-        loop.close()
-        k.conn.close()
-        sim.state.conn.close()
-    return base
+    """Speed (Step 8, test speed plan): building the simulated world and Max's first full read takes ~20 s. It is
+    master A (tests/world_copy.py, made once a day), copied here once per test process; each test starts from its own
+    copy of this (both databases + Max's files), so every test still gets its own fresh, fully read world."""
+    return world_copy.copy(world_copy.master_a(), tmp_path_factory.mktemp("synced"))
 
 
 @pytest.fixture

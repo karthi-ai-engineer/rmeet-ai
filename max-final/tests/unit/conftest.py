@@ -10,6 +10,24 @@ import pytest
 
 from ai_usage import Meter
 from max.llm import LLM, BackendError, Result
+from tests import sandbox, world_copy
+
+
+def pytest_configure(config):
+    """Before any fixture runs (module-scoped worlds included): every place a test could write is a test folder,
+    never the real data/ (world cache, clock, limits, AI usage, Max's data and logs, TEMP/TMP)."""
+    sandbox.use_test_folders("unit")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def remembered_ocr():
+    """OCR results remembered by the picture's content in data/test-cache/ocr/: a picture is read once by the real
+    engine, then never again (test_extract's own OCR tests swap in their own reader)."""
+    from max.knowledge import extract
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(extract, "ocr_picture", sandbox.remembered(extract.ocr_picture, sandbox.CACHE / "ocr"))
+        yield
 
 
 class FakeClock:
@@ -61,7 +79,7 @@ def own_limits_file(tmp_path, monkeypatch):
     """Tests never read or change the real data/limits.toml."""
     monkeypatch.setenv("LIMITS_FILE", str(tmp_path / "limits.toml"))
     monkeypatch.setenv("SIM_CLOCK_FILE", str(tmp_path / "sim_clock.json"))   # time travel never leaks between tests
-    monkeypatch.delenv("AI_USAGE_DIR", raising=False)
+    monkeypatch.setenv("AI_USAGE_DIR", str(tmp_path / "ai_usage"))          # never the real usage meter
 
 
 @pytest.fixture
@@ -86,8 +104,10 @@ def make_llm(clock, meter):
 
 
 @pytest.fixture(scope="session")
-def world_cache(tmp_path_factory):
-    return tmp_path_factory.mktemp("world_cache")
+def world_cache():
+    """The world's files for the pinned day, kept in data/test-cache/world_cache (made once, shared by every test
+    process: both databases store their absolute paths)."""
+    return world_copy.world_files()
 
 
 @pytest.fixture(autouse=True)

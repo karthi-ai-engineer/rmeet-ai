@@ -11,7 +11,7 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   POST /api/card-action                      {as, message_id, verb, data, trigger: manual|automatic}: a card button
                                              (or a card refreshing for this person) -> Max; returns Max's answer
   GET  /api/links?as=...&url=...             a Teams / SharePoint link (Max's citations) -> where it points
-  POST /api/reset                            back to the start set
+  POST /api/reset                            back to the start set (?fresh=1: always rebuilt from the world)
   GET  /api/clock | POST /api/clock          time travel: {to: hour|tomorrow_9|monday_9|back|before_meeting, as?}
                                              or {at: iso} (forward only)
   GET  /api/calendar?as=&from=&to=           the person's meetings (Calendar screen)
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -376,10 +377,25 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
             told = await bot_connector.send_and_wait(bot_url, event)
         return {"changed": changed, "max": told}
 
+    start_set: list[sqlite3.Connection] = []   # a pinned day's start set, saved after the first full reset
+
     @app.post("/api/reset")
-    async def reset():
+    async def reset(fresh: bool = False):
+        """Back to the start set. On a pinned day (TEAMS_SIM_TODAY: tests) the start set never changes, so it is
+        saved (SQLite online backup, in memory) after the first full reset and later resets restore it in place:
+        the same open database, no file swapped (a browser test resets before every test). ?fresh=1, or real
+        time (the start set slides with the clock), always rebuilds it from the world."""
         clock.set_offset(0)       # back to the real time
-        store.reset(conn)
+        if start_set and not fresh and os.environ.get("TEAMS_SIM_TODAY"):
+            start_set[0].backup(conn)
+        else:
+            store.reset(conn)
+            if os.environ.get("TEAMS_SIM_TODAY"):
+                saved = sqlite3.connect(":memory:", check_same_thread=False)
+                conn.backup(saved)
+                for old in start_set:
+                    old.close()
+                start_set[:] = [saved]
         await live.send_all({"type": "reset"})
         await notifier.missed()  # everything changed at once: subscribers catch up
         return {"ok": True}

@@ -37,5 +37,5 @@ def test_private_world_stays_private(browser, sim):
 def test_reset_brings_the_same_world_back(browser, sim):
     before = httpx.get(f"{sim}/api/channels/pp-models/threads", params={"as": "prince"}).json()
     httpx.post(f"{sim}/api/messages", json={"as": "prince", "kind": "channel", "where": "pp-models", "text": "temp"})
-    httpx.post(f"{sim}/api/reset", json={}, timeout=RESET_S).raise_for_status()
+    httpx.post(f"{sim}/api/reset?fresh=1", json={}, timeout=RESET_S).raise_for_status()   # rebuilt from the world
     assert httpx.get(f"{sim}/api/channels/pp-models/threads", params={"as": "prince"}).json() == before

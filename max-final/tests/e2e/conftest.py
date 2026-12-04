@@ -18,6 +18,13 @@ ROOT = Path(__file__).resolve().parents[2]
 RESET_S = 120          # rebuilding the world and telling Max can take a while on a busy PC (e2e 1 Dec 2026)
 
 
+def pytest_configure(config):
+    """Every temp file of this run (pytest's, Edge's profile, the two programs') goes to data/test-tmp/e2e/."""
+    from tests import sandbox
+
+    sandbox.use_test_folders("e2e")
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -85,7 +92,8 @@ def running(tmp_path_factory):
 
 @pytest.fixture
 def sim(running):
-    """A fresh start set for each test."""
+    """A fresh start set for each test: the first reset builds it from the world, later ones restore it (the
+    simulator keeps it; the day is pinned). Tests of the rebuild itself use /api/reset?fresh=1."""
     httpx.post(f"{running}/api/reset", json={}, timeout=RESET_S).raise_for_status()
     return running
 

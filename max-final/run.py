@@ -2,13 +2,16 @@
 One command for everything (standard library only, so it works before anything is installed).
 
   python run.py setup       create .venv and install requirements.txt (only when it changed)
-  python run.py test        all offline tests (free, no keys needed)
+  python run.py test        all offline tests (free, no keys needed): 4 test processes at low priority on 4 CPUs
+                            --workers N: N processes (1 = one process); one file or test: one process
+                            more arguments go to pytest, e.g. `python run.py test tests/unit/test_sync.py -x`
   python run.py check       live check with the real AI settings (costs a fraction of a cent)
   python run.py settings    show the AI provider, models and every limit in use (keys hidden)
   python run.py dashboard   AI usage dashboard on http://localhost:8600
   python run.py start       start the simulated Teams + Max in the background (builds the screens if needed)
   python run.py stop        stop them
-  python run.py e2e         end-to-end tests (starts its own copies on free ports; slower)
+  python run.py e2e         end-to-end tests (starts its own copies on free ports; slower; one process, low priority)
+                            e.g. `python run.py e2e tests/e2e/test_hello_e2e.py`
   python run.py world       check Thirdwave's simulated world for today (facts proven / pending / problems)
   python run.py world-write write the full world's everyday messages with the AI model (--plan: just show the plan)
   python run.py models      download the file-reading models once (Docling: layout, tables, OCR; ~730 MB)
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -38,6 +42,11 @@ VENV = ROOT / ".venv"
 PY = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 REQS = ROOT / "requirements.txt"
 STAMP = VENV / ".requirements.sha256"
+
+TEST_WORKERS = 4    # `run.py test` runs this many test processes (--workers N)
+TEST_CPUS = 4       # tests and quality runs use at most this many CPUs, at below-normal priority
+THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+               "VECLIB_MAXIMUM_THREADS")   # OCR, Docling (ONNX Runtime, PyTorch) and NumPy: one thread each
 
 
 def say(msg: str) -> None:
@@ -71,8 +80,77 @@ def setup() -> None:
         say("no .env yet: copy .env.example to .env and paste your AI key")
 
 
-def run_py(*args: str) -> int:
-    return subprocess.run([str(PY), *args], cwd=ROOT, env=child_env()).returncode
+def run_py(*args: str, env: dict | None = None) -> int:
+    return subprocess.run([str(PY), *args], cwd=ROOT, env={**child_env(), **(env or {})}).returncode
+
+
+# ---------------------------------------------------------------- tests: light on the PC
+
+def limit_this_process(cpus: int = TEST_CPUS) -> None:
+    """Tests share the PC with your own apps (a full run once froze the laptop): below-normal priority, at most
+    `cpus` CPUs (the last ones; Windows does most of its own work on the first), one thread per maths library.
+    Every child process (pytest workers, Edge, Max, the simulator) inherits all three."""
+    for name in THREAD_VARS:
+        os.environ[name] = "1"
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            me = ctypes.c_void_p(k32.GetCurrentProcess())
+            n = os.cpu_count() or 1
+            mask = sum(1 << i for i in range(max(0, n - cpus), n))
+            if not (k32.SetPriorityClass(me, 0x4000) and k32.SetProcessAffinityMask(me, ctypes.c_size_t(mask))):
+                raise OSError(f"Windows error {ctypes.get_last_error()}")    # 0x4000: BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(10)
+            if hasattr(os, "sched_setaffinity"):
+                os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[-cpus:]))
+    except (OSError, AttributeError) as e:
+        say(f"could not lower the tests' priority ({e}): they run at normal priority")
+
+
+def _is_target(arg: str) -> bool:
+    """A test file, folder or single test given on the command line (not an option or an option's value)."""
+    return not arg.startswith("-") and ("::" in arg or (ROOT / arg).exists())
+
+
+def pytest_args(kind: str, args: list[str]) -> list[str]:
+    """The pytest command for `run.py test` ("unit") or `run.py e2e` ("e2e"). Unit: -n 4 --dist loadfile (one test
+    file stays on one worker: its shared world is set up once, its tests keep their order); --workers N changes the
+    4, 1 = one process; a single file or test runs in one process. E2E: always one process. Other arguments go to
+    pytest as they are."""
+    rest, workers, i = [], TEST_WORKERS, 0
+    while i < len(args):
+        a = args[i]
+        if a == "--workers" or a.startswith("--workers="):
+            value = a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else "")
+            i += 1 if "=" in a else 2
+            if not value.isdigit() or int(value) < 1:
+                sys.exit(f"--workers needs a number of test processes (1 or more), not {value!r}")
+            workers = int(value)
+            continue
+        rest.append(a)
+        i += 1
+    targets = [a for a in rest if _is_target(a)]
+    if kind == "e2e":
+        return ["-m", "pytest", *([] if targets else ["tests/e2e"]), *rest]
+    single = len(targets) == 1 and ("::" in targets[0] or (ROOT / targets[0]).is_file())
+    own_n = any(a == "-n" or a.startswith(("-n=", "--numprocesses")) for a in rest)
+    split = [] if workers == 1 or single or own_n else ["-n", str(workers), "--dist", "loadfile"]
+    return ["-m", "pytest", *split, *rest]
+
+
+def run_tests(kind: str, args: list[str]) -> int:
+    """Unit or e2e tests. Their temp files (TEMP/TMP of every child) go to data/test-tmp/<kind>/, emptied first
+    (a file still locked is skipped); unit and e2e have their own, so one never wipes a running other."""
+    from tests.sandbox import tmp_for
+
+    tmp = tmp_for(kind)
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    return run_py(*pytest_args(kind, args), env={"TEMP": str(tmp), "TMP": str(tmp)})
 
 
 # ---------------------------------------------------------------- start / stop
@@ -186,12 +264,12 @@ def stop() -> int:
 
 def e2e() -> int:
     build_screens()  # the browser tests must test the current screens
-    return run_py("-m", "pytest", "tests/e2e")
+    return run_tests("e2e", sys.argv[2:])
 
 
 COMMANDS = {
     "setup": lambda: 0,
-    "test": lambda: run_py("-m", "pytest"),
+    "test": lambda: run_tests("unit", sys.argv[2:]),
     "check": lambda: run_py("-m", "max.llm.check"),
     "settings": lambda: run_py("-m", "max.config"),
     "dashboard": lambda: run_py("-m", "ai_usage.dashboard"),
@@ -219,6 +297,8 @@ def main() -> None:
         print(__doc__)
         sys.exit(0 if cmd in ("help", "-h", "--help") else 2)
     setup()
+    if cmd in ("test", "e2e") or cmd.endswith("-quality"):
+        limit_this_process()
     try:
         sys.exit(COMMANDS[cmd]())
     except KeyboardInterrupt:
