@@ -1,6 +1,6 @@
 // A channel's Files tab and Plans tab. Files: real files from the simulator server (ChannelFiles) or the
 // design mock-up on static data (FilesTab, showcase mode). Plans: Max's plans (ChannelPlans, List view, read-only)
-// or the mock-up with Board and Timeline (PlansTab, showcase mode).
+// and the channel's decisions (a wrong one can be removed), or the mock-up with Board and Timeline (PlansTab, showcase mode).
 import { useEffect, useState, type JSX } from "react";
 import {
   Avatar,
@@ -8,6 +8,7 @@ import {
   Button,
   Link,
   ProgressBar,
+  Spinner,
   Tab,
   TabList,
   Table,
@@ -30,6 +31,7 @@ import {
   TextBulletListLtr20Regular,
   ChevronDown16Regular,
   ChevronRight16Regular,
+  Delete16Regular,
   Dismiss20Regular,
   Document24Regular,
   DocumentPdf24Regular,
@@ -41,7 +43,7 @@ import {
 } from "@fluentui/react-icons";
 import { PEOPLE, type PersonId } from "./mock";
 import { MaxAvatar, personName } from "./ui";
-import { api, fileSize, fileTime, type ApiFile, type ApiPlan } from "./api";
+import { ApiError, api, fileSize, fileTime, problemText, type ApiDecision, type ApiFile, type ApiPlan } from "./api";
 
 const useStyles = makeStyles({
   page: { flex: 1, display: "flex", minHeight: 0 },
@@ -88,6 +90,19 @@ const useStyles = makeStyles({
   progress: { width: "160px" },
   late: { color: tokens.colorPaletteRedForeground1, fontWeight: tokens.fontWeightSemibold },
   blockedNote: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
+  // decisions
+  decision: {
+    display: "flex", alignItems: "center", gap: "12px", padding: "12px 16px", borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
+    ":last-child": { borderBottom: "none" },
+  },
+  decisionMain: { flex: 1, minWidth: 0 },
+  decisionReplaced: { color: tokens.colorNeutralForeground3 },
+  confirm: {
+    display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", padding: "6px 10px", borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground3,
+    animationName: { from: { opacity: 0 }, to: { opacity: 1 } }, animationDuration: tokens.durationFast,
+    "@media (prefers-reduced-motion: reduce)": { animationName: "none" },
+  },
 });
 
 // ------------------------------------------------------------------ Files
@@ -613,17 +628,74 @@ function RealPlan({ plan, me, filter }: { plan: ApiPlan; me: string; filter: str
   );
 }
 
+// ---- decisions (Step 10): the channel's decision log; the team lead, the channel's owners, who logged it and who
+// made it may remove a wrong one (Max checks; the page only shows the button when Max says `can_remove`).
+function DecisionRow({ d, me, channel, onRemoved }: { d: ApiDecision; me: string; channel: string; onRemoved: (note: string) => void }) {
+  const s = useStyles();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      const r = await api.removeDecision(me, d.id, channel);
+      onRemoved(r.restored ? "Decision removed. The decision it replaced counts again." : "Decision removed.");
+    } catch (e) {
+      setAsking(false);
+      // gone already (409 / 404): say so above the list and show the list as it is now; else keep the row and say why
+      if (e instanceof ApiError && (e.status === 409 || e.status === 404)) onRemoved(problemText(e));
+      else setProblem(problemText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const replaced = d.state === "replaced";
+  return (
+    <div className={s.decision} data-testid="decision" data-id={d.id} data-state={d.state}>
+      <div className={s.decisionMain}>
+        <div className={replaced ? s.decisionReplaced : undefined}>
+          <Text weight="semibold">{d.what}</Text>
+          {replaced && <Badge appearance="tint" color="informative" size="small" style={{ marginLeft: 8 }}>replaced</Badge>}
+        </div>
+        <Text size={200} className={s.muted} block>
+          {d.topic && <>{d.topic} · </>}decided by {d.decided_by_name} · {d.day_text}
+          {d.logged_by_name && d.logged_by_name !== d.decided_by_name && <> · logged by {d.logged_by_name}</>}
+        </Text>
+        {problem && <Text size={200} className={s.late} block role="alert">{problem}</Text>}
+      </div>
+      {d.can_remove && !asking && (
+        <Button size="small" appearance="subtle" icon={<Delete16Regular />} data-testid="decision-remove"
+          aria-label={`Remove the decision: ${d.what}`} onClick={() => { setProblem(""); setAsking(true); }}>Remove</Button>
+      )}
+      {asking && (
+        <div className={s.confirm} role="group" aria-label="Confirm removal">
+          <Text size={200}>Remove this decision? People will no longer see it.</Text>
+          <Button size="small" appearance="primary" data-testid="confirm-remove" disabled={busy} onClick={remove}
+            icon={busy ? <Spinner size="extra-tiny" /> : undefined}>Remove</Button>
+          <Button size="small" data-testid="cancel-remove" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ChannelPlans({ me, channel, reload }: { me: string; channel: string; reload?: number }) {
   const s = useStyles();
   const [filter, setFilter] = useState("all");
   const [plans, setPlans] = useState<ApiPlan[] | null>(null);
+  const [decisions, setDecisions] = useState<ApiDecision[]>([]);
   const [error, setError] = useState("");
+  const [again, setAgain] = useState(0); // bump = load again (after a removal)
+  const [notice, setNotice] = useState("");
+  useEffect(() => setNotice(""), [me, channel]);
   useEffect(() => {
     let gone = false;
-    api.maxPlans(me, channel).then((r) => { if (!gone) { setPlans(r.plans); setError(""); } },
-      (e) => { if (!gone) { setPlans([]); setError(String(e?.message ?? e)); } });
+    api.maxPlans(me, channel).then((r) => { if (!gone) { setPlans(r.plans); setDecisions(r.decisions ?? []); setError(""); } },
+      (e) => { if (!gone) { setPlans([]); setDecisions([]); setError(String(e?.message ?? e)); } });
     return () => { gone = true; };
-  }, [me, channel, reload]);
+  }, [me, channel, reload, again]);
   return (
     <div className={s.page}>
       <div className={s.main}>
@@ -644,6 +716,24 @@ export function ChannelPlans({ me, channel, reload }: { me: string; channel: str
           <div className={s.empty}>No plans in this channel yet. Ask "@Max make a plan from this" in a thread.</div>
         )}
         {plans?.map((p) => <RealPlan key={p.id} plan={p} me={me} filter={filter} />)}
+        {(decisions.length > 0 || notice) && (
+          <section aria-labelledby="decisions-title" style={{ marginTop: 22 }}>
+            <div className={s.bar}>
+              <Text weight="semibold" id="decisions-title">Decisions</Text>
+              <Text size={200} className={s.muted}>{decisions.length} logged by Max</Text>
+            </div>
+            <div role="status" aria-live="polite">
+              {notice && <Text size={200} block className={s.muted} style={{ marginBottom: 8 }} data-testid="decision-notice">{notice}</Text>}
+            </div>
+            {decisions.length > 0 && (
+              <div className={s.card}>
+                {decisions.map((d) => (
+                  <DecisionRow key={d.id} d={d} me={me} channel={channel} onRemoved={(note) => { setNotice(note); setAgain((n) => n + 1); }} />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

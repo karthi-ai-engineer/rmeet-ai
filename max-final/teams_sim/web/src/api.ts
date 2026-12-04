@@ -126,7 +126,6 @@ export interface KnowledgeStatus {
 
 // ---------------------------------------------------------------- fetch helpers
 
-/** A failed call; `status` is the HTTP status (0 = the server could not be reached). */
 /** A plan in the Plans tab (Step 8), as Max keeps it. status "late" is worked out by Max from the due date. */
 export interface ApiPlanTask {
   id: number; title: string; owner: string; owner_id: string; due: string | null; due_text: string;
@@ -134,18 +133,93 @@ export interface ApiPlanTask {
 }
 export interface ApiPlan { id: number; title: string; owner: string; progress: string; updated: string; tasks: ApiPlanTask[] }
 
+/** A decision in a channel's Plans tab (Step 10): removed ones are never sent. */
+export interface ApiDecision {
+  id: number; what: string; topic: string; decided_by_name: string; logged_by_name: string;
+  decided_at: string; day_text: string; state: "active" | "replaced"; replaced_by: number | null; can_remove: boolean;
+}
+
+/** A failed call. `status` is the HTTP status (0 = the server could not be reached). The JSON error body is kept:
+ *  `error` = Max's sentence for people, `fields` = per-field problems (400), `body` = the whole body (409 carries `setup`). */
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  error: string | null;
+  fields: Record<string, string>;
+  body: Record<string, unknown> | null;
+  constructor(message: string, status: number, body: Record<string, unknown> | null = null) {
+    super(message);
+    this.status = status;
+    this.body = body;
+    this.error = typeof body?.error === "string" ? body.error : null;
+    this.fields = body?.fields && typeof body.fields === "object" ? body.fields as Record<string, string> : {};
+  }
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
   try { r = await fetch(path, init); } catch { throw new ApiError(`${init?.method ?? "GET"} ${path}: not reachable`, 0); }
-  if (!r.ok) throw new ApiError(`${init?.method ?? "GET"} ${path}: ${r.status}`, r.status);
+  if (!r.ok) {
+    let body: Record<string, unknown> | null = null;
+    try { const j = await r.json(); if (j && typeof j === "object" && !Array.isArray(j)) body = j; } catch { /* not JSON */ }
+    throw new ApiError(`${init?.method ?? "GET"} ${path}: ${r.status}`, r.status, body);
+  }
   return r.json() as Promise<T>;
 }
 const as = (me: string) => `as=${encodeURIComponent(me)}`;
+const postJson = <T,>(path: string, body: object) =>
+  call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/** What a person sees when a call failed: Max's own sentence if it sent one, else a plain fallback. */
+export function problemText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.error) return e.error;
+    if (e.status === 0 || e.status === 502 || e.status === 503) return "Max isn't reachable right now. Try again in a moment.";
+    return `Something went wrong (${e.status}). Try again.`;
+  }
+  return "Something went wrong. Try again.";
+}
+
+// ---------------- Max's setup page (Step 10): GET /api/max/setup, POST /api/max/setup/<screen>
+
+export type SetupScreen = "places" | "approvals" | "time" | "limits" | "style";
+export type Approver = "asker" | "lead" | "either";
+export interface ApiSetupPlace {
+  key: string; name: string; kind: "channel" | "private_channel" | "group_chat"; team: string | null;
+  reading: boolean; history_days: number; default_history_days: number;
+  state: "ready" | "reading" | "forgetting" | "off"; can_change: boolean;
+  changed_by: string | null; changed_at: string | null;
+}
+export type LimitValue = number | boolean | string | (string | number)[];
+export interface ApiLimit {
+  field: string; label: string; value: LimitValue; unit?: string | null;
+  kind: "number" | "int" | "bool" | "text" | "list";
+  min?: number | null; max?: number | null; step?: number | null; why?: string | null; section?: string;
+}
+export interface ApiSetupTime {
+  team_timezone: string; work_days: string[]; work_start: string; work_end: string; nightly_check_at: string;
+  digest: { on: boolean; day: string; time: string };
+}
+export interface ApiSetupApprovals {
+  post_elsewhere: Approver; tasks: Approver;
+  choices: { post_elsewhere: Approver[]; tasks: Approver[] };
+  fixed: { action: string; who: Approver; why: string }[];
+}
+export interface ApiSetup {
+  viewer: { id: string; name: string; role: "admin" | "owner" | "member" };
+  can_open: boolean;
+  home_team: { name: string | null; ok: boolean; problem: string | null } | null;
+  may_edit: Partial<Record<SetupScreen, boolean>>;
+  version: number;
+  problem: string | null;
+  places: ApiSetupPlace[];
+  history_choices: number[];
+  approvals: ApiSetupApprovals | null; // null: not for this viewer (team owners, chat members)
+  time: ApiSetupTime | null;
+  limits: { main: ApiLimit[]; all: ApiLimit[] } | null;
+  style: { emoji: boolean; follow_up_window_min: number } | null;
+}
+export interface ApiSetupSaved { ok: true; changed: { field: string; old: unknown; new: unknown }[]; note?: string | null; setup: ApiSetup }
+export interface ApiSetupChange { at: string; by_name: string; screen: string; what: string; old: unknown; new: unknown }
 
 export const api = {
   state: (me: string) => call<World>(`/api/state?${as(me)}`),
@@ -197,7 +271,17 @@ export const api = {
     call<KnowledgeSearch>(`/api/max/search?q=${encodeURIComponent(q)}&${as(me)}&top=${top}`),
   /** A channel's plans, from Max (the Plans tab, read-only): only for people in the channel. */
   maxPlans: (me: string, channel: string) =>
-    call<{ plans: ApiPlan[] }>(`/api/max/plans?channel=${encodeURIComponent(channel)}&${as(me)}`),
+    call<{ plans: ApiPlan[]; decisions?: ApiDecision[] }>(`/api/max/plans?channel=${encodeURIComponent(channel)}&${as(me)}`),
+  /** Remove a wrong decision (team lead, the channel's owners, who logged it, who made it). 409 = already removed. */
+  removeDecision: (me: string, id: number, channel: string) =>
+    postJson<{ ok: true; removed: number; restored: number | null }>(`/api/max/plans/decisions/${id}/remove`, { as: me, channel }),
+  /** Max's settings as this person may see and change them (everyone gets 200; `can_open` says if Setup shows). */
+  setup: (me: string) => call<ApiSetup>(`/api/max/setup?${as(me)}`),
+  /** Save one screen: only the changed fields, with the version the page loaded (409 = changed meanwhile). */
+  saveSetup: (me: string, screen: SetupScreen, version: number, changes: Record<string, unknown>) =>
+    postJson<ApiSetupSaved>(`/api/max/setup/${screen}`, { as: me, version, changes }),
+  /** Recent setup changes, newest first (only what this person may see). */
+  setupChanges: (me: string) => call<{ changes: ApiSetupChange[] }>(`/api/max/setup/changes?${as(me)}`),
 };
 
 // ---------------------------------------------------------------- live updates: one WebSocket per tab
