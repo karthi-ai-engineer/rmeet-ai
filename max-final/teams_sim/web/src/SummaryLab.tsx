@@ -106,7 +106,34 @@ const short = card([
   sub(FOOT, { spacing: "Medium" }),
 ], [{ type: "Action.ToggleVisibility", title: "Show details", targetElements: ["details"] }, open]);
 
+// 2 + 3 merged (Karthi, 4 Dec): colour header + icons, next steps as a who / what / by table
+const tableHead = (): Json => ({
+  type: "ColumnSet", spacing: "Small", columns: [
+    { type: "Column", width: 5, items: [sub("What", { weight: "Bolder" })] },
+    { type: "Column", width: 2, items: [sub("Who", { weight: "Bolder" })] },
+    { type: "Column", width: 2, items: [sub("By", { weight: "Bolder" })] },
+    { type: "Column", width: "44px", items: [sub("")] },
+  ],
+});
+const stepRow = ([w, o, d, t]: [string, string, string, string]): Json => ({
+  type: "ColumnSet", spacing: "Small", separator: true, columns: [
+    { type: "Column", width: 5, items: [T(w)] },
+    { type: "Column", width: 2, items: [o === "Owner not clear" ? T("not clear", { isSubtle: true }) : T(`**${o}**`)] },
+    { type: "Column", width: 2, items: [T(d || "-")] },
+    { type: "Column", width: "44px", items: [sub(at(t), { wrap: false, spacing: "None" })] },
+  ],
+});
+const merged = card([
+  { type: "Container", style: "accent", bleed: true, items: [T(`**${MEETING}**`, { size: "Medium" }), sub(WHEN)] },
+  T(RECAP, { spacing: "Medium" }),
+  section("✅", "Decided", DECISIONS.map(([d, t]) => iconRow(d, t))),
+  { type: "Container", spacing: "Medium", items: [T("📌  **Next steps**"), tableHead(), ...STEPS.map(stepRow)] },
+  section("❓", "Still open", OPEN_Q.map(([q, t]) => iconRow(q, t))),
+  sub("AI summary · times link to the transcript", { spacing: "Medium" }),
+], [open]);
+
 const FORMATS: { name: string; what: string; json: Json }[] = [
+  { name: "★ 2 + 3 merged (Karthi's pick)", what: "Colour header and icons; next steps as a who / what / by table.", json: merged },
   { name: "1 · Clean list", what: "Plain sections with bullets. Calm, nothing extra.", json: clean },
   { name: "2 · Colour header + icons", what: "A coloured title bar; ✅ decided, 📌 next steps, ❓ still open; times on the right.", json: icons },
   { name: "3 · Next steps as a table", what: "Like 1, but next steps in a who / what / by table.", json: table },

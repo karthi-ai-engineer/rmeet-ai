@@ -243,6 +243,19 @@ invited to the meeting; the answer goes to their **1:1 chat**; nothing is said i
 neutral). Not in this version: a separate "chat only" mode (decide after real use).
 
 ---------------------------------------------------------------------------------------------------------------------
+## Part 6: after the meeting (in progress, 4 Dec 2026)
+Research (our code + outside): products give a short recap + next steps; short summaries are more accurate (CJR,
+Aug 2025: ~200 words almost no invented facts, ~500 words missed half); people want links back to the transcript;
+tools that email everyone by default get complaints. Reuse: decisions log, task owner cards (OK / Change date / Not
+mine), jobs, forgetting. Missing: transcript store, notes maker, transcript lines as sources.
+- **Format AGREED (Karthi, 4 Dec): options 2 + 3 merged**: colour title bar, short recap, ✅ Decided, 📌 Next steps as
+  a what / who / by table ("not clear" when no owner was said), ❓ Still open; every item links to its transcript
+  moment; "AI summary" label. Fixed format (`max-summary-options.html`, first box).
+- **Where: the meeting chat, straight away** (Karthi, 4 Dec; no organizer review step first).
+- **Next extension after meetings work: 1:1 calls with Max** (Karthi, 4 Dec): the same call pipeline with two people;
+  audience = that person.
+
+---------------------------------------------------------------------------------------------------------------------
 ## Tests (named; for now only the main-flow ones and the quality tests, the rest with the real tenant)
 | Test | Covers |
 |---|---|
