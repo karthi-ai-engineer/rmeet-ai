@@ -1,7 +1,7 @@
 # Max Meeting: overview (separate module)
 
-**Status: ⏸️ PAUSED (Karthi, 26 Nov 2026): finish the chat Max first, then continue here (Part 1 proposed,
-Parts 2-7 open).**
+**Status: 💬 DISCUSSION RESUMED (Karthi, 4 Dec 2026): plan now, build after R1 (Step 11).** Part 0 added (what Max
+does in a meeting); Part 1 proposed; Parts 2-7 open.
 **Karthi (26 Nov 2026): Max Meeting is its own module and its own section of the plans**, because it has many parts
 and can grow into many more use cases later. It uses the same Max brain (knowledge, memory, tools, personality,
 cards) through a clear interface; meeting-specific work lives here. Files in this folder are numbered in reading order.
@@ -22,9 +22,18 @@ confirm (`../09-cards.md` Part 3).
 - Research verdict: the pipeline is right (all group-meeting products use it); speech-to-speech "audio AI" models are
   not suited to group meetings (one person, no transcript, one provider, ~10x cost).
 
+**Karthi, 4 Dec 2026:**
+- Max joins the Teams meeting and is there **when someone calls him by name**, like Alexa: interactive, not a
+  silent recorder.
+- A meeting is **shared**, so Max in a meeting is a team member for everyone, not anyone's personal assistant.
+- **Two sides:** Max in the **meeting chat** (text) and Max **in the call** (voice).
+- Plan first: how Max connects, what he can do, how it helps everyone, then the pipeline.
+- Same agent loop as the chat Max, with a "meeting mode" (`../r2-ideas.md` idea 4).
+
 ## Parts
 | # | Part | Status |
 |---|---|---|
+| 0 | What Max does in a meeting (shared, for everyone) | 🔄 Discussing |
 | 1 | How Max joins and hears the call | 🔄 Proposed |
 | 2 | Speech → text: which live transcription model, boundaries, hearing "Max" | ⬜ |
 | 3 | Understanding live: "was Max called?", meeting state, "what did I miss?" | ⬜ |
