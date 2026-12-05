@@ -117,13 +117,15 @@ def _when(m: dict) -> datetime:
     return datetime.fromisoformat(m["createdDateTime"].replace("Z", "+00:00"))
 
 
-def recent_messages(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_min: float) -> list[dict]:
+def recent_messages(conn, inc: Incoming, place_key: str | None, limit: int, tz, gap_min: float,
+                    audience=None) -> list[dict]:
     """The earlier messages of this conversation, oldest first, without the question itself: a channel thread's
     post and replies; in a chat, only the current conversation (a quiet gap of `gap_min` minutes ends one, as for
-    pieces), so an old, unrelated question doesn't steer a new one."""
+    pieces), so an old, unrelated question doesn't steer a new one. Never from before someone in the audience (none
+    known: the place's members) was added without the chat's history (Step 11)."""
     if not place_key or limit <= 0 or place_key in kn.off_places(conn):   # an off place: Max uses none of it
         return []
-    msgs = kn.messages_in(conn, place_key)
+    msgs = kn.messages_in(conn, place_key, since=kn.history_cutoff(conn, place_key, audience or None))
     if inc.conversation_type == "channel":
         root = inc.thread_root
         msgs = [m for m in msgs if root and (m["id"] == root or m.get("replyToId") == root)]
@@ -163,7 +165,7 @@ async def intake(inc: Incoming, knowledge, limits, *, task_type: str = "answer")
     place = kn.place(conn, key) if key else None
     audience = await audience_of(knowledge, inc, key)
     recent = recent_messages(conn, inc, key, limits.get().agent.conversation_messages, knowledge.tz,
-                             limits.get().knowledge.chat_gap_min)
+                             limits.get().knowledge.chat_gap_min, audience=audience)
     speakers = list(dict.fromkeys(((m.get("from") or {}).get("user") or {}).get("id") for m in reversed(recent)))
     return Situation(
         incoming=inc, task_type=task_type, budget=task_budget(limits, task_type), place_key=key,

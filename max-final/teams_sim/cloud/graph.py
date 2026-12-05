@@ -7,7 +7,7 @@ same shapes real Graph returns, from Max's point of view (an app: it sees only w
   GET /graph/v1.0/teams/{team}/channels/{channel}/messages      root posts (paged: $top, @odata.nextLink)
   GET /graph/v1.0/teams/{team}/channels/{channel}/messages/{id}/replies
   GET /graph/v1.0/teams/{team}/members | .../channels/{channel}/members      roles ["owner"] for team owners
-  GET /graph/v1.0/chats | /chats/{chat}/messages | /chats/{chat}/members
+  GET /graph/v1.0/chats | /chats/{chat}/messages | /chats/{chat}/members   (members: visibleHistoryStartDateTime)
   GET /graph/v1.0/teams/{team}/channels/{channel}/filesFolder
   GET /graph/v1.0/drives/{drive}/items/{item}[/children|/content|/versions|/versions/{v}/content]
 
@@ -33,6 +33,7 @@ MIME = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.she
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
 MAX_TOP = 50
+ALL_HISTORY = "0001-01-01T00:00:00Z"   # Graph's visibleHistoryStartDateTime for "sees all of the history"
 
 
 def make_router(conn) -> APIRouter:
@@ -125,13 +126,16 @@ def make_router(conn) -> APIRouter:
             out["@odata.nextLink"] = str(request.url.include_query_params(**{"$top": top, "$skiptoken": skip + top}))
         return out
 
-    def members(pids: list[str], owners: list[str] = ()) -> dict:
-        """conversationMember list; team owners have roles ["owner"], like real Graph."""
+    def members(pids: list[str], owners: list[str] = (), since: dict[str, str] | None = None) -> dict:
+        """conversationMember list; team owners have roles ["owner"], like real Graph. visibleHistoryStartDateTime:
+        from when the member sees the messages (0001-01-01T00:00:00Z = all history; a chat member added later
+        without the history: the moment they were added)."""
         people = [p for p in pids if p != "max"]
         return {"value": [{"@odata.type": "#microsoft.graph.aadUserConversationMember", "id": guid("member", p),
                            "displayName": names().get(p, p), "userId": guid("user", p),
                            "email": f"{p}@thirdwave.example", "tenantId": TENANT_ID,
-                           "roles": ["owner"] if p in owners else []} for p in people]}
+                           "roles": ["owner"] if p in owners else [],
+                           "visibleHistoryStartDateTime": (since or {}).get(p) or ALL_HISTORY} for p in people]}
 
     def drive_item(f: dict) -> dict:
         ext = f["name"].rsplit(".", 1)[-1].lower()
@@ -229,7 +233,8 @@ def make_router(conn) -> APIRouter:
 
     @router.get("/chats/{chat}/members")
     async def chat_members(chat: str):
-        return members(need_chat(chat)["members"])
+        c = need_chat(chat)
+        return members(c["members"], since=c["since"])
 
     # ---------------------------------------------------------------- files
     @router.get("/teams/{team}/channels/{channel}/filesFolder")

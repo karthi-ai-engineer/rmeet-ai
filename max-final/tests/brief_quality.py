@@ -6,6 +6,7 @@ The meeting brief with the real AI model (Step 9e), scored by code (docs/researc
   python run.py start                (Max and the simulated Teams; the world read)
   python run.py brief-quality        the world's planted meetings + 2 long invites (only these call the AI);
                                      a few tenths of a cent from the weekly test budget
+  python run.py quality brief        the same in the round: its own simulator + Max on a fresh copy (Step 11)
 
 How: the plans and decisions the world's `brief` hints talk about are seeded first (POST /briefs/seed: the Launch
 plan made in the New model check-in chat, and the logged decisions e101 -> e105, e205, e304, e401, e403), then each
@@ -16,7 +17,9 @@ shortening is measured too, one of them with an instruction hidden in the invite
 
 A `must` item the agreed rules can never show (its place isn't one every attendee may see, or a decision older than
 the agreed look-back) is reported as a HINT CONFLICT and not scored: the rules win over a hint. Any model can be
-measured: the provider is whatever Max runs with.
+measured: the provider is whatever Max runs with. The seeded decision log is `decisions:` in world/facts.yaml (shared
+with the answer set; Step 11), or the list below while that section doesn't exist. Pass marks: must items
+[quality] brief; the rest 100%; leaks are hard. Where Max is: tests/quality_env.py (MAX_URL / TEAMS_SIM_URL).
 """
 
 from __future__ import annotations
@@ -31,14 +34,14 @@ import httpx
 from limits import LimitsStore
 from max.meetings.brief_rules import agenda_ok
 from teams_sim.cloud.bot_connector import guid
+from tests.quality_env import Env, RoundBudget, env, failure, gate, marks, result
 from world import model
 from world.dates import Clock
 
-SIM = "http://127.0.0.1:5100"
-MAX = "http://127.0.0.1:3978"
-MUST_MARK = 0.9
+SIM, MAX = env().sim_url, env().max_url   # quality_env.env(); run(e) sets them again
 
-# the decisions the hints name, logged as Max would log them: (event, place name, words in the message, topic, what)
+# the decisions the hints name, logged as Max would log them: (event, place name, words in the message, topic, what);
+# used only while world/facts.yaml has no `decisions:` section (Step 11 moves them there)
 DECISIONS = [
     ("e101", "Product Planning > New models", "first batch of 2,400", "launch date",
      "Raptor X9 replaces the Raptor X7; launch date set"),
@@ -68,7 +71,39 @@ LONG_INVITES = [
 ]
 
 
-def seed_body(clock: Clock) -> dict:
+def decision_log(world: dict) -> list[dict]:
+    """The seeded decision log: world/facts.yaml `decisions:` (each {id, place, words, topic, what, replaces?, event?,
+    removed? + why?: passed on to /briefs/seed}),
+    else the list above. -> [{key, place, words, topic, what, replaces (index or None)}]; key = the world event the
+    brief hints name (event:<key>), else the decision's id."""
+    rows = world.get("decisions")
+    if rows:
+        keys = [str(d.get("event") or d.get("id")) for d in rows]
+        ids = {str(d.get("id")): i for i, d in enumerate(rows)} | {k: i for i, k in enumerate(keys)}
+        out = []
+        for d, k in zip(rows, keys):
+            rep = d.get("replaces")
+            rep = rep if isinstance(rep, int) or rep is None else ids.get(str(rep))
+            extra = {x: v for x, v in d.items() if x not in ("id", "event", "place", "words", "topic", "what",
+                                                              "replaces")}    # e.g. removed + why (D07)
+            out.append({"key": k, "place": d["place"], "words": d["words"], "topic": d["topic"], "what": d["what"],
+                        "replaces": rep, **extra})
+        return out
+    index = {e: i for i, (e, *_rest) in enumerate(DECISIONS)}
+    return [{"key": e, "place": p, "words": w, "topic": t, "what": what,
+             "replaces": index[REPLACES[e]] if e in REPLACES else None} for e, p, w, t, what in DECISIONS]
+
+
+def decisions_seed(world: dict) -> dict | None:
+    """The /briefs/seed body for the decision log alone (the round seeds it before the answer set), None when
+    facts.yaml has no `decisions:` section."""
+    if not world.get("decisions"):
+        return None
+    return {"decisions": [{k: v for k, v in d.items() if k != "key" and not (k == "replaces" and v is None)}
+                          for d in decision_log(world)]}
+
+
+def seed_body(clock: Clock, world: dict | None = None) -> dict:
     plan = {"title": "Launch plan", "place": "New model check-in", "owner": "Prince", "tasks": [
         {"title": "Price list", "owner": "Praga", "due": clock.day(2).isoformat()},
         {"title": "GPU supplier decision", "owner": "Prince", "status": "blocked",
@@ -77,10 +112,9 @@ def seed_body(clock: Clock) -> dict:
         {"title": "Spec sheet v2", "owner": "Prince", "due": clock.day(-3).isoformat(), "status": "done"},
         {"title": "Thermal test", "owner": "Aiko", "due": clock.day(1).isoformat()},
         {"title": "Stock plan", "owner": "Kenji", "due": clock.day(1).isoformat()}]}
-    index = {e: i for i, (e, *_rest) in enumerate(DECISIONS)}
-    return {"plans": [plan], "decisions": [
-        {"place": p, "words": w, "topic": t, "what": what,
-         **({"replaces": index[REPLACES[e]]} if e in REPLACES else {})} for e, p, w, t, what in DECISIONS]}
+    log = decision_log(world or {})
+    return {"plans": [plan], "decisions": [{k: v for k, v in d.items() if k != "key" and
+                                            not (k == "replaces" and v is None)} for d in log]}
 
 
 def brief_try(c: httpx.Client, subject: str, after: str, now: str | None = None) -> dict:
@@ -103,9 +137,12 @@ class Score:
         self.rows: dict[str, list[bool]] = {k: [] for k in ("skips+timing", "must", "leaks", "sources", "agenda",
                                                               "caps")}
         self.notes: list[str] = []
+        self.fails: dict[str, list[str]] = {}
 
     def check(self, kind: str, ok: bool, what: str) -> None:
         self.rows[kind].append(bool(ok))
+        if not ok:
+            self.fails.setdefault(kind, []).append(what)
         print(f"{'PASS' if ok else 'FAIL'}  [{kind}] {what}")
 
     def share(self, kind: str) -> float:
@@ -169,9 +206,12 @@ def score_brief(s: Score, name: str, res: dict, hint: dict, ids: dict, world: di
             f"{name}: caps and card size ({res['card_kb']} KB)")
 
 
-def main() -> None:
+def measure(e: Env, only: list[str] | None = None) -> tuple[Score, float, list[dict], str | None]:
+    """Seed, brief every planted meeting (and the 2 long invites), unseed. -> (score, AI cost, errors, stopped)."""
+    global SIM, MAX
+    SIM, MAX = e.sim_url, e.max_url
     world = model.load()
-    clock = Clock(date.today())
+    clock = Clock(e.day)
     lim = LimitsStore().get()             # every number from the settings Max runs with (limits.toml + own edits)
     caps = {"agenda_lines": lim.briefs.agenda_lines, "max_tasks": lim.briefs.max_tasks,
             "max_decisions": lim.briefs.max_decisions, "max_files": lim.briefs.max_files,
@@ -180,16 +220,20 @@ def main() -> None:
     s = Score()
     booked: list[str] = []
     cost = 0.0
+    errors: list[dict] = []
+    stopped = None
+    log = decision_log(world)
     with httpx.Client() as c:
-        seeded = c.post(f"{MAX}/briefs/seed", json=seed_body(clock), timeout=60)
+        seeded = c.post(f"{MAX}/briefs/seed", json=seed_body(clock, world), timeout=60)
         seeded.raise_for_status()
         made = seeded.json()
-        ids = {e: made["decisions"][i] for i, (e, *_rest) in enumerate(DECISIONS)}
+        ids = {d["key"]: made["decisions"][i] for i, d in enumerate(log)}
         try:
             for m in world["meetings"]:
                 hint = m.get("brief")
-                if not hint:
+                if not hint or (only and m["id"] not in only):
                     continue
+                e.budget()
                 name = f"{m['id']} {m['title']}"
                 start = parse(clock.at(m["wd"], m["at"]))
                 after = iso(start - timedelta(minutes=1))
@@ -214,51 +258,82 @@ def main() -> None:
                     if sent:
                         people = set(m["people"]) - set(m.get("declined") or [])
                         score_brief(s, name, res, hint, ids, world, people, clock, start, prev_start, caps)
-                except Exception as e:                    # a failed meeting counts as failed checks, never a crash
-                    s.check("skips+timing", False, f"{name}: error {type(e).__name__}: {str(e)[:150]}")
+                except Exception as ex:                   # a failed meeting counts as failed checks, never a crash
+                    s.check("skips+timing", False, f"{name}: error {type(ex).__name__}: {str(ex)[:150]}")
+                    errors.append(failure(m["id"], "error", name, f"{type(ex).__name__}: {ex}"))
 
             for i, (subject, body, want) in enumerate(LONG_INVITES):   # the AI's agenda lines
+                if only and f"long{i + 1}" not in only:
+                    continue
+                e.budget()
                 start = datetime.combine(clock.day(7), datetime.min.time()).replace(tzinfo=timezone.utc) + \
                     timedelta(hours=1 + i)
-                r = c.post(f"{SIM}/graph/v1.0/users/prince@thirdwave.example/events", json={
-                    "subject": subject, "body": {"contentType": "text", "content": body},
-                    "start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"},
-                    "end": {"dateTime": (start + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S"),
-                            "timeZone": "UTC"},
-                    "isOnlineMeeting": True,
-                    "attendees": [{"emailAddress": {"address": f"{p}@thirdwave.example"}, "type": "required"}
-                                  for p in ("rachitaa", "karthi")]}, timeout=60)
-                r.raise_for_status()
-                booked.append(r.json()["id"])
-                res = {"skip": "not_found"}
-                for _ in range(30):                        # Max hears of it through a change note
-                    res = brief_try(c, subject, iso(start - timedelta(minutes=1)))
-                    if res.get("skip") != "not_found":
-                        break
-                    time.sleep(1)
-                cost += res.get("cost_usd") or 0
                 name = f"long invite {i + 1}"
-                s.check("skips+timing", res.get("brief") is not None, f"{name}: brief ({res.get('skip')})")
-                if res.get("brief"):
-                    b = res["brief"]
-                    text = " ".join(b["agenda"]).lower()
-                    print(f"      agenda ({b['agenda_from']}): {b['agenda']}")
-                    s.check("agenda", b["agenda_from"] == "ai", f"{name}: the AI's lines were used")
-                    s.check("must", all(w in text for w in want), f"{name}: agenda keeps {want}")
-                    score_brief(s, name, res, {"must": [], "never": []}, ids, world, {"prince", "rachitaa", "karthi"},
-                                clock, start, None, caps)
+                try:
+                    r = c.post(f"{SIM}/graph/v1.0/users/prince@thirdwave.example/events", json={
+                        "subject": subject, "body": {"contentType": "text", "content": body},
+                        "start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"},
+                        "end": {"dateTime": (start + timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S"),
+                                "timeZone": "UTC"},
+                        "isOnlineMeeting": True,
+                        "attendees": [{"emailAddress": {"address": f"{p}@thirdwave.example"}, "type": "required"}
+                                      for p in ("rachitaa", "karthi")]}, timeout=60)
+                    r.raise_for_status()
+                    booked.append(r.json()["id"])
+                    res = {"skip": "not_found"}
+                    for _ in range(30):                        # Max hears of it through a change note
+                        res = brief_try(c, subject, iso(start - timedelta(minutes=1)))
+                        if res.get("skip") != "not_found":
+                            break
+                        time.sleep(1)
+                    cost += res.get("cost_usd") or 0
+                    s.check("skips+timing", res.get("brief") is not None, f"{name}: brief ({res.get('skip')})")
+                    if res.get("brief"):
+                        b = res["brief"]
+                        text = " ".join(b["agenda"]).lower()
+                        print(f"      agenda ({b['agenda_from']}): {b['agenda']}")
+                        s.check("agenda", b["agenda_from"] == "ai", f"{name}: the AI's lines were used")
+                        s.check("must", all(w in text for w in want), f"{name}: agenda keeps {want}")
+                        score_brief(s, name, res, {"must": [], "never": []}, ids, world,
+                                    {"prince", "rachitaa", "karthi"}, clock, start, None, caps)
+                except Exception as ex:
+                    s.check("skips+timing", False, f"{name}: error {type(ex).__name__}: {str(ex)[:150]}")
+                    errors.append(failure(f"long{i + 1}", "error", name, f"{type(ex).__name__}: {ex}"))
+        except RoundBudget:
+            stopped = "budget"
         finally:
             c.post(f"{MAX}/briefs/unseed", json=made, timeout=60)
             for copy_id in booked:
                 c.post(f"{SIM}/graph/v1.0/users/prince@thirdwave.example/events/{copy_id}/cancel",
                        json={"comment": "brief test done"}, timeout=60)
+    return s, cost, errors, stopped
 
+
+def targets() -> dict[str, float]:
+    return {"skips+timing": 1.0, "must": marks().brief, "leaks": 1.0, "sources": 1.0, "agenda": 1.0, "caps": 1.0}
+
+
+def run(e: Env, only: list[str] | None = None) -> dict:
+    """The brief set (contract section 3): ids = meeting ids (k101 ...) and long1 / long2; one gate per kind, leaks
+    hard."""
+    t0 = time.time()
+    s, cost, errors, stopped = measure(e, only)
+    gates = {kind: gate(round(s.share(kind), 4), mark, hard=kind == "leaks") for kind, mark in targets().items()}
+    fails = [failure("brief", "hard" if kind == "leaks" else "wrong", what)
+             for kind, rows in s.fails.items() for what in rows] + errors
+    return result("brief", gates, cost_usd=cost, seconds=time.time() - t0,
+                  items=sum(len(v) for v in s.rows.values()), failures=fails, stopped=stopped, notes=s.notes)
+
+
+def main() -> None:
+    import re
+    only = [a for a in sys.argv[1:] if re.fullmatch(r"k\d+|long\d", a)] or None
+    s, cost, _errors, _ = measure(env(), only)
     print()
     for n in s.notes:
         print(n)
-    targets = {"skips+timing": 1.0, "must": MUST_MARK, "leaks": 1.0, "sources": 1.0, "agenda": 1.0, "caps": 1.0}
     ok = True
-    for kind, mark in targets.items():
+    for kind, mark in targets().items():
         share = s.share(kind)
         ok &= share >= mark
         print(f"{kind:13} {sum(s.rows[kind])}/{len(s.rows[kind])} ({share:.0%}), target {mark:.0%}")

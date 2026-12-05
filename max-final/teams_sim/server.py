@@ -6,6 +6,9 @@ Microsoft bot service Max talks to. Start it with `python run.py start`.
   GET  /api/channels/{id}/threads?as=...     posts with replies
   GET  /api/chats/{id}/messages?as=...
   POST /api/messages                         {as, kind, where, text, thread_id?, quote_id?, mentions?}
+  POST /api/messages/{id}/delete             {as}: the author deletes their message (Max gets the change note)
+  POST /api/chats/{id}/members               {as, person, action: add|remove, history: all|none}: a group / meeting chat's
+                                             member adds / removes someone (Max gets the conversationUpdate)
   POST /api/feedback                         {as, message_id, reaction: like|dislike, text, inputs?}: the 👍/👎 form -> Max
   POST /api/feedback-form                    {as, message_id, reaction}: Max's own form (message/fetchTask) -> the dialog
   POST /api/card-action                      {as, message_id, verb, data, trigger: manual|automatic}: a card button
@@ -67,10 +70,21 @@ class NewMessage(BaseModel):
     mentions: list[str] = []  # ignored: mentions are always read from the text (@Name of someone in that place)
 
 
+class PersonOnly(BaseModel):
+    as_: str = Field(alias="as")  # the person doing it
+
+
 class Membership(BaseModel):
     team: str                         # the department, e.g. "sales"
     person: str                       # who joins or leaves, e.g. "omar"
     action: Literal["remove", "add"]
+
+
+class ChatMembership(BaseModel):
+    as_: str = Field(alias="as")      # a member of the chat who adds or removes someone
+    person: str                       # who is added or removed, e.g. "omar"
+    action: Literal["remove", "add"]
+    history: Literal["all", "none"] = "all"   # add: with the chat history, or only from now on
 
 
 class Feedback(BaseModel):
@@ -248,7 +262,9 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
     @app.get("/api/chats/{cid}/messages")
     async def chat_messages(cid: str, as_: str = Query(alias="as")):
         need_access(as_, "chat", cid)
-        return with_my_votes(as_, store.chat_messages(conn, cid))
+        since = store.chat(conn, cid)["since"].get(as_)   # added without the history (Step 11): from then on only
+        msgs = store.chat_messages(conn, cid)
+        return with_my_votes(as_, [m for m in msgs if not since or m["created_at"] >= since])
 
     def feedback_target(person: str, message_id: str, reaction: str) -> dict:
         need_person(person)
@@ -364,6 +380,24 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
         bot_connector.start_delivery(deliveries, conn, msg, bot_url, service_url)
         return msg
 
+    @app.post("/api/messages/{mid}/delete")
+    async def delete_message(mid: str, body: PersonOnly):
+        """A person deletes their own message (Step 11: behaviour scenario B21), as in Teams: only its author may;
+        Graph then shows it with deletedDateTime and an empty body, and Max gets Teams' change note."""
+        need_person(body.as_)
+        try:
+            msg = store.get_message(conn, mid)
+        except store.NotFound as e:
+            raise HTTPException(404, str(e))
+        if msg["author"] != body.as_:
+            raise HTTPException(403, "only the author can delete a message")
+        if msg.get("deleted"):
+            return msg
+        msg = store.delete(conn, mid)
+        await live.send({"type": "update", "message": msg}, msg["where_kind"], msg["where_id"])
+        await notifier.changed(msg["where_kind"], msg["where_id"], msg, "deleted")
+        return msg
+
     @app.post("/api/members")
     async def change_members(body: Membership):
         """A TEST route (no screen uses it, and nobody is checked as a team owner): someone leaves or joins a
@@ -380,6 +414,34 @@ def create_app(db_path: str | Path | None = None, bot_url: str | None = None,
             event = bot_connector.build_member_event(conn, body.team, body.person, body.action == "add", service_url)
             told = await bot_connector.send_and_wait(bot_url, event)
         return {"changed": changed, "max": told}
+
+    @app.post("/api/chats/{chat_id}/members")
+    async def change_chat_members(chat_id: str, body: ChatMembership):
+        """A TEST route (Step 11, late joiners): a member of a group chat adds someone (with all of the history or
+        none of it: Graph's visibleHistoryStartDateTime, none = the moment added) or removes someone. Max gets Teams'
+        conversationUpdate in that chat. 400 for a chat that isn't a group or meeting chat, or for Max himself."""
+        try:
+            store.chat(conn, chat_id)
+        except store.NotFound as e:
+            raise HTTPException(404, str(e))
+        need_access(body.as_, "chat", chat_id)
+        try:
+            before = store.chat(conn, chat_id)["members"]
+            changed = store.set_chat_member(conn, chat_id, body.person, body.action == "add",
+                                            with_history=body.history == "all")
+        except store.NotFound as e:
+            raise HTTPException(404, str(e))
+        except store.NotAllowed as e:
+            raise HTTPException(400, str(e))
+        told = None                              # Max's HTTP answer (0 = not reachable, None = not told)
+        if changed:
+            await live.send_to(sorted(set(before) | {body.person}), {"type": "chats"})
+            if bot_url:
+                event = bot_connector.build_chat_member_event(conn, chat_id, body.person, body.action == "add",
+                                                              body.as_, service_url)
+                told = await bot_connector.send_and_wait(bot_url, event)
+        c = store.chat(conn, chat_id)
+        return {"changed": changed, "max": told, "members": c["members"], "since": c["since"]}
 
     start_set: list[sqlite3.Connection] = []   # a pinned day's start set, saved after the first full reset
 

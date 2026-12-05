@@ -29,8 +29,9 @@ def sections(decisions: list[dict], tasks: list[dict], *, today: date, since: st
     until = today + timedelta(days=coming_days)
     decided = sorted((d for d in decisions if d["state"] == "active" and d["decided_at"] >= since),
                      key=lambda d: d["decided_at"], reverse=True)
-    done = sorted((t for t in tasks if t["status"] == "done" and t["updated_at"] >= since),
-                  key=lambda t: t["updated_at"], reverse=True)
+    def done_when(t: dict) -> str:   # when it was done (Step 11: done_at); a later edit doesn't move it
+        return t.get("done_at") or t["updated_at"]
+    done = sorted((t for t in tasks if t["status"] == "done" and done_when(t) >= since), key=done_when, reverse=True)
     late = [t for t in tasks if t["status"] in ("open", "blocked") and t["due"] and t["due"] < today.isoformat()]
     coming = [t for t in tasks if t["status"] in ("open", "blocked") and t["due"] and
               today.isoformat() <= t["due"] <= until.isoformat()]

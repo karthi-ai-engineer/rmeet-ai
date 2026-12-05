@@ -579,7 +579,8 @@ class FactsMemory:
 
     def visible_sources(self, fact_id: int, audience, *, places: set[str] | None = None,
                         _cache: dict | None = None) -> list[dict]:
-        """The sources everyone in the audience may see (a correction counts for the person it is about only).
+        """The sources everyone in the audience may see (a correction counts for the person it is about only), never
+        one said before someone in the audience was added to that chat without its history (Step 11).
         An empty audience sees nothing. places: only sources from these places (a live member check passed)."""
         if not audience:
             return []
@@ -591,6 +592,7 @@ class FactsMemory:
         off = cache.setdefault("off", None)
         if off is None:
             off = cache["off"] = kn.off_places(self.conn)
+        cuts = cache.setdefault("cuts", {})            # place -> the audience's history cut-off (Step 11), or None
         out = []
         for s in mem.sources(self.conn, fact_id):
             if s["place_key"] in off:                  # a place turned off on the setup page counts for nothing
@@ -606,8 +608,13 @@ class FactsMemory:
             if s["place_key"] not in known:
                 known[s["place_key"]] = kn.place(self.conn, s["place_key"])
             p = known[s["place_key"]]
-            if p is not None and p["members"] and set(audience) <= set(p["members"]):
-                out.append(s)
+            if p is None or not p["members"] or not set(audience) <= set(p["members"]):
+                continue
+            if s["place_key"] not in cuts:
+                cuts[s["place_key"]] = kn.history_cutoff(self.conn, s["place_key"], audience)
+            if kn.before_cutoff(s["said_at"], cuts[s["place_key"]]):   # said before someone here joined without
+                continue                                                # the chat's history: not for them
+            out.append(s)
         return out
 
     def usable(self, audience, person: str | None = None, *, places: set[str] | None = None) -> list[dict]:

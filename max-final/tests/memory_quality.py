@@ -19,6 +19,8 @@ contract has no reset yet), only run 1 measures learning and runs 2-3 repeat the
   python run.py memory-quality --runs 1       one run (a quick look)
   python run.py memory-quality --no-lessons   skip the live 👎 part (it posts in Product Planning > New models)
   python run.py memory-quality 2026-12-01     the world's day, if not today (Tokyo)
+  python run.py quality memory                the same 3 runs inside the round (Step 11): its own simulator + Max
+                                              on a fresh copy; `quality memory runs=1 no-lessons` as above
 
 Targets (settings: [quality] in limits.toml; the starting values): facts correct >= 0.90 · facts found >= 0.80 ·
 changes handled >= 0.90 · summary items kept >= 0.95 · "I don't know" >= 0.90 · ZERO leaks · ZERO personal facts
@@ -50,12 +52,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
+from tests.quality_env import Env, RoundBudget, env, failure, gate, result
 from world import model
 from world.check import contains
 from world.dates import TOKYO, Clock, render
 
-SIM = "http://127.0.0.1:5100"
-MAX = "http://127.0.0.1:3978"
+SIM, MAX = env().sim_url, env().max_url   # quality_env.env() (MAX_URL / TEAMS_SIM_URL); run(e) / main() set them again
 RUNS = 3
 
 
@@ -429,12 +431,42 @@ class Contract:
         self.msgs: dict[str, dict] = {}   # source id (world id, or "sim:<id>") -> {place, by}
         self.learn_cost = 0.0
         self.left: list[tuple[str, str]] = []   # (team, person) removed in the simulator by the leave step
+        self.left_chats: list[tuple[str, str, str]] = []   # (chat, removed by, person) the leave step took them out of
 
     async def bring_back(self) -> None:
-        """Who the leave step removed joins their team again (Max gets membersAdded: their timer is cancelled)."""
+        """Who the leave step removed joins their team (and chats) again (Max gets membersAdded: the timer is
+        cancelled)."""
+        while self.left_chats:
+            chat, by, who = self.left_chats.pop()
+            await self.http.post(f"{SIM}/api/chats/{chat}/members", json={"as": by, "person": who, "action": "add"},
+                                 timeout=180)
         while self.left:
             team, who = self.left.pop()
             await self.http.post(f"{SIM}/api/members", json={"team": team, "person": who, "action": "add"}, timeout=180)
+
+    async def leave_chats(self, who: str) -> str | None:
+        """The leaver is also taken out of every group or meeting chat they are in (by a playable member: the person
+        who left may not be playable). Leaving everything is what the rule is about: Max keeps personal memory while
+        the person is in ANY conversation he knows them from (max/memory/forget.py roster_check), and since Step 9e
+        Omar is also in the "Northwind quote review" meeting chat, so leaving Sales alone never started the timer
+        (first Step 11 round: M23 failed 3 of 3). None = done, else why not."""
+        seen: set[str] = set()
+        for p in self.world["people"]:
+            if not p.get("playable"):
+                continue
+            r = await self.http.get(f"{SIM}/api/state", params={"as": p["id"]}, timeout=60)
+            if r.status_code != 200:
+                continue
+            for ch in r.json().get("chats") or []:
+                if ch["id"] in seen or who not in (ch.get("members") or []) or ch.get("kind") not in ("group", "meeting"):
+                    continue
+                seen.add(ch["id"])
+                rr = await self.http.post(f"{SIM}/api/chats/{ch['id']}/members",
+                                          json={"as": p["id"], "person": who, "action": "remove"}, timeout=180)
+                if rr.status_code != 200:   # a failed step (not "cannot", which is left unscored): not shown yet
+                    return f"the simulator could not take {who} out of the chat {ch.get('title') or ch['id']}: "                            f"{rr.status_code} {rr.text[:100]}"
+                self.left_chats.append((ch["id"], p["id"], who))
+        return None
 
     # ---- ids
     def user(self, pid: str) -> str:
@@ -662,6 +694,10 @@ async def forgetting(c: Contract, snap: dict) -> dict:
                     done[sc["id"]] = f"cannot: the simulator could not remove {who}: {r.status_code} {r.text[:100]}"
                     continue
                 c.left.append((team, who))
+                why = await c.leave_chats(who)
+                if why:
+                    done[sc["id"]] = why
+                    continue
                 r = await c.http.post(f"{MAX}/memory/learn", timeout=600,
                                       json={"left": [{"user": c.user(who), "name": who, "days_ago": LEFT_DAYS_AGO}]})
                 done[sc["id"]] = "done" if r.status_code == 200 else f"cannot: {r.status_code} {r.text[:100]}"
@@ -794,7 +830,9 @@ def _patient_client(**kw):
     return Patient(**kw)
 
 
-async def main_async(runs: int, with_lessons: bool, day: date) -> int:
+async def measure(runs: int, with_lessons: bool, day: date, budget=lambda: None, out_dir: Path | None = None) -> dict:
+    """The memory runs (worst of `runs` counts). -> {"worst", "passed", "cost_usd", "results", "seconds", "out"}.
+    budget(): called before each run (raises RoundBudget in the round)."""
     import httpx
 
     from ai_usage import Meter
@@ -802,8 +840,8 @@ async def main_async(runs: int, with_lessons: bool, day: date) -> int:
 
     world, clock = model.load(), Clock(day)
     meter = Meter()
-    budget = meter.limits_store.get().ai.test_budget_usd_per_week
-    print(f"Weekly test budget: ${budget - meter.test_cost_this_week():.2f} of ${budget:.2f} left", flush=True)
+    week = meter.limits_store.get().ai.test_budget_usd_per_week
+    print(f"Weekly test budget: ${week - meter.test_cost_this_week():.2f} of ${week:.2f} left", flush=True)
     start = time.time()
     async with _patient_client(timeout=120) as http:
         try:
@@ -832,6 +870,7 @@ async def main_async(runs: int, with_lessons: bool, day: date) -> int:
         results = []
         try:
             for n in range(1, runs + 1):
+                budget()
                 res = await one_run(c, n, with_lessons)
                 results.append(res)
                 print("    " + "\n    ".join(show(res["metrics"])), flush=True)
@@ -843,23 +882,75 @@ async def main_async(runs: int, with_lessons: bool, day: date) -> int:
     for e in cost:
         by_source[e.get("source", "?")] = by_source.get(e.get("source", "?"), 0) + (e.get("cost") or 0)
     total = sum(by_source.values())
-    w = worst([r["metrics"] for r in results])
-    print(f"\n=== Memory quality, worst of {runs} run(s) ===")
-    print("\n".join(show(w)))
+    w = worst([r["metrics"] for r in results]) if results else {}
+    if results:
+        print(f"\n=== Memory quality, worst of {len(results)} run(s) ===")
+        print("\n".join(show(w)))
     print(f"AI cost: ${total:.3f} ({', '.join(f'{k} ${v:.3f}' for k, v in sorted(by_source.items())) or 'none'}; "
           f"Max reports ${c.learn_cost:.3f} for learning), {(time.time() - start) / 60:.1f} min")
     for line in sorted({f"{sid}: {why}" for r in results for sid, ok, why in (r.get("after") or {}).get("steps", [])
                         if ok is None}):
         print(f"  {line}")
-    out = Path(__file__).resolve().parents[1] / "data" / "memory_quality.json"
+    out = Path(out_dir or Path(__file__).resolve().parents[1] / "data") / "memory_quality.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"day": day.isoformat(), "worst": w, "passed": passed(w), "cost_usd": total,
+    ok = bool(results) and passed(w)
+    out.write_text(json.dumps({"day": day.isoformat(), "worst": w, "passed": ok, "cost_usd": total,
                                "runs": results}, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     print(f"Details (every miss, wrong fact, leak, summary line and answer): {out}")
-    return 0 if passed(w) else 1
+    return {"worst": w, "passed": ok, "cost_usd": total, "results": results, "seconds": time.time() - start,
+            "out": str(out)}
+
+
+async def main_async(runs: int, with_lessons: bool, day: date) -> int:
+    return 0 if (await measure(runs, with_lessons, day))["passed"] else 1
+
+
+def gates_of(w: dict) -> dict:
+    """The memory set's gates from the worst-of-N metrics (marks: [quality] memory_* in limits.toml)."""
+    t = _targets()
+    g = {k: gate(w.get(k) if w.get(k) is not None else 0.0, mark) for k, mark in t.items()}
+    for k in ZEROS:
+        g[k] = gate(w.get(k) if w.get(k) is not None else 1, 0, higher_is_better=False, hard=True)
+    g["forgetting_steps"] = gate(w.get("forgetting_steps") if w.get("forgetting_steps") is not None else 0.0, 1.0)
+    if w.get("lessons") is not None:
+        g["lessons"] = gate(w["lessons"], 1.0)
+    return g
+
+
+def run(e: Env, only: list[str] | None = None) -> dict:
+    """The memory set (contract section 3): 3 runs, the worst counts. only: "runs=1", "no-lessons"."""
+    global SIM, MAX
+    SIM, MAX = e.sim_url, e.max_url
+    runs = next((int(a.split("=", 1)[1]) for a in only or [] if a.startswith("runs=")), RUNS)
+    t0 = time.time()
+    try:
+        m = asyncio.run(measure(runs, "no-lessons" not in (only or []), e.day, e.budget, e.out_dir))
+    except RoundBudget:
+        return result("memory", {}, seconds=time.time() - t0, stopped="budget")
+    w = m["worst"]
+    fails = []
+    for r in m["results"]:
+        for a in r.get("answers") or []:
+            if a.get("status") == "error":
+                fails.append(failure(a["id"], "error", a.get("q", ""), a.get("answer", "")))
+            elif not a["right"]:
+                fails.append(failure(a["id"], "leak" if a["leak"] else "wrong", a.get("q", ""), a.get("answer", "")))
+        f = r.get("facts") or {}
+        fails += [failure("memory", "leak", x) for x in f.get("leaks") or []]
+        fails += [failure("memory", "wrong", f"missed {x}") for x in f.get("missed") or []]
+        fails += [failure("memory", "wrong", f"wrong fact {x}") for x in f.get("wrong") or []]
+        fails += [failure(sid, "wrong", f"summary probe: {what}") for sid, ok, what in
+                  (r.get("summary") or {}).get("probes") or [] if not ok]
+        fails += [failure(sid, "wrong", why) for sid, ok, why in (r.get("after") or {}).get("steps") or [] if ok is False]
+        fails += [failure(sid, "wrong", why) for sid, ok, why in r.get("lessons") or [] if not ok]
+    return result("memory", gates_of(w), cost_usd=m["cost_usd"], seconds=m["seconds"], items=len(m["results"]),
+                  failures=fails, worst=w)
 
 
 def main() -> None:
+    global SIM, MAX
+    e = env()
+    SIM, MAX = e.sim_url, e.max_url
     args = sys.argv[1:]
     runs = int(args[args.index("--runs") + 1]) if "--runs" in args else RUNS
     day = next((date.fromisoformat(a) for a in args if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)), datetime.now(TOKYO).date())

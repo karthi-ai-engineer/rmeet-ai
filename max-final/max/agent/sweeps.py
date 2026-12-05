@@ -236,6 +236,9 @@ async def post_digests(engine: Jobs, answers, now: datetime) -> str:
                       None)
         if newest is not None:
             target.update(service_url=newest["service_url"], bot_id=newest["bot_id"])
+        known = getattr(answers, "known_service_url", None)      # none kept with the plan: the one Max knows
+        if not target["service_url"] and known is not None:
+            target["service_url"] = known()
         try:
             await send_with_retry(lambda: engine.sender.to_conversation(target, activity), sleep=engine.sleep)
             posted += 1

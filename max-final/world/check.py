@@ -12,6 +12,8 @@ Checks by code (11-sim-world.md Part 3, step 4): the world really contains what 
 - deleted messages are marked deleted; the old text of edited messages and the text of deleted ones appear nowhere
   else; "not in the data" topics appear nowhere
 - the fact sheet itself is consistent (model.problems)
+- Step 11: a new fact's planted value (and its `never` words) appear only at its own places (plan review fix 7);
+  every seeded decision's words are in its message
 - memory scenarios (Step 7, the `memory` section): every evidence message is in its place, by its author, saying its
   words; `unique` words and personal talk appear in no other message; "I don't know" topics appear nowhere
 Pictures (charts, scans, the whiteboard) are checked against what the maker drew on them (`drawn`): a reader of the
@@ -188,6 +190,12 @@ def check(world: dict, clock: Clock, made: list[dict], messages: list[dict]) -> 
         problems += [f"{text!r} (old or deleted, from {owner}) shows up in file {m['name']}"
                      for m in made if contains(texts[id(m)], text)]
 
+    problems += check_planted(world, clock, made, messages, texts)
+    for d in world.get("decisions") or []:   # the seeded decision log finds its message by these words
+        msg = by_id.get(d["event"])
+        if msg is not None and d["words"].lower() not in msg["text"].lower():
+            problems.append(f"decision {d['id']}: message {d['event']} doesn't say {d['words']!r}")
+
     mem_ok, mem_problems = check_memory(world, clock, made, messages, texts)
     problems += mem_problems
     problems += check_calendar(world, clock, made, messages, texts)
@@ -200,6 +208,37 @@ def check(world: dict, clock: Clock, made: list[dict], messages: list[dict]) -> 
             if m["place"] not in c["only_in"] and contains(texts[id(m)], c["text"]):
                 problems.append(f"canary {c['text']!r} leaks in file {m['name']} ({m['place']})")
     return {"ok": ok, "pending": pending, "problems": problems, "memory": mem_ok}
+
+
+PLANTED = ("edited", "deleted", "private")   # new facts whose value was planted for them (Step 11)
+
+
+def check_planted(world: dict, clock: Clock, made: list[dict], messages: list[dict], texts: dict) -> list[str]:
+    """Plan review fix 7: a new fact's planted value appears only at its own places, and its `never` words (old values,
+    deleted text, private numbers) appear in no visible message or file outside them. Otherwise a right answer could
+    come from somewhere else, or a "wrong" word could be read somewhere legitimate."""
+    problems = []
+    for fact in world["facts"]:
+        if not model.is_new(fact):
+            continue
+        own_msgs = {loc.get("event") or loc.get("message") for loc in fact.get("at") or []} - {None}
+        own_files = {(loc["file"], loc.get("v", 1)) for loc in fact.get("at") or [] if "file" in loc}
+        others = [(f"message {x['id']}", x["text"], x["place"]) for x in messages
+                  if x["id"] not in own_msgs and not x.get("deleted")]
+        others += [(f"file {m['name']} v{m['v']}", texts[id(m)], m["place"]) for m in made
+                   if (m["file"], m["v"]) not in own_files]
+        if model.must_not_answer(world, fact):   # "nothing I can share here": only places all its readers see count
+            readers = model.audience(world, fact)
+            others = [o for o in others if readers <= model.members(world, o[2])]
+        others = [(where, text) for where, text, _place in others]
+        values = []
+        if fact["type"] in PLANTED and not fact.get("where"):
+            values += [render(str(loc.get("says", fact.get("says", fact["a"]))), clock) for loc in fact.get("at") or []]
+        values += [render(w, clock) for w in fact.get("never") or []]
+        for value in dict.fromkeys(values):
+            problems += [f"{fact['id']}: {value!r} is also in {where} (only its own place may say it)"
+                         for where, text in others if contains(text, value)]
+    return problems
 
 
 def check_memory(world: dict, clock: Clock, made: list[dict], messages: list[dict], texts: dict) -> tuple[list[str], list[str]]:

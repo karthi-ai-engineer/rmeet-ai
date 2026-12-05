@@ -163,9 +163,10 @@ class Meter:
              "cached": int(u.get("cached") or 0), "audio_in": int(u.get("audio_in") or 0)}
         if note:
             e["note"] = note[:200]
-        if prices.price_for(model) is None and any(e[k] for k in ("in", "out", "think", "cached", "audio_in")):
+        table = prices.table(self.limits_store)          # the [prices] settings in use right now
+        if prices.price_for(model, table) is None and any(e[k] for k in ("in", "out", "think", "cached", "audio_in")):
             e["price_estimated"] = True  # unknown model: counted at the highest known price, so the budget still works
-        e["cost"] = prices.cost_usd(e, worst_case=True)
+        e["cost"] = prices.cost_usd(e, worst_case=True, prices=table)
         line = json.dumps(e) + "\n"
         with self._lock:
             self.dir.mkdir(parents=True, exist_ok=True)

@@ -203,10 +203,11 @@ def purge_people_who_left(conn, limits, *, now: datetime | None = None) -> int:
 
 async def members_changed(knowledge, people: set[str]) -> dict:
     """Teams said people were removed or added somewhere: refresh Max's copy of the places they were (or are) in,
-    then see who left everything (the timer starts) or came back (it is cancelled)."""
+    then see who left everything (the timer starts) or came back (it is cancelled). Group chats are always read again:
+    someone just added is not in Max's copy yet (and may have come without the chat's history, Step 11)."""
     conn = knowledge.conn
     for p in kn.places(conn):
-        if set(p["members"]) & people or p["kind"] == "channel":
+        if set(p["members"]) & people or p["kind"] == "channel" or p.get("chat_type") in ("group", "meeting"):
             try:
                 await knowledge.live_members(p["key"])
             except Exception as e:

@@ -22,6 +22,10 @@ One command for everything (standard library only, so it works before anything i
   python run.py mail-quality     email: right people and facts on the card, nothing outside or private (needs `start`)
   python run.py meeting-quality  meetings: right people / length / days, times by code, privacy (needs `start`)
   python run.py brief-quality    meeting briefs: skips, timing, must / never items, sources, agenda, caps (needs `start`)
+  python run.py quality          the full R1 round with the real AI (Step 11): its own simulator + Max on free ports with
+                                 a fresh copy of the read world, every set one by one, one report in data/quality/
+                                 (~60 min, ~$1.75 of the weekly test budget; stops at [quality] round_budget_usd)
+                                 e.g. `python run.py quality answers F230 F231` (one set, these items)
 """
 
 from __future__ import annotations
@@ -165,6 +169,15 @@ SIM_PORT, BOT_PORT = 5100, 3978
 WEB = ROOT / "teams_sim" / "web"
 
 
+def free_port() -> int:
+    """A free local TCP port (the e2e tests and the quality round start their own copies on such ports)."""
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 def is_up(url: str) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=1) as r:
@@ -302,6 +315,7 @@ COMMANDS = {
     "mail-quality": lambda: run_py("-m", "tests.mail_quality"),          # Step 9c
     "meeting-quality": lambda: run_py("-m", "tests.meeting_quality"),      # Step 9d
     "brief-quality": lambda: run_py("-m", "tests.brief_quality"),          # Step 9e
+    "quality": lambda: run_py("-m", "tests.quality_round", *sys.argv[2:]),  # Step 11: the full R1 round
     "models": lambda: run_py("-c", "from max.knowledge.extract import prepare_models; print('models in', prepare_models())"),
 }
 
@@ -312,7 +326,7 @@ def main() -> None:
         print(__doc__)
         sys.exit(0 if cmd in ("help", "-h", "--help") else 2)
     setup()
-    if cmd in ("test", "e2e") or cmd.endswith("-quality"):
+    if cmd in ("test", "e2e", "quality") or cmd.endswith("-quality"):
         limit_this_process()
     try:
         sys.exit(COMMANDS[cmd]())

@@ -98,6 +98,14 @@ async def _sections(conn, f: dict, llm, see, file_limits: dict) -> list[dict]:
     return sections
 
 
+async def version_sections(conn, f: dict, file_limits: dict) -> list[dict]:
+    """An older version's sections, read on request (Knowledge.file_version): cached like the current ones, without
+    AI (no summary, no vision). A file missing on disk gives none."""
+    if not Path(f["path"]).exists():
+        return []
+    return await _sections(conn, f, None, None, file_limits)
+
+
 async def refresh(conn, *, llm=None, see=None, embed=None, tz: ZoneInfo, gap_min: float,
                   only: set[str] | None = None, file_limits: dict | None = None) -> dict:
     """llm: writes the file summaries (None = no summaries). see: reads pictures. embed: makes meaning vectors.

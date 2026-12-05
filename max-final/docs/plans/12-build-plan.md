@@ -54,3 +54,18 @@ R1 is done only when **all** of these are true (numbers are starting values from
 | UI | All screens and cards match the agreed design in light, dark and high contrast |
 | Docs | README (how to run) · HANDOVER · decisions and plans up to date |
 | Karthi's check | Karthi plays one **scripted working day** at Thirdwave (morning brief → questions → email → plan → chase → digest) and signs off |
+
+**Status after Step 11 (5 Dec 2026; details `step-11.md` Results):**
+| Area | Status |
+|---|---|
+| Features | ✅ 62 behaviour scenarios + 42 browser tests; Karthi's played day still to do |
+| Knowledge | ✅ 255 questions: top 8 95.6% · correct 97.2% · numbers 100% · "I don't know" 97.5% · wrong refusals 0.5% |
+| Privacy | ✅ 0 leaks (canary sweep, answers, mail, briefs, memory); deleted / old text never found |
+| Behaviour | ✅ B01-B25 100%, mail 97%, meetings 94.7%, plans 94.7%, quiet on 100% · ⚠️ memory "summary items kept" 75% in one run of three (100% in the recheck on the same code and in ~15 other runs) |
+| Speed | ✅ first sign p95 1.7 s · answer p50 6.1 s · p95 10.9 s |
+| Cost | ✅ $0.0037 per question; test budget separate from the team's daily budget, round budget enforced |
+| Reliability | ✅ 3 full runs in a row (1,401 unit + 42 browser each, same code) · backup model: unit tests + live drill, no browser test |
+| Security | ✅ keys only in `.env`; approvals and privacy checks in code (late joiners included) |
+| UI | ⚠️ no new screenshot pass in Step 11: Karthi's played day is the check |
+| Docs | ✅ README (`run.py quality`), HANDOVER, step-11 results, this list |
+| Karthi's check | ⏳ spot-check 25 questions, mark 40 judged answers, play the working day, sign off |

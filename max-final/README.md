@@ -35,7 +35,8 @@ Plans tab, private chases, the weekly digest; the simulator's time travel) built
 | `python run.py dashboard` | AI usage dashboard on http://localhost:8600 (daily budget, pause switch) |
 | `python run.py start` | Starts the simulated Teams and Max in the background. Open **http://localhost:5100** |
 | `python run.py stop` | Stops them |
-| `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (~18 min, light). One file: `python run.py e2e tests/e2e/test_x.py`. All test temp files are in `data/test-tmp/` (the one folder to exclude from the virus scanner, if IT agrees) |
+| `python run.py e2e` | End-to-end tests: both programs on free ports + browser tests (~13-18 min, light). One file: `python run.py e2e tests/e2e/test_x.py`. All test temp files are in `data/test-tmp/` (the one folder to exclude from the virus scanner, if IT agrees). Needs a 64-bit Node.js 20+ to build the screens |
+| `python run.py quality` | **The R1 quality round** with the real AI (Step 11): its own simulated Teams + Max on free ports, a fresh read of today's world, then every set one by one (search, 255 answers, mail, meetings, plans, 25 behaviour scenarios, follow-ups, memory, briefs, judge check). One report in `data/quality/<date>.json` with every gate, $, minutes and failures. ~75 min, ~$1.6 of the weekly test budget; stops at `[quality] round_budget_usd`. Only one at a time. One set or items: `python run.py quality answers F230 F231` (a "partial check", never counted as a round). While fixing: `--reuse` starts from today's last read world (no new read, a few cents). `python run.py quality help` shows the options |
 | `python run.py search-quality` | With `start` running: is the right piece in Max's top 8 for every planted fact? (target 90%) |
 | `python run.py followup-quality` | Max's "is this message for me?" check on ~60 messages with the real AI (target: quiet on >= 98% not for him) |
 | `python run.py memory-quality` | With `start` running: Max learns the planted memory scenarios (facts, changes, summaries, forgetting, lessons) with the real AI, 3 runs, the worst counts (~$0.20 from the weekly test budget, ~15 min) |
@@ -44,7 +45,7 @@ Plans tab, private chases, the weekly digest; the simulator's time travel) built
 | `python run.py mail-quality` | With `start` running: ~15 email requests with the real AI (right people and facts on the card, outside / hidden instruction / private never sent), scored by code (target 90%, 0 leaks) |
 | `python run.py meeting-quality` | With `start` running: book / move / cancel requests with the real AI (times from code only, privacy), scored by code (target 90%) |
 | `python run.py brief-quality` | With `start` running: the meeting brief for every world meeting (skips + timing, must-have items, leaks, sources), scored by code |
-| `python run.py answer-quality` | With `start` running: Max answers ~125 test questions (planted facts, follow-ups, leak tests), checked by code + an AI judge (~$0.50 from the weekly test budget, ~5 min) |
+| `python run.py answer-quality` | With `start` running: Max answers the 255 test questions (planted facts, follow-ups, summaries, decisions, traps, leak and audience tests), checked by code first + an AI judge (~$1 from the weekly test budget, ~12 min). The single-set commands above use the live `start` copy; `run.py quality` uses its own fresh copy |
 | `python run.py world` | Checks Thirdwave's simulated world (planted facts, secret words) |
 | `python run.py models` | Downloads the file-reading models once |
 

@@ -277,6 +277,26 @@ def build_member_event(conn, tid: str, pid: str, added: bool, service_url: str) 
     }
 
 
+def build_chat_member_event(conn, cid: str, pid: str, added: bool, by: str, service_url: str) -> dict:
+    """The conversationUpdate Teams sends a bot in a group chat when someone is added to or removed from the chat
+    (membersAdded / membersRemoved; the conversation is the chat itself). Whether they got the history is not in
+    it: Max reads that from Graph (the chat's members, visibleHistoryStartDateTime)."""
+    who = store.person(conn, pid)
+    member = {"id": user_id(pid), "name": who["name"], "aadObjectId": guid("user", pid)}
+    return {
+        "type": "conversationUpdate",
+        "id": str(uuid.uuid4()),
+        "channelId": "msteams",
+        "serviceUrl": service_url,
+        "from": {"id": user_id(by), "aadObjectId": guid("user", by)},
+        "conversation": {"id": conversation_id("chat", cid), "conversationType": "groupChat", "isGroup": True,
+                         "tenantId": TENANT_ID},
+        "recipient": {"id": BOT_ID, "name": "Max"},
+        ("membersAdded" if added else "membersRemoved"): [member],
+        "channelData": {"tenant": {"id": TENANT_ID}},
+    }
+
+
 # ---------------------------------------------------------------- from Max
 
 QUOTE = re.compile(r'^\s*<quoted messageId="(\d+)"\s*/>\s*')

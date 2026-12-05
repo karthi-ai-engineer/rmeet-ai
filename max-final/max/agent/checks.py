@@ -94,9 +94,41 @@ def _known(evidence: str) -> list[float]:
     return vals
 
 
+_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+WORKED = re.compile(rf"(?<![\w.,])((?:{_NUM})(?:\s*[-+*/]\s*(?:{_NUM}))+)\s*=\s*({_NUM})(?![\d,]*\d)")
+
+
+def worked_out(text: str, known: list[float]) -> list[float]:
+    """Results of arithmetic the answer SHOWS ("60 + 40 + 55 = 155", "¥62,000 − ¥58,280 = ¥3,720", "107 × 13 = 1,391")
+    whose every operand is a known number (a tool result or the question): code does the sum again, and a right result
+    counts as supported. Found by the answer test (5 Dec 2026): a correct total the model added up itself was "fixed"
+    into "I cannot confirm the total"."""
+    from max.agent.tools import safe_eval   # here: tools imports this module
+
+    clean = MARKER.sub(" ", text).replace("−", "-").replace("×", "*").replace("÷", "/")
+    clean = re.sub(r"[*_]{2,}|[¥$€]", "", clean)                       # bold and currency signs around the numbers
+    clean = re.sub(r"(?<=\d)\s*[xX]\s*(?=\d)", " * ", clean)           # "107 x 13"
+    small_or_known = lambda v: v in known or (v <= 12 and v == int(v))   # noqa: E731 (small counts, as below)
+    out = []
+    for m in WORKED.finditer(clean):
+        operands = [_value(t) for t in re.findall(_NUM, m.group(1))]
+        if not all(o and small_or_known(o[0]) for o in operands):
+            continue
+        try:
+            value = abs(safe_eval(m.group(1).replace(",", "")))
+        except Exception:
+            continue
+        res = _value(m.group(2))
+        if res and abs(value - res[0]) <= res[1] / 2 + 1e-9:
+            out.append(res[0])
+    return out
+
+
 def unsupported_numbers(text: str, evidence: str) -> list[str]:
-    """Numbers in the answer that no tool result (or the question) contains, also not when rounded."""
+    """Numbers in the answer that no tool result (or the question) contains, also not when rounded, nor as the right
+    result of arithmetic the answer shows on known numbers."""
     known = _known(evidence)
+    known += worked_out(text, known)
     known_set = set(known)
     bad = []
     for tok in numbers_in(text):
@@ -146,7 +178,9 @@ FIX_PROMPT = """You wrote the answer below for a teammate. A check found problem
 
 Rewrite the answer so it is correct: fix only what the problems are about, keep everything else and keep the source
 markers like [S1] after each fact. Use ONLY the tool results below. If a number or claim can't be supported, remove
-it or say plainly that you couldn't confirm it. End with the STATUS line as before.
+it or say plainly that you couldn't confirm it. But keep the answer's conclusion where the tool results support it:
+never turn a supported answer into "I cannot confirm". A number worked out from numbers in the tool results stays
+when its working is written next to it ("30 + 25 + 20 = 75"). End with the STATUS line as before.
 
 The question, asked by {asker} ("I", "me", "my" in it mean {asker}; the answer speaks to them as "you"):
 {question}
@@ -162,7 +196,11 @@ is it stated in, or worked out correctly from, the tool results? Also: does the 
 with what the sources say? Presenting something the sources don't call that as the answer (e.g. a product name as a
 "codename") is a problem, and so is a conclusion the facts don't support. Ignore style.
 A question back to the person (which one do you mean? when?) is never a problem: asking is right when the sources show
-more than one fit. Only check facts; never judge whether Max should have done something. A tool result "… refused
+more than one fit. Only check facts; never judge whether Max should have done something. The same fact written
+another way is no problem: a date without its year or in another format ("Wed 9 Dec" = 2026-12-09), a number rounded
+or with a currency sign, a sum or difference shown with its working, the question's own words for a person, company or thing when the
+sources connect them (a customer described by what it runs, a team by its job). An answer that something has NOT happened (yet)
+is supported when the tool results show only plans for it or older updates. A tool result "… refused
 (Max's own rule …)" is a fact: an answer saying Max can't do that, and why, is supported by it.
 
 The question, asked by {asker} ("I", "me", "my" in it mean {asker}; the answer speaks to them as "you"):
@@ -184,6 +222,11 @@ FACT_ID = re.compile(rf"\s*[\[(<{{]\s*{_FACT_IDS}\s*[\])>}}]"            # a bra
                      rf"|\s*[;,]\s*{_FACT_IDS}(?=\s*[\])>}}])"          # at the end of a bracket: "(from …; fact id 12)"
                      r"|\s*\bfacts?[- ]?ids?\s*[:#]?\s*\d+(?:\s*,\s*\d+)*"  # bare, with "id": "Fact ID: 12"
                      r"|\s*\bfacts?\s*#\s*\d+", re.I)                    # bare, with "#": "fact #12"
+
+
+# a "citation" of a tool instead of a source ("1,391 [calc]"): the working is in the text, the marker means nothing to
+# people (found by the answer test, 5 Dec 2026)
+TOOL_MARK = re.compile(r"[ \t]*[\[【]\s*(?:calc|calculation|calculated|calculator|query_sheet)\s*[\]】]", re.I)
 
 
 def all_evidence(run) -> str:
@@ -283,7 +326,7 @@ async def review(text: str, status: str, run, llm, limits, *, situation, audit=l
                 status = "partial" if status == "answered" else status
         else:
             audit("fixed")
-    final_text, used = renumber(FACT_ID.sub("", text), run.sources)
+    final_text, used = renumber(FACT_ID.sub("", TOOL_MARK.sub("", text)), run.sources)
     if not final_text.strip():
         final_text, status = "🔍 I couldn't find anything I can share here.", "not_found"
     return Final(final_text, status, used, problems)

@@ -22,7 +22,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from max.agent import checks
-from max.agent.tools import Run, Source, ToolError, ToolResult, _day, details, source_blocks, tool
+from max.agent.tools import Run, Source, ToolError, ToolResult, _day, details, source_blocks, source_created, tool
 from max.knowledge.search import STOPWORDS
 from max.mail import outlook
 from max.store import knowledge as kn
@@ -113,13 +113,14 @@ def asker_first(name: str) -> str:
 
 def _openness(conn, src: Source, people: set[str], addresses: set[str]) -> str:
     """open: every recipient may see it · warn: a standard channel some recipient isn't in (the card says so; the
-    person decides) · hidden: a private channel, a chat or someone's email they aren't in (never in the email)."""
+    person decides) · hidden: a private channel, a chat or someone's email they aren't in, or anything from before a
+    recipient was added to its chat without the history (Step 11; never in the email)."""
     if src.kind == "mail":                 # an email: only the people it was already between
         return "open" if addresses <= set((src.location or {}).get("people") or []) else "hidden"
     if src.kind == "people":               # the company directory: the whole company sees it
         return "open"
     p = kn.place(conn, src.place_key) if src.place_key else None
-    if p is None:
+    if p is None or kn.hidden_for(conn, src.place_key, source_created(conn, src), people):
         return "hidden"
     if people <= set(p["members"]):
         return "open"

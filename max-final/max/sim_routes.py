@@ -101,6 +101,27 @@ async def reread(knowledge, place_key: str, message_id: str) -> str | None:
 
 # ---------------------------------------------------------------- the routes
 
+def incoming_in(conn, where: str, mid: str, text: str, user: str, name: str, thread_with: str = "",
+                history: list[str] | None = None) -> Incoming | None:
+    """A test request as if it came from Teams: in the person's 1:1 chat ("personal") or in a place (a Max place key:
+    a channel thread whose root post contains `thread_with`, else a new post; a group chat). None: unknown place."""
+    if where == "personal":
+        return Incoming(id=mid, text=text, conversation_id=f"test:{mid}", conversation_type="personal",
+                        asker_id=user, asker_name=name, history=history)
+    p = kn.place(conn, where)
+    if p is None:
+        return None
+    if p["kind"] == "channel":
+        words = thread_with.lower()
+        root = next((m["id"] for m in kn.messages_in(conn, p["key"]) if not m.get("replyToId") and words and
+                     words in str((m.get("body") or {}).get("content", "")).lower()), mid)
+        return Incoming(id=mid, text=text, conversation_id=f"{p['graph_id']};messageid={root}",
+                        conversation_type="channel", asker_id=user, asker_name=name, team_id=p["team_id"],
+                        channel_id=p["graph_id"], thread_root=root, history=history)
+    return Incoming(id=mid, text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
+                    asker_id=user, asker_name=name, history=history)
+
+
 def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None) -> None:
     @web.get("/knowledge/status")
     async def knowledge_status(user: str | None = None):
@@ -344,23 +365,9 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None)
         name = str(body.get("name") or "")
         if not user or not text:
             return JSONResponse({"error": "user and text are required"}, status_code=400)
-        if where == "personal":
-            inc = Incoming(id=mid, text=text, conversation_id=f"test:{mid}", conversation_type="personal",
-                           asker_id=user, asker_name=name)
-        else:
-            p = kn.place(conn, where)
-            if p is None:
-                return JSONResponse({"error": f"unknown place {where}"}, status_code=400)
-            if p["kind"] == "channel":
-                words = str(body.get("thread_with") or "").lower()
-                root = next((m["id"] for m in kn.messages_in(conn, p["key"]) if not m.get("replyToId") and words and
-                             words in str((m.get("body") or {}).get("content", "")).lower()), mid)
-                inc = Incoming(id=mid, text=text, conversation_id=f"{p['graph_id']};messageid={root}",
-                               conversation_type="channel", asker_id=user, asker_name=name, team_id=p["team_id"],
-                               channel_id=p["graph_id"], thread_root=root)
-            else:
-                inc = Incoming(id=mid, text=text, conversation_id=p["graph_id"], conversation_type="groupChat",
-                               asker_id=user, asker_name=name)
+        inc = incoming_in(conn, where, mid, text, user, name, str(body.get("thread_with") or ""))
+        if inc is None:
+            return JSONResponse({"error": f"unknown place {where}"}, status_code=400)
         rid = await answers.take(inc, CaptureOut(), test=True)
         run = await answers.finished(rid)
         paused = rs.paused(conn, rid) or {}
@@ -411,16 +418,19 @@ def register(web: FastAPI, knowledge, answers, nightly_housekeeping, setup=None)
 
     @web.post("/agent/ask")
     async def agent_ask(request: Request):
-        """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, with an
-        optional conversation so far. Nothing is posted to Teams; the answer comes back with its sources."""
+        """The answer test (tests/answer_quality.py) asks here: a question as a person in their 1:1 chat, or (Step 11)
+        in a shared place ("place": a Max place key; the audience is then its members now), with an optional
+        conversation so far. Nothing is posted to Teams; the answer comes back with its sources."""
         body = await request.json()
         question, user = str(body.get("question") or "").strip(), str(body.get("user") or "")
         if not question or not user:
             return JSONResponse({"error": "question and user are required"}, status_code=400)
         mid = uuid.uuid4().hex
-        inc = Incoming(id=mid, text=question, conversation_id=f"test:{mid}", conversation_type="personal",
-                       asker_id=user, asker_name=str(body.get("name") or ""),
-                       history=[str(h) for h in body.get("history") or []])
+        where = str(body.get("place") or "personal")
+        inc = incoming_in(knowledge.conn, where, mid, question, user, str(body.get("name") or ""),
+                          str(body.get("thread_with") or ""), [str(h) for h in body.get("history") or []])
+        if inc is None:
+            return JSONResponse({"error": f"unknown place {where}"}, status_code=400)
         started = time.monotonic()
         rid = await answers.take(inc, CaptureOut(), test=True)
         run = await answers.finished(rid)

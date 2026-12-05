@@ -93,6 +93,24 @@ class MemoryCards:
                         "source": f"from {src['said_by_name']}" + (f" in {place['name']}" if place else "")})
         return out
 
+    def known_service_url(self, given: str = "") -> str:
+        """Where Teams takes Max's messages when the caller has none (a plan, job or 1:1 chat kept without a Teams
+        activity, e.g. a plan made by a route or a chase to someone who never wrote to Max): the given one, else the
+        one the app knows (max/app.py sets it in simulator mode), else the latest one a Teams message to Max came with
+        (one per tenant region in real Teams). "" = the Teams SDK's default (a guess: real Teams, maybe the wrong
+        region). Step 11 fix: chases and the digest went to that default even in the simulator (401)."""
+        if given:
+            return given
+        known = getattr(self, "service_url", "") or ""
+        if known:
+            return known
+        for table in ("runs", "personal_chats"):
+            r = self.conn.execute(f"SELECT service_url FROM {table} WHERE service_url != '' ORDER BY rowid DESC "
+                                  "LIMIT 1").fetchone()
+            if r:
+                return r[0]
+        return ""
+
     async def _personal_out(self, person: str, service_url: str = "", bot_id: str = ""):
         """How to post into this person's 1:1 chat with Max: known once they wrote there, else Max opens it himself
         (where he is installed for them) at the Teams service the run came from (Teams gives it with every
@@ -101,6 +119,7 @@ class MemoryCards:
         jobs = getattr(self, "jobs", None)
         if jobs is not None and jobs.blocked(person):
             return None, None
+        service_url = self.known_service_url(service_url)
         row = mem.personal_chat(self.conn, person)
         if row is None and self.open_personal is not None:
             try:
@@ -113,7 +132,8 @@ class MemoryCards:
                 row = mem.personal_chat(self.conn, person)
         if row is None or self.out_to is None:
             return None, None
-        there = self.out_to({"service_url": row["service_url"], "bot_id": row["bot_id"]}, row["conversation"])
+        there = self.out_to({"service_url": row["service_url"] or service_url, "bot_id": row["bot_id"] or bot_id},
+                            row["conversation"])
         return there, row["conversation"]
 
     async def _my_memory_card(self, job) -> None:

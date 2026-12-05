@@ -51,8 +51,8 @@ async def _query_vector(llm, question: str) -> np.ndarray:
 
 
 async def meaning_search(conn, question: str, places: set[str], llm, limit: int,
-                         min_similarity: float = 0.0) -> list[tuple[int, float]]:
-    ids, mat = kn.vectors(conn, llm.embed_model, places)
+                         min_similarity: float = 0.0, hide: set[int] = frozenset()) -> list[tuple[int, float]]:
+    ids, mat = kn.vectors(conn, llm.embed_model, places, hide)
     if not ids:
         return []
     q = await _query_vector(llm, question)
@@ -61,18 +61,22 @@ async def meaning_search(conn, question: str, places: set[str], llm, limit: int,
     return [(ids[i], float(sims[i])) for i in best if sims[i] >= min_similarity]  # too weak = not related
 
 
-async def search(conn, question: str, user_id: str | None = None, *, places: set[str] | None = None, llm=None,
-                 top: int = 8, min_similarity: float = 0.0) -> list[dict]:
-    """`places`: only these places (the answer's audience, set by code); else the places `user_id` may see."""
+async def search(conn, question: str, user_id: str | None = None, *, places: set[str] | None = None,
+                 audience=None, llm=None, top: int = 8, min_similarity: float = 0.0) -> list[dict]:
+    """`places`: only these places (the answer's audience, set by code); else the places `user_id` may see.
+    `audience` (else `user_id`): who will see the result: pieces from before one of them joined a place without its
+    history are left out (Step 11)."""
     if places is None:
         places = kn.visible_places(conn, user_id) if user_id else set()   # privacy first: nothing else is looked at
+        audience = audience if audience is not None else ({user_id} if user_id else None)
     if not places or not question.strip():
         return []
-    keyword = kn.keyword_search(conn, fts_query(question), places, POOL)
+    hide = kn.pieces_before(conn, kn.history_cutoffs(conn, places, audience)) if audience else set()
+    keyword = kn.keyword_search(conn, fts_query(question), places, POOL, hide)
     meaning = []
     if llm is not None and llm.embed_model:
         try:
-            meaning = await meaning_search(conn, question, places, llm, POOL, min_similarity)
+            meaning = await meaning_search(conn, question, places, llm, POOL, min_similarity, hide)
         except Exception as e:  # e.g. the AI budget is used up or the provider is down: keywords still work
             log.warning("meaning search unavailable, keywords only: %s", e)
     scores: dict[int, float] = {}

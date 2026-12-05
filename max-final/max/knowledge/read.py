@@ -30,8 +30,6 @@ def _latest(*msgs: dict) -> datetime:
     return max(_when(m.get("lastModifiedDateTime") or m.get("createdDateTime")) for m in msgs)
 
 
-async def _members(graph: Graph, url: str) -> list[str]:
-    return [m["userId"] async for m in graph.all(url) if m.get("userId")]
 
 
 async def _keep(conn, key: str, msg: dict) -> bool:
@@ -102,11 +100,13 @@ async def read_place(graph: Graph, conn, files_dir: Path, place_key: str, *, win
 
 async def _channel_place(graph: Graph, conn, tid: str, team_name: str, ch: dict) -> str:
     cid, key = ch["id"], f"channel:{tid}/{ch['id']}"
+    members = [m async for m in graph.all(path("teams", tid, "channels", cid, "members")) if m.get("userId")]
     kn.upsert_place(conn, key=key, kind="channel", team_id=tid, graph_id=cid,
                     # a shared channel has its own members like a private one: never the whole team's
                     name=f"{team_name} > {ch['displayName']}",
                     private=ch.get("membershipType") in ("private", "shared"),
-                    members=await _members(graph, path("teams", tid, "channels", cid, "members")))
+                    members=[m["userId"] for m in members])
+    kn.set_member_since(conn, key, kn.history_starts(members))
     return key
 
 
@@ -129,6 +129,7 @@ async def _chat_place(graph: Graph, conn, chat: dict) -> str:
     name = chat.get("topic") or "Chat: " + ", ".join(sorted(m["displayName"] for m in members))
     kn.upsert_place(conn, key=key, kind="chat", graph_id=chat["id"], name=name,
                     members=[m["userId"] for m in members if m.get("userId")], chat_type=chat.get("chatType") or "")
+    kn.set_member_since(conn, key, kn.history_starts(members))   # added later without the history (Step 11)
     return key
 
 

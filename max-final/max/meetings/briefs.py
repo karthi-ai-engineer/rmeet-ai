@@ -299,8 +299,11 @@ class Briefs:
         horizon = (max(today, start.astimezone(tz).date()) + timedelta(days=b.task_days)).isoformat()
         own_chat = f"chat:{m['chat_id']}"
 
+        cutoffs = kn.history_cutoffs(conn, allowed, members)    # Step 11: nothing from before a late joiner came
         tasks = []
         for t in ps.tasks_in(conn, allowed):
+            if kn.before_cutoff(t["created_at"], cutoffs.get(t["place_key"])):
+                continue
             if t["owner"] not in coming or t["status"] not in ("open", "blocked"):
                 continue
             status = task_status(t, today)
@@ -317,14 +320,14 @@ class Briefs:
         if prev is not None:
             since = min(since, parse(prev["start_at"]))
         decisions = []
-        for d in ps.decisions(conn, allowed, state="active"):
+        for d in ps.decisions(conn, allowed, state="active", cutoffs=cutoffs):
             shared = len(words(d["topic"] + " " + d["what"]) & mwords)
             if shared and parse(d["decided_at"]) >= since:
                 decisions.append((shared, d))
         decisions.sort(key=lambda x: (-x[0], -parse(x[1]["decided_at"]).timestamp()))   # most shared, then newest
         decisions = [d for _, d in decisions]
 
-        files = await self._files(m["subject"] + " " + " ".join(agenda), allowed, mwords)
+        files = await self._files(m["subject"] + " " + " ".join(agenda), allowed, members, mwords)
 
         used = {t["place_key"] for t in tasks} | {d["place_key"] for d in decisions} | {f["place_key"] for f in files}
         ok = await tools.live_places(self.knowledge, set(members), used, {}) if used else set()
@@ -358,13 +361,13 @@ class Briefs:
             "organizer_name": first_name(m["people"][0]) if m["people"] else "", "opted_out": False,
         }
 
-    async def _files(self, query: str, allowed: set[str], mwords: set[str]) -> list[dict]:
-        """Related files: search with the audience's places, files only, the newest version only, sharing a word with
-        the meeting (search order kept)."""
+    async def _files(self, query: str, allowed: set[str], members: set[str], mwords: set[str]) -> list[dict]:
+        """Related files: search with the audience's places (as the audience: nothing from before a late joiner came),
+        files only, the newest version only, sharing a word with the meeting (search order kept)."""
         if not allowed or not query.strip():
             return []
         out, seen = [], set()
-        for h in await self.knowledge.search(query, places=allowed, top=SEARCH_TOP):
+        for h in await self.knowledge.search(query, places=allowed, audience=set(members), top=SEARCH_TOP):
             p = h["piece"]
             loc = p.get("location") or {}
             if p.get("source") != "file" or loc.get("item_id") in seen:
@@ -503,7 +506,7 @@ def register_sim_routes(web, answers) -> None:
     async def briefs_seed(request: Request):
         """TEST ONLY: {"plans": [{"title", "place" (name), "owner" (name), "tasks": [{"title", "owner", "due",
         "status", "note"}]}], "decisions": [{"place", "words" (in the message), "topic", "what", "replaces" (index of
-        an earlier decision in this list)}]} -> the ids made."""
+        an earlier decision in this list), "removed" (true: removed at once, "why")}]} -> the ids made."""
         body = await request.json()
         conn, k = answers.conn, answers.knowledge
         people = await k.directory()
@@ -538,11 +541,15 @@ def register_sim_routes(web, answers) -> None:
                 return JSONResponse({"error": f"no message with {d['words']!r} in {d['place']}"}, status_code=400)
             author = ((msg.get("from") or {}).get("user") or {})
             replaces = made["decisions"][d["replaces"]] if d.get("replaces") is not None else None
-            made["decisions"].append(ps.add_decision(
+            did = ps.add_decision(
                 conn, place_key=place["key"], thread_root=msg.get("replyToId") or msg["id"], topic=d["topic"],
                 what=d["what"], quote=d["words"], message_id=msg["id"], decided_by=author.get("id", ""),
                 decided_by_name=author.get("displayName", ""), decided_at=msg["createdDateTime"],
-                logged_by=author.get("id", ""), logged_by_name=author.get("displayName", ""), replaces=replaces))
+                logged_by=author.get("id", ""), logged_by_name=author.get("displayName", ""), replaces=replaces)
+            if d.get("removed"):        # Step 11: a decision someone removed (kept for audit, never shown)
+                ps.mark_removed(conn, did, by=author.get("id", ""), by_name=author.get("displayName", ""),
+                                why=str(d.get("why") or "asked"))
+            made["decisions"].append(did)
         return made
 
     @web.post("/briefs/unseed")

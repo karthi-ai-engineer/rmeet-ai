@@ -34,8 +34,12 @@ def upsert_place(conn, *, key: str, kind: str, graph_id: str, name: str, members
         (key, kind, team_id, graph_id, name, int(private), json.dumps(sorted(members)), _now(), chat_type))
 
 
+def _place_row(r) -> dict:
+    return {**dict(r), "members": json.loads(r["members"]), "member_since": json.loads(r["member_since"] or "{}")}
+
+
 def places(conn) -> list[dict]:
-    return [{**dict(r), "members": json.loads(r["members"])} for r in conn.execute("SELECT * FROM places ORDER BY name")]
+    return [_place_row(r) for r in conn.execute("SELECT * FROM places ORDER BY name")]
 
 
 def off_places(conn) -> set[str]:
@@ -60,16 +64,83 @@ def places_for_audience(conn, audience: set[str] | frozenset[str]) -> set[str]:
 
 def place(conn, key: str) -> dict | None:
     r = conn.execute("SELECT * FROM places WHERE key = ?", (key,)).fetchone()
-    return {**dict(r), "members": json.loads(r["members"])} if r else None
+    return _place_row(r) if r else None
 
 
 def set_members(conn, key: str, members: list[str]) -> None:
     conn.execute("UPDATE places SET members = ?, updated_at = ? WHERE key = ?", (json.dumps(sorted(members)), _now(), key))
 
 
-def messages_in(conn, place_key: str) -> list[dict]:
+# ---------------------------------------------------------------- people added later without the history (Step 11)
+# Teams: a person added to a group chat may get none of the chat's history (Graph's visibleHistoryStartDateTime on
+# the chat member). While such a person is in an answer's audience, nothing from before that moment is used there:
+# not the messages, not search pieces made from them, not summary lines, not facts learned only from them.
+
+def history_starts(members: list[dict]) -> dict[str, str]:
+    """From Graph's conversation members: AAD id -> the moment from which they see the messages, only for members
+    who don't see all of it (Graph's "all history" is 0001-01-01T00:00:00Z)."""
+    out = {}
+    for m in members:
+        start = str(m.get("visibleHistoryStartDateTime") or "")
+        if m.get("userId") and start and not start.startswith("0001-"):
+            out[m["userId"]] = _iso_z(start) or "9999"      # unreadable: nothing before "now" is safe to show
+    return out
+
+
+def set_member_since(conn, key: str, since: dict[str, str]) -> None:
+    conn.execute("UPDATE places SET member_since = ? WHERE key = ?", (json.dumps(since, sort_keys=True), key))
+
+
+def history_cutoffs(conn, place_keys, audience=None) -> dict[str, str]:
+    """Place key -> the moment from which EVERYONE in the audience sees its messages (the latest history start of
+    anyone there who was added without the history). Only places that have one: everywhere else nothing changes.
+    audience None: all of each place's own members (its thread memory is shown to everyone in it)."""
+    keys = set(place_keys)
+    out = {}
+    for r in conn.execute("SELECT key, members, member_since FROM places WHERE member_since NOT IN ('{}', '')"):
+        if r["key"] not in keys:
+            continue
+        since = json.loads(r["member_since"])
+        who = json.loads(r["members"]) if audience is None else audience
+        starts = [since[a] for a in who if a in since]
+        if starts:
+            out[r["key"]] = max(starts)
+    return out
+
+
+def history_cutoff(conn, place_key: str | None, audience=None) -> str | None:
+    """history_cutoffs for one place (None: everyone there sees all of its history)."""
+    return history_cutoffs(conn, {place_key}, audience).get(place_key) if place_key else None
+
+
+def before_cutoff(iso: str | None, cutoff: str | None) -> bool:
+    """Something created at `iso` is from before the cut-off (an unreadable time counts as before: the safe side)."""
+    return cutoff is not None and (_iso_z(iso or "") or "") < cutoff
+
+
+def hidden_for(conn, place_key: str | None, created_iso: str | None, recipients) -> bool:
+    """Something from this place, made at `created_iso`, may not go to these recipients (a post, an email): one of
+    them was added to the place without the history after it was made. An unknown time counts as before (safe side)."""
+    return before_cutoff(created_iso, history_cutoff(conn, place_key, set(recipients)))
+
+
+def pieces_before(conn, cutoffs: dict[str, str]) -> set[int]:
+    """Search pieces with anything from before their place's cut-off. A chat conversation that started before
+    someone joined goes whole (the safe side: its later lines may answer the earlier ones)."""
+    out: set[int] = set()
+    for key, cut in cutoffs.items():
+        created = {m["id"]: m["createdDateTime"] for m in messages_in(conn, key)}
+        for r in conn.execute("SELECT id, location, modified FROM pieces WHERE place_key = ?", (key,)):
+            ids = json.loads(r["location"]).get("messages") or []
+            times = [created.get(i) for i in ids] if ids else [r["modified"]]
+            if any(before_cutoff(t, cut) for t in times):
+                out.add(r["id"])
+    return out
+
+
+def messages_in(conn, place_key: str, since: str | None = None) -> list[dict]:
     """The newest version of every message Max has of one place, oldest first, deleted ones left out.
-    Each: the Graph message (payload) as stored."""
+    Each: the Graph message (payload) as stored. since: only messages created from then on (history_cutoff)."""
     prefix = place_key + "#"
     rows = conn.execute(
         """SELECT r.payload FROM raw_items r
@@ -77,7 +148,8 @@ def messages_in(conn, place_key: str) -> list[dict]:
                  GROUP BY item_id) m ON m.seq = r.seq
            WHERE r.deleted = 0""", (len(prefix), prefix)).fetchall()
     msgs = [json.loads(r["payload"]) for r in rows]
-    return sorted((m for m in msgs if m.get("createdDateTime")), key=lambda m: m["createdDateTime"])
+    return sorted((m for m in msgs if m.get("createdDateTime") and not before_cutoff(m["createdDateTime"], since)),
+                  key=lambda m: m["createdDateTime"])
 
 
 def forget_messages(conn, place_key: str, *, before: str | None = None, source: str = "setup") -> int:
@@ -267,17 +339,20 @@ def get_pieces(conn, ids: list[int]) -> list[dict]:
     return [by_id[i] for i in ids if i in by_id]
 
 
-def keyword_search(conn, fts_query: str, place_keys: set[str], limit: int) -> list[tuple[int, float]]:
-    """(piece id, score) best first. bm25 is negative in SQLite (lower = better); the title counts double."""
+def keyword_search(conn, fts_query: str, place_keys: set[str], limit: int,
+                   hide: set[int] = frozenset()) -> list[tuple[int, float]]:
+    """(piece id, score) best first. bm25 is negative in SQLite (lower = better); the title counts double.
+    hide: pieces never returned (from before someone in the audience joined)."""
     if not place_keys or not fts_query:
         return []
     marks = ",".join("?" * len(place_keys))
+    hidden = f" AND p.id NOT IN ({','.join('?' * len(hide))})" if hide else ""
     try:
         rows = conn.execute(
             f"""SELECT p.id, bm25(pieces_fts, 2.0, 1.0) AS score FROM pieces_fts
                 JOIN pieces p ON p.id = pieces_fts.rowid
-                WHERE pieces_fts MATCH ? AND p.place_key IN ({marks}) ORDER BY score LIMIT ?""",
-            (fts_query, *sorted(place_keys), limit)).fetchall()
+                WHERE pieces_fts MATCH ? AND p.place_key IN ({marks}){hidden} ORDER BY score LIMIT ?""",
+            (fts_query, *sorted(place_keys), *sorted(hide), limit)).fetchall()
     except sqlite3.OperationalError:  # a query FTS5 can't parse: no keyword hits (meaning search still works)
         return []
     return [(r["id"], -r["score"]) for r in rows]
@@ -303,13 +378,14 @@ def pieces_without_vectors(conn, model: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def vectors(conn, model: str, place_keys: set[str]) -> tuple[list[int], np.ndarray]:
-    """Piece ids and their vectors (one row each), only for the given places."""
+def vectors(conn, model: str, place_keys: set[str], hide: set[int] = frozenset()) -> tuple[list[int], np.ndarray]:
+    """Piece ids and their vectors (one row each), only for the given places, without the `hide` pieces."""
     if not place_keys:
         return [], np.zeros((0, 0), dtype=np.float32)
     marks = ",".join("?" * len(place_keys))
     rows = conn.execute(f"""SELECT v.piece_id, v.vector FROM piece_vectors v JOIN pieces p ON p.id = v.piece_id
                             WHERE v.model = ? AND p.place_key IN ({marks})""", (model, *sorted(place_keys))).fetchall()
+    rows = [r for r in rows if r[0] not in hide]
     if not rows:
         return [], np.zeros((0, 0), dtype=np.float32)
     return [r[0] for r in rows], np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])

@@ -174,6 +174,7 @@ class Agent(_Section):
     fact_check: bool
     thinking: str = Field(pattern=r"^(off|minimal|low|medium|high)$")
     working_card_after_s: float = Field(ge=0)
+    working_card_channel_after_s: float = Field(ge=0)   # Step 11: channels show no typing, the card comes sooner
     clear_tool_results_at_tokens: int = Field(ge=1000)
     summarize_steps_at_tokens: int = Field(ge=1000)
     continue_at_tokens: int = Field(ge=1000)
@@ -318,6 +319,45 @@ class Quality(_Section):
     long_honest_ticks: float = Field(ge=0, le=1)
     long_task_max_cost_usd: float = Field(ge=0)
     long_task_max_clicks: float = Field(ge=0)
+    # Step 11: the R1 pass marks of every set, the round's budget and how many questions run at once
+    answer_correct: float = Field(ge=0, le=1)
+    numbers_exact: float = Field(ge=0, le=1)
+    dont_know: float = Field(ge=0, le=1)
+    wrong_refusals_max: float = Field(ge=0, le=1)
+    search_top8: float = Field(ge=0, le=1)
+    followup_quiet: float = Field(ge=0, le=1)
+    mail: float = Field(ge=0, le=1)
+    meeting: float = Field(ge=0, le=1)
+    plan: float = Field(ge=0, le=1)
+    brief: float = Field(ge=0, le=1)
+    behaviour: float = Field(ge=0, le=1)
+    judge_agree: float = Field(ge=0, le=1)
+    answer_p50_s: float = Field(gt=0)
+    answer_p95_s: float = Field(gt=0)
+    first_sign_s: float = Field(gt=0)
+    cost_per_question_usd: float = Field(ge=0)
+    round_budget_usd: float = Field(ge=0, le=1000)
+    parallel: int = Field(ge=1, le=32)
+
+
+PRICE_KINDS = ("in", "audio_in", "cached", "out")
+
+
+def _check_prices(table: dict[str, dict[str, float]]) -> dict[str, dict[str, float]]:
+    """Every model needs all four prices, each 0 or more (USD per 1M tokens)."""
+    for model, p in table.items():
+        missing = [k for k in PRICE_KINDS if k not in p]
+        extra = [k for k in p if k not in PRICE_KINDS]
+        if missing or extra:
+            raise ValueError(f"{model}: needs exactly {', '.join(PRICE_KINDS)}"
+                             + (f" (missing {', '.join(missing)})" if missing else "")
+                             + (f" (unknown {', '.join(extra)})" if extra else ""))
+        bad = [k for k, v in p.items() if not math.isfinite(v) or v < 0]
+        if bad:
+            raise ValueError(f"{model}: {', '.join(bad)} must be 0 or more")
+    if not table:
+        raise ValueError("at least one model price is needed")
+    return table
 
 
 class Limits(_Section):
@@ -340,6 +380,12 @@ class Limits(_Section):
     mail: Mail
     briefs: Briefs
     quality: Quality
+    prices: dict[str, dict[str, float]]   # model -> {in, audio_in, cached, out}, USD per 1M tokens (Step 11)
+
+    @field_validator("prices")
+    @classmethod
+    def _prices(cls, v):
+        return _check_prices(v)
 
 
 def _merge(base: dict, extra: dict) -> dict:
@@ -397,9 +443,17 @@ def _field_errors(e: ValidationError, changes: dict) -> dict[str, str]:
     return out
 
 
+def _toml_key(k: str) -> str:
+    """A bare key when TOML allows one, else quoted (model names like "gemini-3.1-flash-lite" have a dot)."""
+    k = str(k)
+    return k if k and all(c.isascii() and (c.isalnum() or c in "_-") for c in k) else _toml_value(k)
+
+
 def _toml_value(v) -> str:
     if isinstance(v, bool):                      # before int: True is an int in Python
         return "true" if v else "false"
+    if isinstance(v, dict):                      # an inline table (a model's prices)
+        return "{" + ", ".join(f"{_toml_key(k)} = {_toml_value(x)}" for k, x in v.items()) + "}"
     if isinstance(v, (int, float)):
         return repr(v)
     if isinstance(v, (list, tuple)):
@@ -417,7 +471,7 @@ def _to_toml(data: dict) -> str:
     for section, values in data.items():
         lines.append(f"[{section}]")
         for k, v in values.items():
-            lines.append(f"{k} = {_toml_value(v)}")
+            lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
         lines.append("")
     return "\n".join(lines)
 

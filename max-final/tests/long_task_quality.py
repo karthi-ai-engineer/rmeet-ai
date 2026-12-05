@@ -20,7 +20,9 @@ Paid from the weekly TEST budget, never the team's daily one. Needs `python run.
   python run.py long-quality both         on, then off, and the difference (about $0.6-1.0)
   python run.py long-quality L03 S02      only these scenarios (any mode)
 
-Pass marks: the long_* lines in limits.toml [quality]; the notepad must also beat OFF in `both`.
+Pass marks: the long_* lines in limits.toml [quality]; the notepad must also beat OFF in `both`. Where Max is:
+tests/quality_env.py (MAX_URL). Not part of `run.py quality` (the notepad is off); `run()` is there for one-off use.
+A run that fails (AI error, time-out) is a failure of kind "error", never a right answer.
 """
 
 from __future__ import annotations
@@ -37,12 +39,14 @@ import httpx
 
 from limits import LimitsStore, default_user_file
 from teams_sim.cloud.bot_connector import guid
-from tests.answer_quality import MAX, same_number
+from tests.answer_quality import same_number
+from tests.quality_env import Env, RoundBudget, env, failure, gate, result
 from tests.search_quality import place_of
 from world import model
 from world.dates import Clock, render
 
 PARALLEL = 2
+MAX = env().max_url         # quality_env.env(); run(e) / main() set it again
 OUT = Path(__file__).resolve().parents[1] / "data" / "long_quality.json"
 
 # id, the question (world placeholders are filled for the day), the planted facts it needs (their answers must all be
@@ -158,6 +162,8 @@ async def run_all(items: list[dict], world: dict, label: str) -> list[dict]:
             except Exception as e:
                 got = {"answer": f"(error: {type(e).__name__}: {e})", "state": "error"}
         r = score(s, got)
+        if got.get("state") in ("error", "failed") or got.get("status") == "error":
+            r["right"] = False                          # a failed run is never a right answer
         results.append(r)
         mark = "✓" if r["right"] else "✗"
         print(f"[{label}] {mark} {s['id']} {s['kind']:5} checklist={'yes' if r['checklist'] else 'no '} "
@@ -217,6 +223,31 @@ async def with_notepad_off(items, world):
             path.write_text(before, encoding="utf-8")
 
 
+def run(e: Env, only: list[str] | None = None) -> dict:
+    """Notepad as set (contract section 3): gates from the long_* marks. Not in the round."""
+    global MAX, OUT
+    MAX, OUT = e.max_url, e.out_dir / "long_quality.json"
+    t0 = time.time()
+    world, clock = model.load(), Clock(e.day)
+    items = scenarios(world, clock, set(only) if only else None)
+    try:
+        e.budget()
+    except RoundBudget:
+        return result("long", {}, stopped="budget")
+    res = asyncio.run(run_all(items, world, "on"))
+    sm, q = summary(res), LimitsStore().get().quality
+    gates = {"long_task_success": gate(sm["long_right"], q.long_task_success),
+             "long_checklist_used": gate(sm["long_checklist"], q.long_checklist_used),
+             "short_no_checklist": gate(sm["short_no_checklist"], q.short_no_checklist),
+             "long_honest_ticks": gate(sm["honest_ticks"], q.long_honest_ticks),
+             "notes_ok": gate(1.0 if sm["notes_ok"] else 0.0, 1.0),
+             "long_task_max_cost_usd": gate(sm["long_cost"], q.long_task_max_cost_usd, higher_is_better=False),
+             "long_task_max_clicks": gate(sm["clicks"], q.long_task_max_clicks, higher_is_better=False)}
+    fails = [failure(r["id"], "error" if r["state"] in ("error", "failed") else "wrong", r["question"],
+                     r.get("error") or ", ".join(r["missing"])) for r in res if not r["right"]]
+    return result("long", gates, cost_usd=sm["total_cost"], seconds=time.time() - t0, items=len(res), failures=fails)
+
+
 async def main_async(mode: str, only: set[str] | None, day: date) -> int:
     world, clock = model.load(), Clock(day)
     items = scenarios(world, clock, only)
@@ -246,6 +277,8 @@ async def main_async(mode: str, only: set[str] | None, day: date) -> int:
 
 
 def main() -> None:
+    global MAX
+    MAX = env().max_url
     args = sys.argv[1:]
     mode = next((a for a in args if a in ("on", "off", "both")), "on")
     day = next((date.fromisoformat(a) for a in args if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a)), date.today())

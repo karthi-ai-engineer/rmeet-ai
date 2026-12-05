@@ -346,3 +346,83 @@ closed in Step 11; (5) weekly test budget $12 for that week, a round budget sett
 12. **R1 gates with no test yet:** one scripted-AI e2e where the main model fails and the backup answers; a free
    screenshot pass of all screens in light, dark and high contrast. B10 asks in the sync chat. B18-B22, B24 and
    test 26 are re-checked against Step 10 once it is merged.
+
+## Results (5 Dec 2026, HP Omen)
+
+### The final state
+- **3 full runs in a row: PASSED** on one code fingerprint (10:32-11:19): each run `run.py test` 1,401 passed +
+  `run.py e2e` 42 passed, 0 failures, 0 retries.
+- **Final real-AI round** (`data/quality/2026-12-05-1119.json`, $1.53, 60 min, `gemini-3.1-flash-lite`): every gate
+  passes except **one memory gate** (see "Not passed" below). 0 leaks everywhere, every must-pass check passed.
+
+| Set | Final round | Mark |
+|---|---|---|
+| Search: right piece in top 8 | 95.6% · old text never found 100% · canary sweep 0 leaks | 90% |
+| Answers (255) | correct 97.2% · numbers 100% · "I don't know" 97.5% · wrong refusals 0.5% · leaks 0 · $0.0037 / question | 85 / 100 / 90 / ≤5% / 0 / ≤$0.01 |
+| Mail (15) | 97% · hard checks 100% | 90% |
+| Meetings (12) | 94.7% · hard 100% | 90% |
+| Plans (10) | 94.7% · hard 100% | 80% |
+| Behaviour B01-B25 | 100% · hard 100% | 90% |
+| Follow-ups (60 messages) | quiet on 100% not for Max | 98% |
+| Memory (worst of 3 runs) | facts 100% / found 95.5% / changes 100% / "don't know" 100% / forgetting 100% / lessons 100% / leaks 0 · **summary items kept 75%** | 95% |
+| Briefs | 100% on every check | |
+| Speed | first sign p95 1.68 s · answer p50 6.1 s · p95 10.9 s | 2 / 8 / 20 s |
+| Judge check | **pending**: Karthi marks the 40 answers in `tests/judge_marks.yaml` | 85% agree |
+
+### Not passed: memory "summary items kept" 75% (one run of three)
+In one of the memory set's 3 runs, the thread summary of the sync chat dropped 2 of its 8 probe items (S01 an early
+decision in a long chat, S05 the late price list as an open action item). The same probes passed in every run of the
+rounds at 05:17, 07:06 and 08:44 and in the partial check at 10:25 (about 15 runs): this is the AI summarising
+differently once, not a code path that fails. No privacy or must-pass check is involved. **Recheck on the same code
+right after the round** (`2026-12-05-1220.json`, 3 more runs, $0.19): all 11 memory gates pass, summary items kept
+100%. Karthi decides whether R1 accepts it or the summary prompt gets another pass.
+
+### The rounds of the day
+| Round | $ / min | What it found (each fixed with a test) |
+|---|---|---|
+| 01:03 | 1.52 / 73 | numbers 97%, plans 74%, behaviour 77% + hard fails, forgetting 67%, first sign 5.7 s → Fixers A (answers) + B (behaviour), code review (4 must-fix, 6 should-fix) |
+| 05:17 | 1.49 / 56 | plans 79%: a long chat read only on page 1 (the price list was on page 2); memory: Max's OWN old messages indexed as team knowledge in a fresh read |
+| 07:06 | 1.49 / 52 | memory A3: "ask Lena, it usually falls under Finance" (a person guessed from a job title) |
+| 08:44 | 1.52 / 62 | B01 a "remind me" reminder posted in the channel (must pass); B18 a post refused and Max gave up; s06 "the buyer" not asked about; s07 a weekday-only test on a Saturday |
+| 11:19 | 1.53 / 60 | final: all pass except memory summary_kept 75% (above) |
+
+### Fixes from the rounds (Max's code, each with a unit test in `tests/unit/test_final_round_fixes.py`,
+`test_jobs.py`, `test_review_fixes_product.py`)
+1. **Pages say what is still unread** (`tools.more_pages`): a page of `read_thread` / `list_recent` that is not the
+   last ends with "NOT THE END: page 2 of 2 has the newer messages, from …". Plans now see the whole chat.
+2. **Max knows his own app id before he reads anything** (`config.own_app_id`; the simulator's fixed id in sim mode,
+   the registration's client id in real Teams): his own past posts are never indexed as a source.
+3. **No owner guessed from a department** when nothing is found (`prompts/max.md`, narrow: finding who "the buyer"
+   is from job titles is still fine).
+4. **"Remind me" is private, whatever the model picks** (`job_tools.asked_privately`): a reminder goes to a shared
+   place only when the person's own words say us / everyone / here / this channel.
+5. **A refused post tells the model which source was closed** and to cite one everyone there can see; at Approve
+   (read by the approver) the message stays plain, naming no place. Refusals are logged (which check, which source
+   ids; never the details).
+6. **A date's year is not a "private detail"** (`tools.details`): "Fri 22 Jan 2027" no longer counts "2027".
+7. **A role means ask** (`skills/meetings.md`): "set up a meeting with the buyer" → ask which person (Praga, Mei, or
+   Northwind's Hannah Weiss). Not yet every time: the final round's s06 still took Hannah once (meetings 94.7%).
+8. Test fix: `meeting_quality` s07 on a weekend (the next check-in is already "next week"): a question about it is
+   right.
+
+Earlier in Step 11 (before the first round, from the plan): late-joiner privacy everywhere (decisions, plans,
+briefs, posts, email, search), `tasks.done_at` for the digest, silence = OK keeps the card clickable, the reading
+window pinned to the simulator's day, place names however written, quote-replies named to the model, the Working
+card after 1 s in channels, the simulator's "delete a message" and late joiners, prices and every quality mark as
+settings, `run.py quality`.
+
+### R1 gates without a test of their own (honest list)
+- **Backup model takes over:** unit tests + `run.py check` live fallback drill (5 Dec: PASS, main → backup in 0.4 s).
+  No browser test of it (planned in the plan review fixes, item 12; not built).
+- **Screens in light / dark / high contrast:** no new screenshot pass in Step 11. Karthi's scripted working day is
+  the check.
+
+### Cost of Step 11
+$9.26 of the $12 weekly test budget on 5 Dec (5 full rounds $7.55, two fixers $1.23, partial checks ~$0.5).
+
+### Karthi's part (`step-11-karthi-checks.md`)
+1. Spot-check the 25 new questions listed there.
+2. Mark the 40 answers in `tests/judge_marks.yaml` (`karthi: true / false`, ~20 min). The next round then reports the
+   judge agreement (target 85%).
+3. Play the scripted working day in the browser with the real AI (≤ $0.20).
+4. Decide: memory summary_kept 75% in one run of three, accept for R1 or one more prompt pass.

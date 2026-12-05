@@ -1,6 +1,6 @@
 # Max final: handover
 
-Last updated: 4 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
+Last updated: 5 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
 
 ## 1. Where we are in one minute
 
@@ -9,6 +9,10 @@ Last updated: 4 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
   Step 0 foundation · Step 1 any AI provider + one limits file (merged into `max-final`) · **Step 2 simulated Teams
   in the browser** (branch `step-2`): people, departments, channels (one private), chats, live updates; Max connects
   through the **real Bot Framework contract** (Teams SDK for Python) and says hello. `docs/plans/step-2.md`.
+  **Step 11 R1 ready** (branch `step-11`, 5 Dec, on the HP Omen): 255 questions + 62 behaviour scenarios, one command
+  for the whole real-AI round (`python run.py quality`), late-joiner privacy everywhere, 3 full runs in a row passed,
+  final round all green except one memory gate in one run of three. Waiting for Karthi's checks.
+  `docs/plans/step-11.md` (Results).
   **Step 3 Thirdwave's world** (branch `step-3`): 45 days of history (~1,280 messages), 40 real files (Excel,
   PowerPoint, Word, PDF incl. scans, images), 116 planted facts proven by code, dates that slide to today.
   `docs/plans/step-3.md`, `world/README.md`.
@@ -130,9 +134,24 @@ Notes:
     `git config user.email 296384397+karthi-ai-engineer@users.noreply.github.com`: set both on the new clone).
 - **Start Claude Code on the Omen** in the `max-final` folder and say: "Read HANDOVER.md and continue Step 11".
 
-## 5. Next session: start here (4 Dec 2026)
+## 5. Next session: start here (5 Dec 2026)
 
-**Where we stopped (4 Dec):**
+**Where we stopped (5 Dec, Step 11 on the HP Omen):**
+- **Step 11 built and tested** (branch `step-11`, not committed yet: Karthi commits). Results, fixes, the 5 rounds of
+  the day and the honest gaps: `docs/plans/step-11.md` → Results. R1 checklist status: `12-build-plan.md` Part 2.
+- 3 full runs in a row passed (1,401 unit + 42 browser each, same code). Final real-AI round
+  `data/quality/2026-12-05-1119.json`: every gate passes, 0 leaks, except memory "summary items kept" 75% in one run
+  of three (passed in ~15 other runs).
+- **Karthi's part before R1 is signed off** (`docs/plans/step-11-karthi-checks.md`): spot-check 25 questions; mark
+  the 40 answers in `tests/judge_marks.yaml` (`karthi: true/false`); play the scripted working day; decide on the
+  memory summary gate; open question F309 / F312 (an account number and a cost centre treated as not shareable).
+- After the marks: one more `python run.py quality` (~60 min, ~$1.5) reports the judge agreement (target 85%).
+- `data/limits.toml` (local, $12 test week): $9.26 used on 5 Dec. Delete it after Step 11.
+- This PC only: the Teams screens need a 64-bit Node (`local-node/`, git-excluded); file reading on the GPU
+  (`local-gpu/use_gpu.ps1` again after a `run.py setup`).
+- **After R1: Max Meeting** (unchanged plan below).
+
+**Earlier (4 Dec):**
 - **Step 10 DONE** (branch `step-10`): unit 1,302 + browser 41 pass. Waiting for Karthi's OK to merge into
   `max-final` and push.
 - **Next: Step 11 (R1 ready), on the HP Omen at home** (branch `step-11` from `max-final`). Plan:

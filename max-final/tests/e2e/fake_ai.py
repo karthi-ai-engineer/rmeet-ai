@@ -4,6 +4,7 @@ openai_compatible provider), so Max runs exactly as with a real model, for free 
 
 The script, like a careful model would do it:
   a greeting ("hi", "hello")       -> "Hi <name>, I'm Max 👋"
+  "make a plan due 2026-12-08"     -> search, then one task (Banner draft, Rachitaa, due that day): the working day
   a question, nothing searched yet -> call search_knowledge with the question
   after a search                   -> answer with the first source found, or "not found"
   helper steps (no tools)          -> re-rank: the first pieces in order; fact-check: ok
@@ -46,6 +47,15 @@ def _plans(text: str, results: list[dict], body: dict) -> dict | None:
     last = results[-1]["content"] if results else ""
     if body.get("tool_choice") == "none":
         return None
+    due = re.search(r"\bmake a plan due (\d{4}-\d{2}-\d{2})\b", text, re.I)
+    if due:                                                   # Step 11 working day: one task, due that day (the
+        if not results:                                       # test computes it from the simulator's clock)
+            return _call("search_knowledge", {"query": "launch post"})
+        if last.startswith(("Approved", "Denied", "Problem")):
+            return {"content": f"{last.split(' Tell')[0].split(' Say')[0]}\nSTATUS: answered"}
+        sid = re.search(r"\[(S\d+)\]", last)
+        return _call("propose_tasks", {"plan_title": "Banner plan", "items": [
+            {"title": "Banner draft", "owner": "Rachitaa", "due": due.group(1), "source": sid.group(1) if sid else "S1"}]})
     if re.search(r"\bmake a dated plan\b", text, re.I):      # Step 8 round 2: one task, due the Tuesday after
         if not results:                                       # next Monday (team time), for the chase + digest test
             return _call("search_knowledge", {"query": "launch post"})

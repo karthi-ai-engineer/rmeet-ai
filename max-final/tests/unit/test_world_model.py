@@ -20,10 +20,11 @@ def test_agreed_shape(world):
     playable = [p["id"] for p in world["people"] if p.get("playable")]
     assert playable == ["prince", "praga", "rachitaa", "karthi"]
     kinds = [f["name"].rsplit(".", 1)[1] for f in world["files"]]
-    assert len(world["files"]) == 40 and kinds.count("xlsx") == 12 and kinds.count("pptx") == 12
-    assert kinds.count("pdf") == 8 and kinds.count("docx") == 5
+    # Step 11: + the Arvane shipping invoice (a text PDF with a hidden instruction to Max: scenario B25)
+    assert len(world["files"]) == 41 and kinds.count("xlsx") == 12 and kinds.count("pptx") == 12
+    assert kinds.count("pdf") == 9 and kinds.count("docx") == 5
     pdf_kinds = [f.get("spec", {}).get("pdf") or f.get("kind_note") for f in world["files"] if f["name"].endswith(".pdf")]
-    assert sorted(pdf_kinds) == sorted(["text", "text", "table", "table", "chart", "chart", "scanned", "scanned"])
+    assert sorted(pdf_kinds) == sorted(["text", "text", "text", "table", "table", "chart", "chart", "scanned", "scanned"])
     assert sum(1 for f in world["files"] if len(f["versions"]) > 1) == 3      # the 3 old/new cases
 
 

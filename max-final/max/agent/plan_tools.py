@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from max.agent.tools import Run, ToolError, ToolResult, _day, live_check, message_link, tool
+from max.agent.tools import Run, ToolError, ToolResult, _day, live_check, message_link, message_now, tool
 from max.plans import decisions as dec
 from max.plans import tasks as tk
 from max.store import knowledge as kn
@@ -61,8 +61,12 @@ class DecisionArgs(BaseModel):
                                                          "decisions on the same topic: the id it replaces, or 0 for none")
 
 
-NOT_READING = ("I'm not reading this place (the team lead turned it off on the setup page), so I can't log "
-               "decisions or make plans here.")
+NOT_READING_SAY = ("I'm not reading this place (the team lead turned it off on the Setup page), so I can't log "
+                   "decisions or make plans here.")
+# Step 11 fix (B19): the model told people "I don't have access to this channel, ask me in our 1:1 chat" (wrong
+# reason, wrong advice): the words to say are given, as schedule_job gives its time
+NOT_READING = (f"Not done: this place is turned off on the Setup page, so you don't read it. Tell them in one line, in "
+               f"these words: \"{NOT_READING_SAY}\" Don't suggest another place or chat.")
 
 
 def check_decision(run: Run, args: DecisionArgs, places: set[str]) -> tuple[dict, list[dict]]:
@@ -138,7 +142,7 @@ async def list_decisions(run: Run, args: ListDecisionsArgs) -> ToolResult:
     search for those and say they are 'from chat, not in the log'."""
     conn = run.knowledge.conn
     places = await _places(run)
-    found = ps.decisions(conn, places)
+    found = ps.decisions(conn, places, cutoffs=kn.history_cutoffs(conn, places, run.audience))
     if args.topic:
         want = ps.words(args.topic)
         found = [d for d in found if want & ps.words(d["topic"] + " " + d["what"])]
@@ -160,7 +164,9 @@ async def list_decisions(run: Run, args: ListDecisionsArgs) -> ToolResult:
                        link=message_link(place, d["message_id"], d["thread_root"])
                        if place.get("graph_id") else "",
                        location={"kind": "messages", "place": d["place_key"], "messages": [d["message_id"]]})
-        lines.append(f"[{src.sid}] {decision_line(conn, d, run.tz)} · \"{d['quote'][:200]}\"")
+        said = message_now(run, d["place_key"], d["message_id"])   # its message as it is now: the concrete date
+        extra = f" · its message now: \"{said}\"" if said and said[:80] not in d["quote"] else ""
+        lines.append(f"[{src.sid}] {decision_line(conn, d, run.tz)} · \"{d['quote'][:200]}\"{extra}")
         sids.append(src.sid)
     return ToolResult("\n".join(lines), sids)
 
@@ -228,7 +234,9 @@ async def list_tasks(run: Run, args: ListTasksArgs) -> ToolResult:
     places everyone here may see."""
     conn = run.knowledge.conn
     today = datetime.now(run.tz).date()
-    plans = [p for p in ps.plans_in(conn, await _places(run)) if not args.plan or p["id"] == args.plan]
+    places = await _places(run)
+    plans = [p for p in ps.plans_in(conn, places, cutoffs=kn.history_cutoffs(conn, places, run.audience))
+             if not args.plan or p["id"] == args.plan]
     if not plans:
         return ToolResult("There are no plans here yet. People make one with '@Max make a plan from this'.",
                           note="nothing found")

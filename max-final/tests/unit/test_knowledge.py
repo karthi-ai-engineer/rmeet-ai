@@ -167,28 +167,8 @@ def test_weak_meaning_matches_are_dropped(tmp_path):
     assert [h[0] for h in hits] == [ids[0]]
 
 
-def test_privacy_sweep_every_fact_every_person(world):
-    """The canary sweep (step-4.md): every fact question, asked by every playable person, top 40: nothing may come
-    from a place the person isn't a member of."""
-    from datetime import date
-
-    from world import model as wmodel
-    from world.dates import Clock, render
-
-    w, clock = wmodel.load(), Clock(date(2026, 11, 27))
-    people = [p["id"] for p in w["people"] if p.get("playable")]
-    questions = [render(f["q"], clock) for f in w["facts"]] + ["BLUEHERON", "budget", "GPU budget BLUEHERON.xlsx"]
-
-    async def sweep():
-        leaks = []
-        for pid in people:
-            allowed = kn.visible_places(world["conn"], user(pid))
-            for q in questions:
-                for h in await search(world["conn"], q, user(pid), top=40):
-                    if h["piece"]["place_key"] not in allowed:
-                        leaks.append((pid, q, h["piece"]["title"]))
-        return leaks
-    assert asyncio.run(sweep()) == []
+# The canary sweep "every fact question x every playable person" lives in test_question_set.py
+# (test_search_sweep_every_person, Step 11: one copy only, plan review fix 10).
 
 
 def test_unchanged_pieces_keep_their_meaning_vectors(tmp_path):

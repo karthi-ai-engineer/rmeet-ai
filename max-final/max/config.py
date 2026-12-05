@@ -25,6 +25,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from pydantic_settings.exceptions import SettingsError
 
 ROOT = Path(__file__).resolve().parent.parent
+SIM_APP_ID = "e11a04e2-6f90-522a-badb-6bc0f562d288"   # the simulated Teams' id for Max (= teams_sim BOT_APP_ID, a test checks)
 
 GEMINI_DEFAULT_MODEL = "gemini-3.1-flash-lite"
 GEMINI_DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -211,6 +212,13 @@ class TeamsSettings(BaseSettings):
     @property
     def bot_host(self) -> str:
         return "127.0.0.1" if self.teams_mode == "sim" else "0.0.0.0"
+
+    @property
+    def own_app_id(self) -> str:
+        """Max's own app id, known before he reads anything, so his own past posts are never indexed as a source.
+        Real Teams: the registration's client id. The simulator: its fixed id for Max (Step 11: a fresh read before
+        the first message to Max indexed his old "Kenji handles the warranty returns" as team knowledge)."""
+        return self.client_id or (SIM_APP_ID if self.teams_mode == "sim" else "")
 
 
 def load_teams_settings(**overrides) -> TeamsSettings:

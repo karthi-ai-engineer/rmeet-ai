@@ -44,13 +44,25 @@ def decision(conn, decision_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def decisions(conn, places, *, state: str | None = None) -> list[dict]:
-    """Decisions said in these places, newest first. Removed ones never (Step 10: kept for audit only)."""
+def _after_cutoff(rows: list[dict], cutoffs: dict[str, str] | None, field: str) -> list[dict]:
+    """Step 11 (late joiners): leave out what was said in a place before its cut-off (someone in the audience was
+    added without the history: max.store.knowledge.history_cutoffs). No cut-offs: everything, as before."""
+    if not cutoffs:
+        return rows
+    from max.store.knowledge import before_cutoff
+
+    return [r for r in rows if not before_cutoff(r[field], cutoffs.get(r["place_key"]))]
+
+
+def decisions(conn, places, *, state: str | None = None, cutoffs: dict[str, str] | None = None) -> list[dict]:
+    """Decisions said in these places, newest first. Removed ones never (Step 10: kept for audit only); ones said
+    before a place's cut-off (Step 11: a late joiner in the audience) neither."""
     marks, args = _in(places)
     sql = f"SELECT * FROM decisions WHERE place_key IN ({marks}) AND state != 'removed'"
     if state:
         sql, args = sql + " AND state = ?", args + [state]
-    return [dict(r) for r in conn.execute(sql + " ORDER BY decided_at DESC, id DESC", args)]
+    rows = [dict(r) for r in conn.execute(sql + " ORDER BY decided_at DESC, id DESC", args)]
+    return _after_cutoff(rows, cutoffs, "decided_at")
 
 
 def logged(conn, place_key: str, message_id: str, what: str) -> dict | None:
@@ -117,10 +129,13 @@ def plan(conn, plan_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def plans_in(conn, places) -> list[dict]:
+def plans_in(conn, places, *, cutoffs: dict[str, str] | None = None) -> list[dict]:
+    """Plans made in these places, oldest first; ones made before a place's cut-off (Step 11: a late joiner in the
+    audience) left out."""
     marks, args = _in(places)
-    return [dict(r) for r in conn.execute(f"SELECT * FROM plans WHERE place_key IN ({marks}) ORDER BY created_at",
+    rows = [dict(r) for r in conn.execute(f"SELECT * FROM plans WHERE place_key IN ({marks}) ORDER BY created_at",
                                           args)]
+    return _after_cutoff(rows, cutoffs, "created_at")
 
 
 def set_card(conn, plan_id: int, card_id: str, conversation: str | None = None) -> None:
@@ -163,10 +178,24 @@ def update_task(conn, task_id: int, **changes) -> dict | None:
     sets = {k: v for k, v in changes.items() if k in FIELDS}
     if not sets:
         return task(conn, task_id)
+    now = _now()
+    if "status" in sets:          # Step 11: when it was done (the digest's "done this week"), not its last change
+        before = task(conn, task_id)
+        if sets["status"] == "done" and (before or {}).get("status") != "done":
+            sets["done_at"] = now
+        elif sets["status"] != "done":
+            sets["done_at"] = None
     cols = ", ".join(f"{k} = ?" for k in sets)
     conn.execute(f"UPDATE tasks SET {cols}, rev = rev + 1, updated_at = ? WHERE id = ?",
-                 (*sets.values(), _now(), task_id))
+                 (*sets.values(), now, task_id))
     return task(conn, task_id)
+
+
+def confirm(conn, task_id: int) -> None:
+    """Silence = OK: the task counts as accepted by its owner. Its rev does NOT grow: nothing a person can see or
+    click changed, so a chase or My tasks card shown before stays valid (Step 11: a chase sent in the same tick as
+    this confirmation made the owner's first Done do nothing)."""
+    conn.execute("UPDATE tasks SET confirmed = 1, confirm_by = NULL, updated_at = ? WHERE id = ?", (_now(), task_id))
 
 
 def unconfirmed_due(conn, now: str | None = None) -> list[dict]:

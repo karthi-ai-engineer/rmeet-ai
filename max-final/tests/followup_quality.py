@@ -4,9 +4,12 @@ is their next message (no @Max) for Max? Target: Max is QUIET on >= 98% of messa
 meant for him are answered as often as possible (being quiet by mistake costs only one "@Max").
 
   python run.py followup-quality        ~70 messages, ~$0.02 from the weekly test budget, under a minute
+  python run.py quality followups       the same inside the round (Step 11; ids Q01..Q60 pick cases)
 
 The fixed rules (another person writes, someone else is @mentioned, "thanks", "not you, Max") are code and tested for
-free in tests/unit/test_followups.py; this measures the AI check for the rest.
+free in tests/unit/test_followups.py; this measures the AI check for the rest (no Max needed: the check runs here,
+with Max's settings, paid from the weekly test budget). Pass mark: [quality] followup_quiet (limits.toml). An AI call
+that fails is a failure of kind "error" (never counted as quiet).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from limits import LimitsStore
 from max.config import load_settings
 from max.llm import LLM
 from max.teams.followups import FollowUps
+from tests.quality_env import Env, RoundBudget, env, failure, gate, marks, result
 
 LAUNCH = "The launch of the Raptor X9 is on **Mon 18 Jan** [1]. It moved from Mon 11 Jan because the GPU samples slipped."
 PRICE = "Desktop prices go up **5%** from **Mon 28 Dec** [1]. Quotes sent before Wed 2 Dec keep the old price [2]."
@@ -60,42 +64,81 @@ CASES = [
 ]
 
 
-async def run() -> dict:
+async def measure(cases: list[tuple[str, str, str, bool]], budget=lambda: None) -> dict:
+    """cases: (id, Max's last answer, the next message, is it for Max?). An AI error is its own row ("error")."""
     llm = LLM.from_settings(load_settings(), source="test")       # paid from the weekly test budget
     limits = LimitsStore()
     results = []
+    from max.teams.followups import Window
 
-    async def one(i: int, answer: str, text: str, for_max: bool):
+    async def one(i: str, answer: str, text: str, for_max: bool):
         f = FollowUps(llm, limits)
         conv = f"test:{i}"
-        f.windows[conv] = __import__("max.teams.followups", fromlist=["Window"]).Window(
-            "p", "Praga", time.monotonic() + 600, answer)           # Max just answered Praga
-        ok, why = await f.decide(conversation=conv, kind="groupChat", sender="p", text=text, mentioned=False,
-                                 mentions_others=False, quotes_max=False)
-        results.append({"text": text, "for_max": for_max, "answered": ok, "why": why})
+        f.windows[conv] = Window("p", "Praga", time.monotonic() + 600, answer)      # Max just answered Praga
+        try:
+            ok, why = await f.decide(conversation=conv, kind="groupChat", sender="p", text=text, mentioned=False,
+                                     mentions_others=False, quotes_max=False)
+            results.append({"id": i, "text": text, "for_max": for_max, "answered": ok, "why": why})
+        except Exception as e:
+            results.append({"id": i, "text": text, "for_max": for_max, "answered": None,
+                            "why": f"error: {type(e).__name__}: {str(e)[:150]}"})
 
     sem = asyncio.Semaphore(6)
 
     async def guarded(*a):
         async with sem:
+            budget()
             await one(*a)
 
-    await asyncio.gather(*(guarded(i, a, t, f) for i, (a, t, f) in enumerate(CASES)))
+    await asyncio.gather(*(guarded(*c) for c in cases))
     not_for = [r for r in results if not r["for_max"]]
     for_max = [r for r in results if r["for_max"]]
-    return {"quiet": sum(not r["answered"] for r in not_for) / len(not_for), "quiet_n": f"{sum(not r['answered'] for r in not_for)}/{len(not_for)}",
-            "answered": sum(r["answered"] for r in for_max) / len(for_max), "answered_n": f"{sum(r['answered'] for r in for_max)}/{len(for_max)}",
-            "wrong": [r for r in results if r["answered"] != r["for_max"]]}
+    quiet = sum(r["answered"] is False for r in not_for)
+    answered = sum(r["answered"] is True for r in for_max)
+    return {"quiet": quiet / len(not_for) if not_for else 1.0, "quiet_n": f"{quiet}/{len(not_for)}",
+            "answered": answered / len(for_max) if for_max else 1.0, "answered_n": f"{answered}/{len(for_max)}",
+            "wrong": [r for r in results if r["answered"] is not None and r["answered"] != r["for_max"]],
+            "errors": [r for r in results if r["answered"] is None], "n": len(results)}
+
+
+def cases(only: list[str] | None = None) -> list[tuple[str, str, str, bool]]:
+    out = [(f"Q{i:02d}", a, t, f) for i, (a, t, f) in enumerate(CASES, 1)]
+    return [c for c in out if not only or c[0] in only]
+
+
+def run(e: Env, only: list[str] | None = None) -> dict:
+    """The follow-up set (contract section 3): gate followup_quiet (quiet on messages not for Max)."""
+    from ai_usage import TEST_SOURCE, Meter
+
+    t0 = time.time()
+    stopped = None
+    try:
+        s = asyncio.run(measure(cases(only), e.budget))
+    except RoundBudget:
+        stopped, s = "budget", {"quiet": 0.0, "answered": 0.0, "wrong": [], "errors": [], "n": 0,
+                                "quiet_n": "0/0", "answered_n": "0/0"}
+    cost = sum(x.get("cost") or 0 for x in Meter().read_events(time.strftime("%Y-%m-%d"))
+               if x.get("source") == TEST_SOURCE and x.get("ts", 0) >= t0)
+    fails = [failure(r["id"], "wrong", f"{'spoke' if r['answered'] else 'quiet'}: {r['text']!r}", r["why"])
+             for r in s["wrong"]] + [failure(r["id"], "error", r["text"], r["why"]) for r in s["errors"]]
+    return result("followups", {"followup_quiet": gate(round(s["quiet"], 4), marks().followup_quiet)},
+                  cost_usd=cost, seconds=time.time() - t0, items=s["n"], failures=fails, stopped=stopped,
+                  answered=round(s["answered"], 4))
 
 
 def main() -> None:
-    s = asyncio.run(run())
-    print(f"Quiet on messages not for Max: {s['quiet_n']} = {s['quiet']:.1%} (target 98%)")
+    import re
+    only = [a for a in sys.argv[1:] if re.fullmatch(r"Q\d\d", a)] or None
+    s = asyncio.run(measure(cases(only)))
+    mark = marks().followup_quiet
+    print(f"Quiet on messages not for Max: {s['quiet_n']} = {s['quiet']:.1%} (target {mark:.0%})")
     print(f"Follow-ups answered without @Max: {s['answered_n']} = {s['answered']:.1%}")
     for w in s["wrong"]:
         print(f"  {'SPOKE' if w['answered'] else 'quiet'}: {w['text']!r} ({w['why']})")
+    for w in s["errors"]:
+        print(f"  ERROR: {w['text']!r} ({w['why']})")
     print(json.dumps({k: s[k] for k in ("quiet", "answered")}))
-    sys.exit(0 if s["quiet"] >= 0.98 else 1)
+    sys.exit(0 if s["quiet"] >= mark and not s["errors"] else 1)
 
 
 if __name__ == "__main__":

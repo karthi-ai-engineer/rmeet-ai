@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 8  # simulator data can always be rebuilt: a new version simply starts from the start set
+SCHEMA_VERSION = 9  # simulator data can always be rebuilt: a new version simply starts from the start set
 
 SCHEMA = [
     """CREATE TABLE people (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, is_bot INTEGER NOT NULL DEFAULT 0,
@@ -47,7 +47,10 @@ SCHEMA = [
         private INTEGER NOT NULL DEFAULT 0, pos INTEGER NOT NULL)""",
     "CREATE TABLE channel_members (channel_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (channel_id, person_id))",
     "CREATE TABLE chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT)",  # kind: max, group, oneToOne
-    "CREATE TABLE chat_members (chat_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (chat_id, person_id))",
+    # since = from when this member sees the chat's messages (Graph's visibleHistoryStartDateTime): NULL = all history;
+    # a time = added later WITHOUT the history (the messages before it are not shown to them)
+    """CREATE TABLE chat_members (chat_id TEXT NOT NULL, person_id TEXT NOT NULL, since TEXT,
+        PRIMARY KEY (chat_id, person_id))""",
     """CREATE TABLE messages (
         id          TEXT PRIMARY KEY,           -- Teams-like: milliseconds, always growing
         where_kind  TEXT NOT NULL,              -- channel | chat
@@ -228,7 +231,7 @@ def add_file_version(conn, fid: str, place: str, name: str, v: int, path: str, b
 def add_chat(conn, cid, kind, title, members):
     conn.execute("INSERT INTO chats VALUES (?, ?, ?)", (cid, kind, title))
     for p in members:
-        conn.execute("INSERT INTO chat_members VALUES (?, ?)", (cid, p))
+        conn.execute("INSERT INTO chat_members (chat_id, person_id) VALUES (?, ?)", (cid, p))
 
 
 # ---------------------------------------------------------------- people and places
@@ -307,8 +310,26 @@ def chat(conn, cid: str) -> dict:
     row = conn.execute("SELECT * FROM chats WHERE id = ?", (cid,)).fetchone()
     if not row:
         raise NotFound(f"no chat {cid!r}")
-    members = [r[0] for r in conn.execute("SELECT person_id FROM chat_members WHERE chat_id = ?", (cid,))]
-    return {**dict(row), "members": members}
+    rows = conn.execute("SELECT person_id, since FROM chat_members WHERE chat_id = ?", (cid,)).fetchall()
+    return {**dict(row), "members": [r[0] for r in rows], "since": {r[0]: r[1] for r in rows if r[1]}}
+
+
+def set_chat_member(conn, cid: str, pid: str, member: bool, *, with_history: bool = True) -> bool:
+    """A member of a group chat adds or removes someone (Teams: "Add people", with or without the chat history).
+    Without the history they see the messages from the moment they were added (simulator clock). Returns whether
+    anything changed. Group and meeting chats only (a 1:1 chat has no members to add; in Teams people are added to and
+    leave meeting chats too). The Reset button brings the world back."""
+    c = chat(conn, cid)
+    if c["kind"] not in ("group", "meeting"):
+        raise NotAllowed("people can only be added to or removed from a group or meeting chat")
+    if person(conn, pid)["is_bot"]:
+        raise NotAllowed("Max is installed once by IT, not added or removed here")
+    if member:
+        cur = conn.execute("INSERT OR IGNORE INTO chat_members (chat_id, person_id, since) VALUES (?, ?, ?)",
+                           (cid, pid, None if with_history else _now()))
+    else:
+        cur = conn.execute("DELETE FROM chat_members WHERE chat_id = ? AND person_id = ?", (cid, pid))
+    return cur.rowcount > 0
 
 
 def chats_for(conn, pid: str) -> list[dict]:

@@ -595,7 +595,7 @@ class PlanCards:
         due = ps.unconfirmed_due(self.conn, at)
         plans = set()
         for t in due:
-            ps.update_task(self.conn, t["id"], confirmed=1, confirm_by=None)
+            ps.confirm(self.conn, t["id"])          # rev unchanged: cards already shown stay clickable
             plans.add(t["plan_id"])
         for pid in plans:
             ps.changed(self.conn, pid, "no answer from an owner counts as OK")

@@ -1,42 +1,52 @@
 """
-AI model prices, USD per 1 million tokens. Edit here when a provider changes them or a new model is used.
-Gemini: paid tier (Standard), checked 25 Nov 2026 (aistudio.google.com/docs/pricing).
+AI model prices, USD per 1 million tokens: a setting ([prices] in limits.toml; own values in data/limits.toml),
+never fixed in code (Step 11, Karthi's rule "every price is a setting"). A change applies at once, no restart.
 Company-server and local models cost $0 per token (still counted: calls, tokens, time).
 Models not listed are counted at the highest known price, so a budget is never under-counted.
 """
 
-PRICES = {
-    #  model                    text in  audio in  cached in  output (incl. thinking)
-    "gemini-3.1-flash-lite": {"in": 0.25, "audio_in": 0.50, "cached": 0.025, "out": 1.50},
-    "gemini-3.5-flash-lite": {"in": 0.30, "audio_in": 0.30, "cached": 0.03, "out": 2.50},
-    "gemini-2.5-flash-lite": {"in": 0.10, "audio_in": 0.30, "cached": 0.01, "out": 0.40},
-    # embeddings (meaning search): input only. $0.20-0.25 in public listings (30 Nov 2026); the higher one is used
-    # until Google's own page confirms it, so a budget is never under-counted
-    "gemini-embedding-2": {"in": 0.25, "audio_in": 0.25, "cached": 0.25, "out": 0.0},
-    # company servers / local models: free per token
-    "unsloth/Qwen3.8-27B-NVFP4": {"in": 0.0, "audio_in": 0.0, "cached": 0.0, "out": 0.0},
-}
+from __future__ import annotations
 
-# For models not listed above: the highest known price of each kind, so spend is never under-counted.
-WORST_CASE = {k: max(p[k] for p in PRICES.values()) for k in ("in", "audio_in", "cached", "out")}
+from limits import PRICE_KINDS, LimitsStore
+
+_store: LimitsStore | None = None
 
 
-def price_for(model: str | None) -> dict | None:
+def table(store: LimitsStore | None = None) -> dict[str, dict[str, float]]:
+    """The prices in use: {model: {in, audio_in, cached, out}}."""
+    global _store
+    if store is None:
+        if _store is None:
+            _store = LimitsStore()
+        store = _store
+    return store.get().prices
+
+
+def highest(prices: dict[str, dict[str, float]] | None = None) -> dict[str, float]:
+    """The highest known price of each kind (for a model that is not listed)."""
+    prices = prices if prices is not None else table()
+    return {k: max(p[k] for p in prices.values()) for k in PRICE_KINDS}
+
+
+def price_for(model: str | None, prices: dict[str, dict[str, float]] | None = None) -> dict | None:
     """Exact model id, else the longest known prefix (e.g. 'gemini-3.1-flash-lite-preview')."""
     if not model:
         return None
-    if model in PRICES:
-        return PRICES[model]
-    hits = [k for k in PRICES if model.startswith(k)]
-    return PRICES[max(hits, key=len)] if hits else None
+    prices = prices if prices is not None else table()
+    if model in prices:
+        return prices[model]
+    hits = [k for k in prices if model.startswith(k)]
+    return prices[max(hits, key=len)] if hits else None
 
 
-def cost_usd(event: dict, worst_case: bool = False) -> float | None:
+def cost_usd(event: dict, worst_case: bool = False,
+             prices: dict[str, dict[str, float]] | None = None) -> float | None:
     """Cost of one logged call (keys: model, in, out, think, cached, audio_in).
     Unknown model: None, or the worst-case estimate if worst_case=True. Failed calls (status != 200) cost 0."""
     if event.get("status", 200) != 200:
         return 0.0
-    p = price_for(event.get("model")) or (WORST_CASE if worst_case else None)
+    prices = prices if prices is not None else table()
+    p = price_for(event.get("model"), prices) or (highest(prices) if worst_case else None)
     if not p:
         return None
     audio = event.get("audio_in", 0) or 0

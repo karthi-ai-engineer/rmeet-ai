@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from datetime import time as dtime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -48,9 +50,11 @@ class Knowledge:
         self.names: dict[str, str] = {}      # AAD id -> display name, as Teams gave them with the members
         self._directory: tuple[float, list[dict]] | None = None
         self.tenant_id = getattr(settings, "tenant_id", "") or ""   # people of another tenant are guests (Step 10)
+        self.sim = getattr(settings, "teams_mode", "") == "sim"
         self._settings_events: list[asyncio.Event] = []
-        if getattr(settings, "client_id", ""):  # real Teams: Max's app id is his registration's client id
-            kn.add_own_app(self.conn, settings.client_id)
+        own = getattr(settings, "own_app_id", "") or getattr(settings, "client_id", "")
+        if own:   # Max's app id (real Teams: his registration's client id), known before he reads anything
+            kn.add_own_app(self.conn, own)
 
     @property
     def tz(self) -> ZoneInfo:
@@ -83,7 +87,7 @@ class Knowledge:
                 lim = self.limits.get().knowledge
                 self.state["read"] = await read.read_all(self.graph, self.conn, self.files_dir,
                                                          window_days=lim.history_window_days,
-                                                         window_for=self.window_for)
+                                                         window_for=self.window_for, now=self.reading_now())
                 await self._refresh(lim)
                 self.state.update(state="ready", error=None, last_update=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                   seconds=round(time.monotonic() - t0, 1))
@@ -98,6 +102,23 @@ class Knowledge:
                                                   tz=self.tz, gap_min=lim.chat_gap_min, only=only,
                                                   file_limits={"max_mb": lim.max_file_mb,
                                                                "max_pictures": lim.max_pictures_per_file})
+
+    async def file_version(self, item_id: str, version: str) -> tuple[dict, list[dict]] | None:
+        """An EARLIER version of a file, read when someone asks about it ("what did the first version say?"). Only the
+        version people see now is in the search index (an old value must never compete with the current one); the
+        older ones Max downloaded (files changed inside the reading window) are read here once and kept. No AI is used
+        (no summary; pictures by OCR). None = Max has no such version, or it is older than its place's reading window
+        (Max downloads every version of a file changed inside the window; the older ones are never shown).
+        -> (the version's row, its sections)"""
+        row = next((v for v in kn.file_versions(self.conn, item_id) if v["version"] == version), None)
+        place = (kn.current_file(self.conn, item_id) or row or {}).get("place_key", "")   # the file's place now
+        if row is None or not self.in_window(place, row["modified"]):
+            return None
+        if not Path(row["path"]).exists():   # the data folder was copied or moved: the same file under this one
+            row = {**row, "path": str(self.files_dir / item_id / version / row["name"])}
+        lim = self.limits.get().knowledge
+        sections = await index.version_sections(self.conn, row, {"max_mb": lim.max_file_mb})
+        return row, sections
 
     async def refresh_index(self, only: set[str] | None = None, locked: bool = False) -> None:
         """After notes were worked off: only the index, only the touched items (raw already has the news).
@@ -122,14 +143,19 @@ class Knowledge:
         await asyncio.gather(*tasks)
 
     async def search(self, question: str, user_id: str | None = None, top: int = 8,
-                     places: set[str] | None = None, embed_with=None) -> list[dict]:
-        """As `user_id` (the places that person may see), or only in `places` (an answer's audience).
+                     places: set[str] | None = None, embed_with=None, audience=None) -> list[dict]:
+        """As `user_id` (the places that person may see), or only in `places` (an answer's audience; `audience`: who
+        sees the result, for people added to a chat without its history).
         embed_with: the model client for the question's meaning vector (a run's own: its usage is counted for it,
-        e.g. quality tests on the test budget); meaning search still only when it is switched on."""
+        e.g. quality tests on the test budget); meaning search still only when it is switched on.
+        `places` always comes with `audience` (Step 11 review: a caller without it would show a late joiner pieces from
+        before they joined), else ValueError."""
+        if places is not None and audience is None:
+            raise ValueError("Knowledge.search(places=...) needs audience= (who sees the result)")
         embed = self._embed()
         if embed is not None and embed_with is not None:
             embed = embed_with
-        return await search(self.conn, question, user_id, places=places, llm=embed, top=top,
+        return await search(self.conn, question, user_id, places=places, audience=audience, llm=embed, top=top,
                             min_similarity=self.limits.get().knowledge.min_meaning_similarity)
 
     async def directory(self) -> list[dict]:
@@ -189,8 +215,26 @@ class Knowledge:
             return None
         return (s or {}).get("history_days") or self.limits.get().knowledge.history_window_days
 
+    def in_window(self, place_key: str, when_iso: str | None) -> bool:
+        """Made inside the place's reading window (counted back from reading_now). A place turned off or an unreadable
+        time: no."""
+        days = self.window_for(place_key)
+        try:
+            t = datetime.fromisoformat(str(when_iso).replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if days is None or t.tzinfo is None:
+            return False
+        return t >= self.reading_now() - timedelta(days=days)
+
     def reading_now(self) -> datetime:
-        """The time reading windows count back from (tests pin it)."""
+        """The time reading windows count back from. In the simulated Teams with a pinned day (TEAMS_SIM_TODAY: the
+        e2e tests), the end of that day (Step 11: otherwise the pinned world slid out of the 30-day window a little
+        more every real day, and an e2e test that passed on 4 Dec failed on 5 Dec). Real Teams: always now."""
+        pinned = os.environ.get("TEAMS_SIM_TODAY", "").strip() if self.sim else ""
+        if pinned:
+            day = date.fromisoformat(pinned)
+            return datetime.combine(day, dtime(23, 59), ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc)
         return datetime.now(timezone.utc)
 
     async def read_place(self, place_key: str, days: int, locked: bool = False) -> dict:
@@ -219,6 +263,9 @@ class Knowledge:
         if sorted(members) != sorted(p["members"]):
             kn.set_members(self.conn, place_key, members)
             log.info("members of %s changed: now %d", p["name"], len(members))
+        since = kn.history_starts(found)        # people added without the chat's history (Step 11)
+        if since != p["member_since"]:
+            kn.set_member_since(self.conn, place_key, since)
         return members
 
     def summary(self, user_id: str | None = None) -> dict:

@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 
 from max.agent.compact import text_tokens
 from max.knowledge.pieces import plain_text
+from max.knowledge.search import STOPWORDS
 from max.memory.facts import cost_of, parse_time, personal
 from max.store import knowledge as kn
 from max.store import memory as mem
@@ -57,6 +58,10 @@ with ids) and NEW messages (with ids). Propose small edits only:
 - an action item done or a question answered in these same new messages: add it with "closed": true, and add what
   was answered or agreed as a decision or key fact (e.g. "Can they get their logo on it?" ... "On the logo question:
   yes, Production confirmed" -> the question closed, and the decision "Logo on the front panel: yes").
+- a decision that was changed (in the memory or in these new messages): keep ONE decision saying where it ended and
+  what it replaced (e.g. "Client visit: they see it in our office instead of an on-site demo"). When the old decision
+  is in the memory, UPDATE that item (its id, with the new message ids); never add a new item that repeats or
+  replaces an item of the memory. Never leave a decision out because it changed.
 Before you answer, check every open question (in the memory and in the new messages): if a later message answers
 it, close it.
 Sections: topic (one line: what this conversation is about), decisions (what was agreed or changed: a plan, a date or
@@ -243,9 +248,14 @@ class ThreadMemory:
         return (out, again) if lost else out
 
     def items(self, key: str | None) -> list[dict]:
-        """The items as they stand now (a deleted or forgotten message already took its lines): every view uses it."""
+        """The items as they stand now (a deleted or forgotten message already took its lines): every view uses it.
+        While someone added without the chat's history is in it, lines with a message from before they joined are
+        left out (Step 11; they come back when that person leaves). The summary itself keeps them."""
         t = mem.thread(self.conn, key) if key else None
-        return self._alive(t["items"], self.messages(key)) if t else []
+        if not t:
+            return []
+        cut = kn.history_cutoff(self.conn, split_key(self.conn, key)[0])   # everyone in the place sees the summary
+        return self._alive(t["items"], [m for m in self.messages(key) if not kn.before_cutoff(m["createdDateTime"], cut)])
 
     def _cap(self, items: list[dict]) -> list[dict]:
         """At most summary_max_tokens: closed items are archived first (kept out of the text), then the oldest key facts."""
@@ -311,11 +321,28 @@ def _free_number(n: str) -> bool:
     return n.isdigit() and (int(n) <= 31 or 2000 <= int(n) <= 2100)
 
 
+RESTATE_SHARE = 0.75       # a new line with this share of an existing line's words (at least RESTATE_WORDS) repeats it
+RESTATE_WORDS = 3
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if (len(w) > 2 or w.isdigit()) and w not in STOPWORDS}
+
+
+def restates(new: str, old: str) -> bool:
+    """The new line repeats an existing one (most of the old line's words are in it): "Client visit: in our office
+    instead of the on-site demo" repeats "Client visit: on-site demo"."""
+    old_words = _words(old)
+    return len(old_words) >= RESTATE_WORDS and len(old_words & _words(new)) >= RESTATE_SHARE * len(old_words)
+
+
 def merge(items: list[dict], edits: list, *, batch_ids: set[str], removed: set[str], when: dict[str, str],
           texts: dict[str, str] | None = None, start: int = 1) -> list[dict]:
     """The AI's proposed edits, checked and applied by code. Unknown sections, items or sources are dropped; update and
     close need a message of this batch; with texts, a number must be in the line's messages (or its old text); personal
-    lines are refused. New ids start at `start` at least (an id is never given twice)."""
+    lines are refused. New ids start at `start` at least (an id is never given twice). A new line that repeats an
+    existing one of its section also keeps that line's sources (Step 11 review: a decision restated from a newer
+    message must not escape a late joiner's cut-off, nor outlive its forgotten message)."""
     items = [dict(i) for i in items]
     by_id = {i["id"]: i for i in items}
     known_sources = batch_ids | {s for i in items for s in i.get("sources") or []}
@@ -355,7 +382,10 @@ def merge(items: list[dict], edits: list, *, batch_ids: set[str], removed: set[s
                         i["state"] = "closed"
             n = max(start, 1 + max([int(i["id"][1:]) for i in items if i["id"][1:].isdigit()] or [0]))
             done = e.get("closed") is True and section in ("open_questions", "action_items")   # done in this batch
-            item = {"id": f"{PREFIX[section]}{n}", "section": section, "text": text, "sources": src,
+            older = [s for i in items if section != "topic" and i["section"] == section and restates(text, i["text"])
+                     for s in i.get("sources") or []]
+            item = {"id": f"{PREFIX[section]}{n}", "section": section, "text": text,
+                    "sources": list(dict.fromkeys(older + src)),
                     "state": "closed" if done else "open", "at": date_of(src)}
             items.append(item)
             by_id[item["id"]] = item

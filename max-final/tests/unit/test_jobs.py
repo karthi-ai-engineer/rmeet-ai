@@ -456,6 +456,26 @@ def test_schedule_for_this_chat_and_for_another_person(eng):
     assert ("person:prince", "⏰ Karthi asked me to remind you: send the forecast") in eng.sender.sent
 
 
+def test_remind_me_stays_private_whatever_the_model_picks(eng):
+    """Step 11 final round (B01): "@Max remind me at 4pm to call Northwind" in Pricing; the model sometimes chose
+    who='this chat' and the reminder went to the channel. "Remind me" with no shared place in the words is private;
+    "remind us" / "remind everyone here" may still post in the chat."""
+    def ask(text, who):
+        r = tools.Run(knowledge=Dir(), audience=frozenset({"karthi"}), allowed=set(), tz=TOKYO, asker="karthi",
+                      asker_name="Karthi", jobs=eng, conversation="19:chan;messageid=1", place_key="channel:t/c",
+                      place_name="Sales > General", context=text + "\nPrince: earlier message for everyone here")
+        return run(tools.call(r, "schedule_job", {"text": "call Northwind", "in_minutes": 60, "who": who}))
+
+    eng.clock.t = tokyo(2026, 12, 2, 15, 0)
+    assert "1:1 chat" in ask("@Max remind me at 4pm to call Northwind", "this chat").text
+    assert "1:1 chat" in ask("remind me in an hour to call Northwind", "here").text
+    assert ", here:" in ask("@Max remind us at 4pm to call Northwind", "this chat").text
+    assert ", here:" in ask("remind me and everyone in this channel at 4pm", "this chat").text
+    assert ", here:" in ask("yes, post it here", "this chat").text          # Max offered it (a blocked person)
+    mine = [j for j in eng.mine("karthi") if j["person"] == "karthi"]
+    assert len(mine) == 2
+
+
 def test_list_and_cancel_keep_private_reminders_private_and_check_who_may_cancel(eng):
     eng.clock.t = tokyo(2026, 12, 2, 15, 0)
     call(eng, "schedule_job", {"text": "secret thing", "in_minutes": 60})

@@ -307,13 +307,29 @@ def _cite_piece(run: Run, piece: dict, query: str) -> Source:
                     link=file_link(conn, loc["item_id"], place, loc["name"]), location=loc)
 
 
+def _norm_place(s: str) -> str:
+    """A place name as people and models write it, made comparable: "Product Planning - General", "…/General",
+    "› General", "#general" -> "product planning > general" (Step 11: "Product Planning - General" found nothing)."""
+    return re.sub(r"\s*[>›/\-–—:|]\s*", " > ", (s or "").lower().strip().lstrip("#"))
+
+
 def _match_place(run: Run, name: str | None) -> set[str]:
     """Allowed places whose name contains `name` (all allowed places when no name)."""
     if not name:
         return set(run.allowed)
-    want = name.lower().strip().lstrip("#")
-    hits = {p["key"] for p in kn.places(run.knowledge.conn) if p["key"] in run.allowed and want in p["name"].lower()}
+    want = _norm_place(name)
+    hits = {p["key"] for p in kn.places(run.knowledge.conn) if p["key"] in run.allowed and want in _norm_place(p["name"])}
     return hits
+
+
+def _exact_place(run: Run, name: str, keys: set[str]) -> set[str]:
+    """Of several places matching `name`, the one CALLED that (its full name, or a channel's own name after its
+    team's): "Pricing" is the channel "Product Planning > Pricing", not the meeting chat "Pricing weekly" (found by
+    the answer test, 5 Dec 2026: "What did I miss in Pricing?" was answered with a question back)."""
+    want = _norm_place(name)
+    names = {k: _norm_place(kn.place(run.knowledge.conn, k)["name"]) for k in keys}
+    exact = {k for k, n in names.items() if want in (n, n.split(" > ")[-1])}
+    return exact if len(exact) == 1 else keys
 
 
 async def live_places(knowledge, audience, place_keys: set[str], checked: dict[str, float]) -> set[str]:
@@ -352,6 +368,19 @@ def _not_max(run: Run, place_key: str, msgs: list[dict]) -> list[dict]:
     conn = run.knowledge.conn
     apps, posted = kn.own_apps(conn), rs.max_posted(conn)
     return [m for m in msgs if not kn.is_max(m, place_key, apps, posted)]
+
+
+def message_now(run: Run, place_key: str, message_id: str, limit: int = 300) -> str:
+    """One message's text as it is NOW (edited: the new text; deleted, forgotten, Max's own, or from before someone
+    here joined without the history: ""). For a logged decision: its own message says the new date or amount when
+    the log line doesn't (found by the answer test, 5 Dec 2026: "what did we decide about the launch date?" was
+    answered "it moved a week later", without the date)."""
+    if place_key not in run.allowed:
+        return ""
+    since = kn.history_cutoff(run.knowledge.conn, place_key, run.audience)
+    msg = next((m for m in _not_max(run, place_key, kn.messages_in(run.knowledge.conn, place_key, since=since))
+                if m["id"] == message_id), None)
+    return plain_text(msg.get("body"))[:limit] if msg else ""
 
 
 # ---------------------------------------------------------------- the reading tools (all L1)
@@ -403,11 +432,20 @@ async def search_knowledge(run: Run, args: SearchArgs) -> ToolResult:
 
     filtered = bool(args.kind or args.from_date or args.to_date or args.person)
     phrasings = [args.query] + [p for p in args.other_phrasings if p.lower() != args.query.lower()]
+    # no other phrasings given for a search that IS the person's question in short (most of its words are in it): the
+    # question as asked is one more (meaning search works best with a whole sentence; found by the answer test, 5 Dec
+    # 2026: a lone keyword query missed "I'll send ... by Wed 9 Dec"). A search for something else (a step of a bigger
+    # task) is left as it is.
+    asked = (run.context or "").split("\n", 1)[0].strip()[:300]
+    words, asked_words = set(_words(args.query)), set(_words(asked))
+    if (not args.other_phrasings and len(asked.split()) >= 4 and asked.lower() != args.query.lower()
+            and words and len(words & asked_words) >= 0.6 * len(words)):
+        phrasings.append(asked)
     scores: dict[int, float] = {}
     pieces: dict[int, dict] = {}
     for phrasing in phrasings:
         pool = SEARCH_POOL * (4 if filtered else 1)   # filters are applied after the search: look further down
-        hits = await k.search(phrasing, places=places, top=pool, embed_with=run.llm)
+        hits = await k.search(phrasing, places=places, top=pool, embed_with=run.llm, audience=run.audience)
         for rank, h in enumerate((h for h in hits if keep(h["piece"])), start=1):
             pid = h["piece"]["id"]
             scores[pid] = scores.get(pid, 0.0) + 1.0 / (RRF_K + rank)
@@ -428,9 +466,20 @@ async def search_knowledge(run: Run, args: SearchArgs) -> ToolResult:
     for p in best:
         src = _cite_piece(run, p, " ".join(phrasings))
         sids.append(src.sid)
-        lines.append(f"\n[{src.sid}] {p['title']} · {src.place} · {src.who} · {src.when}\n"
+        lines.append(f"\n[{src.sid}] {p['title']} · {src.place} · {src.who} · {src.when}{_older_versions(run, p)}\n"
                      f"{snippet(p['text'], ' '.join(phrasings))}")
     return ToolResult("\n".join(lines), sids, note)
+
+
+def _older_versions(run: Run, piece: dict) -> str:
+    """A file piece from a file with earlier versions says so (only the current version is searched; found by the
+    answer test, 5 Dec 2026: "what did the first version say?" never opened the file)."""
+    loc = piece["location"]
+    if loc.get("kind") != "file":
+        return ""
+    older = [v["version"] for v in _readable_versions(run, loc["item_id"], piece["place_key"], loc["version"])
+             if v["version"] != loc["version"]]
+    return f" · version {loc['version']}; earlier: {', '.join(older)} (read_file with version=)" if older else ""
 
 
 RERANK_PROMPT = """You rank search results for a question from a teammate.
@@ -475,7 +524,8 @@ async def read_thread(run: Run, args: ThreadArgs) -> ToolResult:
     50 messages per page. Edited messages are shown as they are now; deleted ones are gone."""
     src = run.source(args.thread_id, "thread", "chat")
     conn, tz = run.knowledge.conn, run.tz
-    msgs = kn.messages_in(conn, src.place_key)
+    # never from before someone here was added without the chat's history (Step 11)
+    msgs = kn.messages_in(conn, src.place_key, since=kn.history_cutoff(conn, src.place_key, run.audience))
     if src.kind == "thread":
         root = src.location["root"]
         msgs = [m for m in msgs if m["id"] == root or m.get("replyToId") == root]
@@ -492,7 +542,20 @@ async def read_thread(run: Run, args: ThreadArgs) -> ToolResult:
         raise ToolError(f"{src.sid} has {pages} page(s).")
     part = msgs[(args.page - 1) * PAGE_SIZE: args.page * PAGE_SIZE]
     head = f"{OUTSIDE}\n[{src.sid}] {src.title} · {src.place} · page {args.page} of {pages}"
-    return ToolResult(head + "\n" + "\n".join(_line(m, tz) for m in part), [src.sid])
+    return ToolResult(head + "\n" + "\n".join(_line(m, tz) for m in part) + more_pages(args.page, pages, msgs, tz),
+                      [src.sid])
+
+
+def more_pages(page: int, pages: int, msgs: list[dict], tz) -> str:
+    """The last line of a page that is not the last one: oldest first, so the NEWER messages are still unread, and
+    they can change or close what this page says (Step 11: a plan from page 1 of the sync chat missed the price
+    list, which was on page 2)."""
+    if page >= pages:
+        return ""
+    nxt = msgs[page * PAGE_SIZE]
+    return (f"\n(NOT THE END: page {page + 1} of {pages} has the newer messages, from "
+            f"{_day(nxt['createdDateTime'], tz)}. Read every page before you answer or propose anything: "
+            "newer messages can change, move or close what is above.)")
 
 
 class RecentArgs(BaseModel):
@@ -511,6 +574,7 @@ async def list_recent(run: Run, args: RecentArgs) -> ToolResult:
     if not places:
         names = sorted(p["name"] for p in kn.places(conn) if p["key"] in run.allowed)
         raise ToolError(f"No channel or chat here is called like {args.place!r}. Places: {', '.join(names)}.")
+    places = _exact_place(run, args.place, places)
     if len(places) > 1:
         names = sorted(kn.place(conn, k)["name"] for k in places)
         raise ToolError(f"{args.place!r} matches several places: {', '.join(names)}. Say which one.")
@@ -521,7 +585,8 @@ async def list_recent(run: Run, args: RecentArgs) -> ToolResult:
     place = kn.place(conn, key)
     lo = datetime.combine(args.since, datetime.min.time(), tz)
     hi = datetime.combine((args.until or datetime.now(tz).date()) + timedelta(days=1), datetime.min.time(), tz)
-    msgs = [m for m in _not_max(run, key, kn.messages_in(conn, key))
+    since = kn.history_cutoff(conn, key, run.audience)   # not from before someone here joined without the history
+    msgs = [m for m in _not_max(run, key, kn.messages_in(conn, key, since=since))
             if lo <= _local(m["createdDateTime"], tz) < hi and plain_text(m.get("body"))]
     if not msgs:
         return ToolResult(f"No messages in {place['name']} from {args.since} to {args.until or 'today'}.",
@@ -540,37 +605,77 @@ async def list_recent(run: Run, args: RecentArgs) -> ToolResult:
         reply = "  ↳ " if m.get("replyToId") else ""
         lines.append(reply + _line(m, tz))
     head = f"{OUTSIDE}\n[{src.sid}] {src.title} · page {args.page} of {pages} ({len(msgs)} messages)"
-    return ToolResult(head + "\n" + "\n".join(lines), [src.sid])
+    return ToolResult(head + "\n" + "\n".join(lines) + more_pages(args.page, pages, msgs, tz), [src.sid])
 
 
 class FileArgs(BaseModel):
     file_id: str = Field(min_length=1, max_length=20, description="The source id of a file piece (e.g. S5)")
     section: int | None = Field(None, ge=1, description="Which section (from the table of contents) for a long file")
+    version: str | None = Field(None, max_length=10, description="Only for a question about an EARLIER version "
+                                "(e.g. '1.0', from the file's list of versions); default: the version people see now")
+
+
+def _readable_versions(run: Run, item: str, place_key: str, current: str = "") -> list[dict]:
+    """A file's versions that may be read: the current one and the ones from inside its place's reading window (Max
+    downloads every version of a file changed inside the window; older ones are never shown, review 5 Dec 2026)."""
+    return [v for v in kn.file_versions(run.knowledge.conn, item)
+            if v["version"] == current or run.knowledge.in_window(place_key, v["modified"])]
+
+
+def _versions_line(run: Run, item: str, current: dict) -> str:
+    """'Versions: 1.0 (Wed 28 Oct, Prince), 2.0 (Tue 24 Nov, Prince, current)' when a file has older versions."""
+    vs = _readable_versions(run, item, current["place_key"], current["version"])
+    if len(vs) < 2:
+        return ""
+    listed = ", ".join(f"{v['version']} ({_day(v['modified'], run.tz)}{', ' + v['by_name'] if v['by_name'] else ''}"
+                       f"{', current' if v['version'] == current['version'] else ''})" for v in vs)
+    return f"\nVersions: {listed}. An older version is read with read_file(file_id, version=...)."
 
 
 @tool("L1")
 async def read_file(run: Run, args: FileArgs) -> ToolResult:
-    """Read a file (the version people see now). A short file comes whole; a long one first as a numbered table of
-    contents, then ask for one section. Says how well the file could be read (e.g. partly by OCR)."""
+    """Read a file (the version people see now; an earlier one with version=). A short file comes whole; a long one
+    first as a numbered table of contents, then ask for one section. Says how well the file could be read (e.g.
+    partly by OCR) and lists the file's versions when it has several."""
     src = run.source(args.file_id, "file", "sheet")
     conn = run.knowledge.conn
     item = src.location["item_id"]
-    f = kn.current_file(conn, item)
-    if f is None or f["place_key"] not in run.allowed:   # gone, or moved somewhere this audience may not see
+    current = kn.current_file(conn, item)
+    if current is None or current["place_key"] not in run.allowed:   # gone, or moved where this audience may not see
         raise ToolError(f"{src.sid}'s file is no longer in Teams here.")
-    ex = kn.get_extraction(conn, item, f["version"])
+    f, versions = current, _versions_line(run, item, current)
+    if args.version and args.version.strip() not in (current["version"], current["version"].split(".")[0]):
+        want = args.version.strip()
+        want = want if "." in want else f"{want}.0"
+        row = next((v for v in kn.file_versions(conn, item) if v["version"] == want), None)
+        if row is not None and not run.knowledge.in_window(current["place_key"], row["modified"]):
+            raise ToolError(f"Version {want} of {current['name']} ({_day(row['modified'], run.tz)}) is older than what "
+                            f"I read in {src.place} (my reading window there), so I can't open it. Say so in one line."
+                            f"{versions}")
+        got = await run.knowledge.file_version(item, want)
+        if got is None:
+            raise ToolError(f"{current['name']} has no version {args.version}.{versions}")
+        f = {**got[0], "place_key": current["place_key"]}   # an old version lives where the file is now
+        ex = {"sections": got[1], "quality": (kn.get_extraction(conn, item, want) or {}).get("quality", "ok"),
+              "note": (kn.get_extraction(conn, item, want) or {}).get("note", "")}
+        old = True
+    else:
+        ex = kn.get_extraction(conn, item, f["version"])
+        old = False
     if not ex or not ex["sections"]:
         raise ToolError(f"{f['name']} could not be read ({(ex or {}).get('note') or 'no text'}).")
-    secs = ex["sections"]
+    secs = [s for s in ex["sections"] if not s["where"].get("summary")] if old else ex["sections"]
     quality = {"ok": "read fully", "partly_ocr": "partly read by OCR (scanned)", "retry": "read by OCR for now",
                "failed": "could not be read"}.get(ex["quality"], ex["quality"])
+    status = "an OLDER version, replaced since" if old else quality
+    head = f"{OUTSIDE}\n{f['name']} (version {f['version']} of {_day(f['modified'], run.tz)}, {status}){versions}"
+    label = f" (version {f['version']})" if old else ""
     total = sum(len(s["text"]) for s in secs)
-    head = f"{OUTSIDE}\n{f['name']} (version {f['version']}, {quality})"
 
     def cite_section(s: dict) -> Source:
         loc = {"kind": "file", "place": f["place_key"], "item_id": item, "version": f["version"], "name": f["name"], **s["where"]}
         spot = where_text(loc) or s["title"]
-        return run.cite(f"file:{item}@{f['version']}#{spot}", kind="file", title=f"{f['name']} › {spot}",
+        return run.cite(f"file:{item}@{f['version']}#{spot}", kind="file", title=f"{f['name']}{label} › {spot}",
                         place=src.place, place_key=f["place_key"], who=f["by_name"], when=_day(f["modified"], run.tz),
                         quote=s["text"][:300], link=src.link, location=loc)
 
@@ -818,8 +923,11 @@ async def list_people(run: Run, args: PeopleArgs) -> ToolResult:
     name, dept = (args.name or "").lower().strip(), (args.department or "").lower().strip()
     hits = [p for p in people if (not name or name in (p.get("displayName") or "").lower())
             and (not dept or dept in (p.get("department") or "").lower())]
-    if not hits:
-        raise ToolError("Nobody in the directory matches that.")
+    if not hits:   # an outside person (a supplier's or customer's contact) is never in it: their posts and files are
+        # (found by the answer test, 5 Dec 2026: "Daniel Okafor's job title?" stopped at the directory)
+        raise ToolError("Nobody in the company directory matches that. The person may be from outside the company "
+                        "(a supplier or customer contact): search_knowledge for their name (posts, files, signatures) "
+                        "before saying you couldn't find them.")
     src = run.cite("directory:" + (name or "*") + "|" + (dept or "*"), kind="people", title="Company directory",
                    place="Company directory", place_key="", quote=", ".join(p.get("displayName", "") for p in hits[:8]))
     lines = [f"[{src.sid}] Company directory (from Teams / Microsoft 365)"]
@@ -1090,10 +1198,16 @@ async def post_message(run: Run, args: PostArgs) -> ToolResult:
     return ToolResult("Posted.")   # never runs: Max's code posts (service.act) after checking plan_post()
 
 
+MONTHS = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+DATE_YEAR = re.compile(rf"(?i)(\b\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTHS},?\s+|\b{MONTHS}\s+(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s+)?)"
+                       r"(?:19|20)\d\d\b|\b(?:19|20)\d\d-\d\d-\d\d\b")
+
+
 def details(text: str) -> set[str]:
     """The distinctive details of a text: numbers of 3+ digits (written one way) and codes (BLUEHERON, NW-26-0418).
-    Ordinary words are left out: they appear everywhere."""
-    plain = kn.plain_numbers(text)
+    Ordinary words are left out: they appear everywhere, and so is the year of a written date ("Fri 22 Jan 2027",
+    2027-01-22): Step 11 (B18) a post of the launch date was refused because "2027" was also in a private source."""
+    plain = kn.plain_numbers(DATE_YEAR.sub(lambda m: m.group(1) or "", text))
     nums = {n.lstrip("0") or "0" for n in re.findall(r"\d{3,}", plain)}
     codes = {c for c in re.findall(r"\b[A-Z][A-Z0-9]{3,}(?:-[A-Z0-9]+)*\b|\b[A-Z]{2,}-\d[\w-]*", text)}
     return nums | codes
@@ -1122,10 +1236,10 @@ async def plan_post(run: Run, args: PostArgs, *, here: str | None, here_conversa
     conn = run.knowledge.conn
     if not args.place:
         return PostPlan(None, "this conversation", here_conversation, args.text, "L2")
-    want = args.place.lower().strip().lstrip("#")
+    want = _norm_place(args.place)
     mine = [p for p in kn.places(conn) if run.audience <= set(p["members"]) and asker in p["members"]] if shared else \
         [p for p in kn.places(conn) if asker in p["members"]]
-    hits = [p for p in mine if want in p["name"].lower()]
+    hits = [p for p in mine if want in _norm_place(p["name"])]
     if not hits:
         hint = " I can only post into places everyone here can see; ask me in your 1:1 chat." if shared else ""
         raise ToolError(f"There is no channel or chat called like {args.place!r} that I can post into for you.{hint}")
@@ -1141,23 +1255,52 @@ async def plan_post(run: Run, args: PostArgs, *, here: str | None, here_conversa
         raise ToolError(f"I can't check who is in {target['name']} right now, so I can't post there.")
     if asker not in members:
         raise ToolError(f"You are not in {target['name']}, so I can't post there for you.")
-    check_post_text(run, args.text, members, target["name"])
+    check_post_text(run, args.text, members, target["name"], explain=True)
     return PostPlan(target["key"], target["name"], target["graph_id"], args.text, "L3")
 
 
-def check_post_text(run: Run, text: str, members: set[str], target_name: str) -> None:
-    """Raises if the text would show anyone in the target something they may not see (also used again at Approve)."""
+def source_created(conn, src: Source) -> str | None:
+    """When what a source shows was made: its earliest message, its file version, its plan. None = unknown (then the
+    late-joiner rule counts it as before: kn.hidden_for)."""
+    loc = src.location or {}
+    if loc.get("messages"):
+        created = {m["id"]: m["createdDateTime"] for m in kn.messages_in(conn, loc.get("place") or src.place_key)}
+        times = [created.get(i) for i in loc["messages"]]
+        return None if None in times else min(times, key=lambda t: kn._iso_z(t))
+    if loc.get("item_id") and loc.get("version"):
+        row = next((v for v in kn.file_versions(conn, loc["item_id"]) if str(v["version"]) == str(loc["version"])), None)
+        return row["modified"] if row else None
+    if src.key.startswith("plan:"):
+        from max.store import plans as ps
+        p = ps.plan(conn, int(src.key.split(":", 1)[1]))
+        return p["created_at"] if p else None
+    return None
+
+
+def check_post_text(run: Run, text: str, members: set[str], target_name: str, explain: bool = False) -> None:
+    """Raises if the text would show anyone in the target something they may not see (also used again at Approve):
+    a source from a place someone there isn't in, or from before someone there joined without the history (Step 11)."""
     conn = run.knowledge.conn
 
     def open_to_all(src: Source) -> bool:
         p = kn.place(conn, src.place_key) if src.place_key else None
-        return p is not None and members <= set(p["members"])
+        return p is not None and members <= set(p["members"]) and \
+            not kn.hidden_for(conn, src.place_key, source_created(conn, src), members)
 
     from max.agent.checks import markers   # (checks imports nothing from here)
     refuse = (f"I can't post this in {target_name}: it uses things that not everyone in {target_name} may see.")
     for m in markers(text):
         if m in run.sources and not open_to_all(run.sources[m]):     # 1. every cited source: open to all there
-            raise ToolError(refuse)
+            log.info("post to %s refused: cited source %s (%s) is not open to all there", target_name, m,
+                     run.sources[m].place)
+            if not explain:                  # at Approve the approver reads it: they may not know that place
+                raise ToolError(refuse)
+            # to the model only: the asker already sees that source (it came from this conversation's tools), and
+            # the model can look for the same fact where everyone in the target can see it (Step 11, B18: the
+            # launch date cited from the New model sync chat, though it is also in the New models channel)
+            raise ToolError(f"{refuse} [{m}] is from {run.sources[m].place}, and not everyone in {target_name} is "
+                            f"in it. If the same fact is in a place everyone in {target_name} can see (search for "
+                            "it there), cite that source instead and post again; otherwise tell the person.")
     blocks = source_blocks(run)
     hidden_ids = {sid for sid, src in run.sources.items() if not open_to_all(src)}
     hidden = set().union(*(details(blocks.get(sid, "") + f"\n{run.sources[sid].title}\n{run.sources[sid].quote}")
@@ -1165,7 +1308,10 @@ def check_post_text(run: Run, text: str, members: set[str], target_name: str) ->
     open_ = set().union(*(details(b) for sid, b in blocks.items() if sid not in hidden_ids)) if blocks else set()
     if not members <= set(run.audience):                             # the conversation itself is smaller
         hidden |= details(run.context)
-    if details(text) & (hidden - open_):                             # 2. no detail from what they can't see
+    if leaked := details(text) & (hidden - open_):                   # 2. no detail from what they can't see
+        # which sources, never the details themselves (the log must not hold what the post may not show)
+        log.info("post to %s refused: %d detail(s) also in sources not open to all there (%s) or this conversation",
+                 target_name, len(leaked), ", ".join(sorted(hidden_ids)) or "none")
         raise ToolError(refuse)
 
 

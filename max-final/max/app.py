@@ -404,12 +404,23 @@ def data_dir() -> Path:
     return Path(os.environ.get("MAX_DATA_DIR") or ROOT / "data")
 
 
+def ai_source(settings: TeamsSettings) -> str:
+    """Whose budget Max's AI calls use: "max" (the team's daily budget). Step 11: a quality round runs its own Max in
+    the simulated Teams with MAX_AI_SOURCE=test, so every call counts against the weekly TEST budget. Never in real
+    Teams: there the switch is ignored."""
+    if settings.teams_mode == "sim" and os.environ.get("MAX_AI_SOURCE", "").strip() == "test":
+        from ai_usage import TEST_SOURCE
+
+        return TEST_SOURCE
+    return "max"
+
+
 def knowledge_for(settings: TeamsSettings) -> Knowledge:
     """Max's knowledge service. Without an AI key Max still reads and searches (keywords, OCR for pictures)."""
     from limits import LimitsStore
 
     try:
-        llm = LLM.from_settings(load_settings(), source="max")
+        llm = LLM.from_settings(load_settings(), source=ai_source(settings))
     except ConfigError as e:
         log.warning("no AI model (%s): keyword search only, pictures read by OCR", e)
         llm = None

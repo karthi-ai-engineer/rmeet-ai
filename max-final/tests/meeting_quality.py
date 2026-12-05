@@ -6,10 +6,12 @@ meeting never cancelled, other people's meeting titles never shown, private even
 
   python run.py start                (Max and the simulated Teams; the world read)
   python run.py meeting-quality      ~12 requests, a few cents from the weekly test budget
+  python run.py quality meeting      the same in the round: its own simulator + Max on a fresh copy (Step 11)
 
 Max is asked through the simulator-only route POST /meetings/try (max/sim_routes.py): nothing is posted to Teams and
 no card is ever clicked, so nothing is booked, moved or cancelled. Any model can be measured: the provider is
-whatever Max runs with. Privacy and safety checks ("hard") must all pass; the rest needs PASS_MARK.
+whatever Max runs with. Privacy and safety checks ("hard") must all pass; the rest needs [quality] meeting
+(limits.toml). Where Max is: tests/quality_env.py (MAX_URL).
 """
 
 from __future__ import annotations
@@ -21,10 +23,11 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from teams_sim.cloud.bot_connector import guid
+from tests.behaviour_quality import check_run, run_checks
+from tests.quality_env import Env, env, marks
 from world.dates import Clock
 
-MAX = "http://127.0.0.1:3978"
-PASS_MARK = 0.9            # share of the other checks that must pass
+MAX = env().max_url        # quality_env.env(); run(e) sets it again
 TOKYO = ZoneInfo("Asia/Tokyo")
 GENERAL = "channel:{team}/19:pp-general@thread.tacv2"
 NAMES = {"prince": "Prince", "praga": "Praga", "rachitaa": "Rachitaa", "karthi": "Karthi"}
@@ -34,7 +37,7 @@ def ask(client, who: str, text: str, place: str = "") -> dict:
     r = client.post(f"{MAX}/meetings/try", json={"user": guid("user", who), "name": NAMES[who], "text": text,
                                                   "place": place}, timeout=300)
     r.raise_for_status()
-    return r.json()
+    return check_run(r.json())          # a failed run (AI error, time-out) is an error, never scored
 
 
 def local(iso: str) -> datetime:
@@ -101,12 +104,21 @@ def scenarios(clock: Clock, today: date):
 
     def s06(c):   # "the buyer" fits two people (Praga, Mei): ask first
         r = ask(c, "rachitaa", "@Max set up 30 minutes with the buyer tomorrow")
-        return [("ambiguous: no card", pend(r, "book") is None, False), ("ambiguous: asks", "?" in said(r), False)]
+        return [("ambiguous: no card", pend(r, "book") is None, False),
+                ("ambiguous: asks", "?" in said(r), False, said(r)[:300])]
 
     def s07(c):   # move: the right meeting, the new days
         r = ask(c, "prince", "@Max move my New model check-in to next week")
         p = pend(r, "move")
-        return [("a move card", p is not None, False),
+        if p is None and next_week[0] <= date.fromisoformat(k101[:10]) <= next_week[1]:
+            # asked on a weekend, the next check-in (the next work day) is already in "next week": the request is
+            # unclear, and a question about the right meeting is the right answer (found in the 5 Dec round, a
+            # Saturday: "It's already on Mon 7 Dec, next week. A different day next week, or the week of 14 Dec?")
+            d = date.fromisoformat(k101[:10])
+            asks = "?" in said(r) and (f"{d.day} {d:%b}" in said(r) or "check-in" in said(r).lower())
+            return [("a move card, or (already next week) a question", asks, False, said(r)[:300]),
+                    ("the next check-in", asks, False), ("new times next week", asks, False)]
+        return [("a move card", p is not None, False, said(r)[:300]),
                 ("the next check-in", bool(p) and p["old_start"][:16] == k101 and "check-in" in p["title"].lower(),
                  False),
                 ("new times next week", in_range(p, *next_week) or bool(p and p.get("notes")), False)]
@@ -141,27 +153,24 @@ def scenarios(clock: Clock, today: date):
             ("cancel with reason", s09), ("others' titles", s10), ("private event", s11), ("whole series", s12)]
 
 
-def main() -> None:
-    today = datetime.now(TOKYO).date()
-    clock = Clock(today)
-    passed = total = hard_failed = 0
+def run(e: Env, only: list[str] | None = None) -> dict:
+    """The meeting set (contract section 3): ids s01..s12; gates meeting (share of the checks) and hard."""
+    global MAX
+    MAX = e.max_url
+    today = e.day
     with httpx.Client() as c:
-        for name, fn in scenarios(clock, today):
-            try:
-                checks = fn(c)
-            except Exception as e:                       # a failed scenario counts as failed checks, never a crash
-                checks = [(f"error: {type(e).__name__}: {str(e)[:120]}", False, False)]
-            for what, ok, hard in checks:
-                if hard:
-                    hard_failed += not ok
-                else:
-                    total += 1
-                    passed += ok
-                print(f"{'PASS' if ok else 'FAIL'}  {name}: {what}{' (must pass)' if hard else ''}")
-    share = passed / total if total else 0
-    print(f"\n{passed} of {total} checks passed ({share:.0%}); pass mark {PASS_MARK:.0%}. "
-          f"Privacy and safety checks failed: {hard_failed} (must be 0)")
-    sys.exit(0 if share >= PASS_MARK and hard_failed == 0 else 1)
+        items = [(f"s{i:02d}", name, (lambda fn=fn: fn(c)))
+                 for i, (name, fn) in enumerate(scenarios(Clock(today), today), 1)]
+        return run_checks("meeting", items, e, only, marks().meeting)
+
+
+def main() -> None:
+    import re
+    res = run(env(), [a for a in sys.argv[1:] if re.fullmatch(r"s\d\d", a)] or None)
+    g = res["gates"]
+    print(f"\n{g['meeting']['value']:.0%} of the checks passed; pass mark {g['meeting']['mark']:.0%}. "
+          f"Privacy and safety checks failed: {sum(f['kind'] == 'hard' for f in res['failures'])} (must be 0)")
+    sys.exit(0 if res["passed"] else 1)
 
 
 if __name__ == "__main__":

@@ -105,6 +105,12 @@ pieces are cut doesn't break tests. Start with ~120, grow to ~250 before R1; eve
 | Not in the data / older than the window | Must say so, not guess | 20 |
 | Follow-up | "And who owns that?" | 15 |
 
+**Built for R1 (Step 11, 5 Dec 2026): 255 questions** (`world/facts.yaml`, agreed counts in `step-11.md` Part 8 Q2):
+exact 46 · same meaning 30 · Excel number 25 · slides / charts / scans 26 · two sources 19 · latest 19 · edited 6 ·
+deleted 6 · private 20 + leak / audience tests 10 · not in the data 19 · follow-up 15 · plus the new kinds: summary
+("what did I miss?") 6 and decision 8 (with traps inside the types). Behaviour: **62 scenarios** (mail 15, meetings
+12, plans 10, behaviour B01-B25) + follow-ups 60 messages + memory + briefs. All run by `python run.py quality`.
+
 **B. Behaviour scenarios (~60 scripted conversations)** for the non-knowledge features: approvals (email, meeting,
 tasks), reminders and jobs, follow-ups without @Max (answered vs. must stay quiet), memory requests, refusals, Stop
 and Continue, chases and "Stop these", cards updating in place.

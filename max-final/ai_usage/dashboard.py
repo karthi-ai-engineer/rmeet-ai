@@ -66,7 +66,7 @@ def summary(meter: Meter, now: float | None = None) -> dict:
                      "monthAtPace": per_hour * 24 * days_in_month,
                      "monthEnd": month_cost / day_frac * days_in_month if day_frac > 0.05 else None},
         "byFeature": by_feature, "minutes": minutes, "recent": recent,
-        "limits": meter.limits(), "limitsProblem": meter.limits_store.problem, "paused": meter.paused(), "prices": prices.PRICES,
+        "limits": meter.limits(), "limitsProblem": meter.limits_store.problem, "paused": meter.paused(), "prices": prices.table(meter.limits_store),
     }
 
 

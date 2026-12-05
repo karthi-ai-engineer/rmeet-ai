@@ -308,6 +308,8 @@ class Setup:
         shown = {r["field"] for r in main} | ELSEWHERE
         rest = []
         for section, sec in Limits.model_fields.items():
+            if not hasattr(sec.annotation, "model_fields"):     # [prices]: a table per model, not a limit field
+                continue
             for name in sec.annotation.model_fields:
                 dotted = f"{section}.{name}"
                 if dotted not in shown:

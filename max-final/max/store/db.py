@@ -546,6 +546,16 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE decisions ADD COLUMN removed_why TEXT",     # asked | message deleted | forgotten
         "ALTER TABLE places ADD COLUMN chat_type TEXT NOT NULL DEFAULT ''",   # group | meeting | oneOnOne (chats)
     ],
+    # Step 11: when a task was done (the digest's "done this week"; any later change to it kept the old date wrong)
+    [
+        "ALTER TABLE tasks ADD COLUMN done_at TEXT",              # set when it turns done, cleared when reopened
+        "UPDATE tasks SET done_at = updated_at WHERE status = 'done'",
+    ],
+    # Step 11: people added to a group chat later WITHOUT the chat history (Graph's visibleHistoryStartDateTime)
+    [
+        # JSON {AAD id: UTC time}: only members who see the history from a later moment (everyone else: all of it)
+        "ALTER TABLE places ADD COLUMN member_since TEXT NOT NULL DEFAULT '{}'",
+    ],
 ]
 
 

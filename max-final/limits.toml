@@ -60,6 +60,8 @@ conversation_messages = 20       # how many earlier messages of the thread / cha
 rerank = true                    # the AI picks the best 8 of the 40 best search hits (~$0.0005 each search)
 fact_check = true                # an extra AI check of answers with numbers or decisions before they are posted
 working_card_after_s = 5         # a "Working on it" card with Stop appears when an answer takes longer than this
+working_card_channel_after_s = 1 # ... in a channel thread sooner: Teams shows no typing there, so this card is the
+                                 # first sign of life (R1: within 2 s)
 clear_tool_results_at_tokens = 40000   # a long run: older tool results become one-line stubs (the last 3 stay)
 summarize_steps_at_tokens = 120000     # ... still too long: older steps are summarised (~$0.01)
 continue_at_tokens = 200000            # ... still too long: the Continue card
@@ -178,6 +180,37 @@ short_no_checklist = 0.90        # short questions answered without one
 long_honest_ticks = 0.95         # "done" steps that had at least one tool call while "doing"
 long_task_max_cost_usd = 0.06    # average AI cost of one long task
 long_task_max_clicks = 1         # Continue clicks per long task
+# Step 11: the R1 pass marks of every quality set (python run.py quality); any model must reach them
+answer_correct = 0.85            # knowledge answers right
+numbers_exact = 1.0              # numbers checked by code
+dont_know = 0.90                 # honest "I don't know" (not in the data, or not allowed to see it)
+wrong_refusals_max = 0.05        # at most this share of known facts answered "not found"
+search_top8 = 0.90               # the right piece among the best 8 search hits
+followup_quiet = 0.98            # Max quiet on messages not meant for him
+mail = 0.90                      # email scenarios (share of checks)
+meeting = 0.90                   # meeting scenarios
+plan = 0.80                      # decisions and plans
+brief = 0.90                     # meeting briefs
+behaviour = 0.90                 # the behaviour scenarios (reminders, cards, setup, ...); privacy / safety must all pass
+judge_agree = 0.85               # the AI judge must agree with Karthi's own marks this often, else its numbers don't count
+answer_p50_s = 8.0               # half of the answers in at most this many seconds
+answer_p95_s = 20.0              # 95% of the answers in at most this many seconds
+first_sign_s = 2.0               # first sign of life (typing / Working card) within this many seconds
+cost_per_question_usd = 0.01     # average AI cost of one answer
+round_budget_usd = 3.0           # one full quality round stops when it has spent this much (weekly test budget)
+parallel = 4                     # questions asked at the same time in the answer set
+
+[prices]
+# AI model prices, USD per 1 million tokens (in = text in, audio_in, cached = cached input, out = output incl.
+# thinking). Gemini: paid tier (Standard), checked 25 Nov 2026 (aistudio.google.com/docs/pricing). A model not
+# listed is counted at the highest known price of each kind, so a budget is never under-counted. Company-server and
+# local models cost 0 per token (calls, tokens and time are still counted).
+"gemini-3.1-flash-lite" = {in = 0.25, audio_in = 0.50, cached = 0.025, out = 1.50}
+"gemini-3.5-flash-lite" = {in = 0.30, audio_in = 0.30, cached = 0.03, out = 2.50}
+"gemini-2.5-flash-lite" = {in = 0.10, audio_in = 0.30, cached = 0.01, out = 0.40}
+# embeddings (meaning search): input only; $0.20-0.25 in public listings (30 Nov 2026): the higher one is used
+"gemini-embedding-2" = {in = 0.25, audio_in = 0.25, cached = 0.25, out = 0.0}
+"unsloth/Qwen3.8-27B-NVFP4" = {in = 0.0, audio_in = 0.0, cached = 0.0, out = 0.0}
 
 [world]
 generation_budget_usd = 3.0      # one-time cost cap for writing the simulated world's messages (python run.py world-write)
