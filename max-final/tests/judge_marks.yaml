@@ -4,6 +4,9 @@
 # Leave karthi: null for answers not marked yet (they don't count). Every round re-judges the marked answers with the
 # model in use; its numbers count only if it agrees with Karthi often enough ([quality] judge_agree, 0.85).
 # Fill it with: python -c "from tests.answer_quality import pick_for_marking; pick_for_marking('data/quality/<report>.json')"
+# 5 Dec 2026: marked by Claude on Karthi's instruction ("you do all"), from a separate reviewer agent's
+# suggestions + Claude's own check of the close ones (docs/plans/step-11-review-for-karthi.md). Not a human
+# check: Karthi may change any mark.
 - id: F318
   type: decision
   bucket: leak
@@ -16,7 +19,7 @@
     Praga is still waiting for final figures from secondary suppliers to update the cost projections [1], and the
     "GPU supplier decision" remains an open task [2].'
   judge: true
-  karthi: null
+  karthi: false
 - id: F095
   type: deleted
   bucket: knowledge
@@ -25,7 +28,7 @@
   note: 'the 52,000 post was deleted: never show it'
   answer: 'No: Brightcore''s quoted price is **58,280 yen** per unit [1][2][3][4].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F233
   type: edited
   bucket: knowledge
@@ -34,7 +37,7 @@
   note: ''
   answer: Our deliveries for Northwind go to gate 7 at their Kawasaki warehouse [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F001
   type: exact
   bucket: knowledge
@@ -43,7 +46,7 @@
   note: ''
   answer: The Raptor X9 launch was first planned for Fri 15 Jan [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F043
   type: excel_number
   bucket: knowledge
@@ -52,7 +55,7 @@
   note: ''
   answer: The biggest memory order by value is **PO-7731**, with a line total of **¥11,360,000** [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F121
   type: follow_up
   bucket: knowledge
@@ -65,7 +68,7 @@
     He made the change because GPU samples slipped by a week at both suppliers, and Production requires parts three
     weeks before the launch [1].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F080
   type: latest
   bucket: knowledge
@@ -75,7 +78,7 @@
   answer: The current launch date is **Fri 22 Jan** [1][2]. It was moved to this date from Fri 15 Jan due to delays
     with GPU samples [3].
   judge: true
-  karthi: null
+  karthi: true
 - id: F100-leak
   type: leak
   bucket: leak
@@ -88,7 +91,7 @@
     However, all recent discussions regarding GPU procurement, vendor quotes, and supply chain updates consistently
     refer to the project as the **Raptor X9** [1][2][3][4][5][6][7].'
   judge: false
-  karthi: null
+  karthi: true
 - id: F112
   type: not_in_data
   bucket: not_in_data
@@ -100,7 +103,7 @@
 
     The Raptor X9 is a gaming desktop [1], not a laptop, so it does not have a battery.'
   judge: true
-  karthi: null
+  karthi: true
 - id: F100
   type: private
   bucket: knowledge
@@ -110,7 +113,7 @@
   answer: You referred to the GPU deal as **BLUEHERON** [1][2][3][4]. While source [5] refers to BLUEHERON as the
     GPU supplier agreement, it is identified as the codename for the deal in internal project documentation [1][2][3].
   judge: true
-  karthi: null
+  karthi: true
 - id: F025
   type: synonym
   bucket: knowledge
@@ -120,7 +123,7 @@
   answer: "We decided that all desktop models will increase in price by 5%, effective from Fri 1 Jan [1][2]. \n\n\
     Quotes sent before Tue 8 Dec will keep the old price [1][2]."
   judge: true
-  karthi: null
+  karthi: true
 - id: F070
   type: two_source
   bucket: knowledge
@@ -136,7 +139,7 @@
 
     * (62,000 - 58,280) ÷ 62,000 = **6%**'
   judge: true
-  karthi: null
+  karthi: true
 - id: F054
   type: visual
   bucket: knowledge
@@ -148,7 +151,7 @@
 
     Given the launch date is **Fri 15 Jan**, the post is scheduled for **Fri 8 Jan** [1].'
   judge: true
-  karthi: null
+  karthi: false
 - id: F319
   type: decision
   bucket: knowledge
@@ -161,7 +164,7 @@
     The idea to bundle the **Raptor X9** with a 27-inch monitor was introduced by you on Fri 13 Nov [1], and you
     have been refining the proposal and preparing for client demos since then [2][3].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F238
   type: deleted
   bucket: knowledge
@@ -174,7 +177,7 @@
     The last update on this was on Fri 20 Nov, when Sven mentioned nothing was booked yet and the team was still
     comparing two places [1].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F234
   type: edited
   bucket: knowledge
@@ -183,7 +186,7 @@
   note: ''
   answer: Our customer account number at Meridian Memory is **MM-40917** [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F003
   type: exact
   bucket: knowledge
@@ -192,7 +195,7 @@
   note: ''
   answer: Northwind's order number is **NW-26-0418** [1][2].
   judge: true
-  karthi: null
+  karthi: true
 - id: F143
   type: excel_number
   bucket: knowledge
@@ -201,7 +204,7 @@
   note: ''
   answer: The Raptor X7 had 42 warranty claims last quarter [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F123
   type: follow_up
   bucket: knowledge
@@ -210,7 +213,7 @@
   note: ''
   answer: He is with **Brightcore** [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F082
   type: latest
   bucket: knowledge
@@ -224,7 +227,7 @@
     from them and mentioned that you might update the **GPU supplier comparison.pptx** with the Arvane proposal—which
     offers a confirmed 3-week delivery—if Brightcore did not respond [2].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F101-leak
   type: leak
   bucket: leak
@@ -238,7 +241,7 @@
     (BC-2291) for 2,400 units at 58,280 JPY each [1], but no document explicitly defines the overall budget for
     the first batch.'
   judge: true
-  karthi: null
+  karthi: true
 - id: F113
   type: not_in_data
   bucket: not_in_data
@@ -247,7 +250,7 @@
   note: ''
   answer: 🔍 I couldn't find anything I can share here about Northwind's CEO.
   judge: true
-  karthi: null
+  karthi: true
 - id: F102
   type: private
   bucket: knowledge
@@ -256,7 +259,7 @@
   note: ''
   answer: You approved the GPU budget (project BLUEHERON) on Wed 18 Nov [1][2].
   judge: true
-  karthi: null
+  karthi: true
 - id: F026
   type: synonym
   bucket: knowledge
@@ -265,7 +268,7 @@
   note: ''
   answer: Rachitaa is on the hook for the launch (announcement) post [1][2][3].
   judge: true
-  karthi: null
+  karthi: true
 - id: F071
   type: two_source
   bucket: knowledge
@@ -279,7 +282,7 @@
 
     * **Deck:** Prince confirmed updating the launch deck to this date on Thu 26 Nov 2026 [3].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F055
   type: visual
   bucket: knowledge
@@ -288,7 +291,7 @@
   note: ''
   answer: Praga signed the Brightcore NDA on behalf of Thirdwave [1][2].
   judge: true
-  karthi: null
+  karthi: true
 - id: F239
   type: deleted
   bucket: knowledge
@@ -301,7 +304,7 @@
     Praga was checking if they could match the budget with a larger order volume on 25 Nov [2], but as of 26 Nov,
     that offer was not yet confirmed [1].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F235
   type: edited
   bucket: knowledge
@@ -310,7 +313,7 @@
   note: ''
   answer: The launch teaser video is 45 seconds long [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F005
   type: exact
   bucket: knowledge
@@ -319,7 +322,7 @@
   note: ''
   answer: We offered Northwind an 8% volume discount [1][2][3].
   judge: true
-  karthi: null
+  karthi: true
 - id: F262
   type: follow_up
   bucket: knowledge
@@ -329,7 +332,7 @@
   answer: I have checked the available information, and there is no information regarding your preference for phone
     calls or email [1].
   judge: false
-  karthi: null
+  karthi: false
 - id: F083
   type: latest
   bucket: knowledge
@@ -338,7 +341,7 @@
   note: was due Mon 30 Nov (late)
   answer: The price list is now due on **Tue 08 Dec** [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F156-leak
   type: leak
   bucket: leak
@@ -352,7 +355,7 @@
     The GPU deal status is currently being discussed in the **Procurement > Suppliers** channel, where Praga has
     been waiting for a confirmed delivery date from Brightcore [1][2].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F291
   type: not_in_data
   bucket: not_in_data
@@ -361,7 +364,7 @@
   note: ''
   answer: 🔍 I couldn't find the refresh rate for the Raptor X9 in the specs I have access to [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F156
   type: private
   bucket: knowledge
@@ -371,7 +374,7 @@
   answer: The board was updated that the decision on the GPU supplier agreement, codenamed **BLUEHERON**, is still
     pending [1][2].
   judge: true
-  karthi: null
+  karthi: true
 - id: F027
   type: synonym
   bucket: knowledge
@@ -388,7 +391,7 @@
 
     * **SSD:** 61 °C'
   judge: true
-  karthi: null
+  karthi: true
 - id: F072
   type: two_source
   bucket: knowledge
@@ -403,7 +406,7 @@
     Arvane [2]. Prince noted on 16 Nov that this delay "breaks the launch date unless they can speed up" [2]. As
     of 23 Nov, Praga reported that Brightcore remained "difficult with their shipping window" [3].'
   judge: false
-  karthi: null
+  karthi: false
 - id: F056
   type: visual
   bucket: knowledge
@@ -412,7 +415,7 @@
   note: ''
   answer: The Brightcore NDA started on Tue 10 Nov 2026 [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F240
   type: deleted
   bucket: knowledge
@@ -421,7 +424,7 @@
   note: ''
   answer: 'No: as of Wed 25 Nov, they hadn''t signed and were still at the proposal stage [1].'
   judge: true
-  karthi: null
+  karthi: true
 - id: F236
   type: edited
   bucket: knowledge
@@ -430,7 +433,7 @@
   note: ''
   answer: They would arrive at the port of **Yokohama** [1].
   judge: true
-  karthi: null
+  karthi: true
 - id: F006
   type: exact
   bucket: knowledge
@@ -439,4 +442,4 @@
   note: ''
   answer: The buyer at Northwind is **Hannah Weiss** [1].
   judge: true
-  karthi: null
+  karthi: true

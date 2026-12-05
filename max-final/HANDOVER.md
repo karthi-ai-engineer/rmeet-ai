@@ -11,7 +11,7 @@ Last updated: 5 Dec 2026. Read with `CLAUDE.md` (rules for Claude).
   through the **real Bot Framework contract** (Teams SDK for Python) and says hello. `docs/plans/step-2.md`.
   **Step 11 R1 ready** (branch `step-11`, 5 Dec, on the HP Omen): 255 questions + 62 behaviour scenarios, one command
   for the whole real-AI round (`python run.py quality`), late-joiner privacy everywhere, 3 full runs in a row passed,
-  final round all green except one memory gate in one run of three. Waiting for Karthi's checks.
+  final round all green except one memory gate in one run of three. R1 ready (checks done 5 Dec).
   `docs/plans/step-11.md` (Results).
   **Step 3 Thirdwave's world** (branch `step-3`): 45 days of history (~1,280 messages), 40 real files (Excel,
   PowerPoint, Word, PDF incl. scans, images), 116 planted facts proven by code, dates that slide to today.
@@ -142,11 +142,12 @@ Notes:
 - 3 full runs in a row passed (1,401 unit + 42 browser each, same code). Final real-AI round
   `data/quality/2026-12-05-1119.json`: every gate passes, 0 leaks, except memory "summary items kept" 75% in one run
   of three (passed in ~15 other runs).
-- **Karthi's part before R1 is signed off** (`docs/plans/step-11-karthi-checks.md`): spot-check 25 questions; mark
-  the 40 answers in `tests/judge_marks.yaml` (`karthi: true/false`); play the scripted working day; decide on the
-  memory summary gate; open question F309 / F312 (an account number and a cost centre treated as not shareable).
-- After the marks: one more `python run.py quality` (~60 min, ~$1.5) reports the judge agreement (target 85%).
-- `data/limits.toml` (local, $12 test week): $9.26 used on 5 Dec. Delete it after Step 11.
+- **R1 checks done by Claude on Karthi's instruction** (5 Dec afternoon): 40 judged answers marked (the judge agrees
+  90%, mark 85%), 25 questions checked (5 wording flags), F309/F312 kept, the one memory miss accepted, the working
+  day played with the real AI (5 of 6 steps; the digest step's script was wrong). Karthi may redo any of them.
+  **Step 11 = R1 ready.** Known gaps for after R1 (none a must-pass check): `docs/plans/step-11.md` → "Known gaps"
+  (first: a plan from a long chat can still miss its newest page).
+- `data/limits.toml` (local, $12 test week): ~$9.50 used on 5 Dec; deleted after Step 11 (5 Dec): the defaults apply again (copy it back from section 4 for another heavy test week).
 - This PC only: the Teams screens need a 64-bit Node (`local-node/`, git-excluded); file reading on the GPU
   (`local-gpu/use_gpu.ps1` again after a `run.py setup`).
 - **After R1: Max Meeting** (unchanged plan below).

@@ -58,7 +58,7 @@ R1 is done only when **all** of these are true (numbers are starting values from
 **Status after Step 11 (5 Dec 2026; details `step-11.md` Results):**
 | Area | Status |
 |---|---|
-| Features | ✅ 62 behaviour scenarios + 42 browser tests; Karthi's played day still to do |
+| Features | ✅ 62 behaviour scenarios + 42 browser tests + the played working day · known gaps for after R1: `step-11.md` |
 | Knowledge | ✅ 255 questions: top 8 95.6% · correct 97.2% · numbers 100% · "I don't know" 97.5% · wrong refusals 0.5% |
 | Privacy | ✅ 0 leaks (canary sweep, answers, mail, briefs, memory); deleted / old text never found |
 | Behaviour | ✅ B01-B25 100%, mail 97%, meetings 94.7%, plans 94.7%, quiet on 100% · ⚠️ memory "summary items kept" 75% in one run of three (100% in the recheck on the same code and in ~15 other runs) |
@@ -68,4 +68,4 @@ R1 is done only when **all** of these are true (numbers are starting values from
 | Security | ✅ keys only in `.env`; approvals and privacy checks in code (late joiners included) |
 | UI | ⚠️ no new screenshot pass in Step 11: Karthi's played day is the check |
 | Docs | ✅ README (`run.py quality`), HANDOVER, step-11 results, this list |
-| Karthi's check | ⏳ spot-check 25 questions, mark 40 judged answers, play the working day, sign off |
+| Karthi's check | ✅ done by Claude on Karthi's instruction (5 Dec): 40 answers marked (judge agrees 90%), 25 questions checked, working day played (5 of 6 steps; the digest step's script was wrong). Karthi may still play it himself |

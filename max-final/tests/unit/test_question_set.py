@@ -408,8 +408,10 @@ def test_search_sweep_every_person(tmp_path, monkeypatch, world):
 # ---------------------------------------------------------------- the judge against Karthi's marks
 
 def test_judge_agrees_with_karthi(tmp_path, e):
-    # the real file: nothing marked yet -> pending, not counted, no AI call
-    out = aq.judge_check(e, judge=no_judge)
+    # nothing marked yet -> pending, not counted, no AI call (its own file: the real one holds the marks since 5 Dec)
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("[]\n", encoding="utf-8")
+    out = aq.judge_check(e, judge=no_judge, path=empty)
     assert out["pending"] and out["passed"] and out["gates"] == {}
     # stored answers, marked: the judge's verdicts against Karthi's (no Max call, a fake judge)
     marks = [{"id": f"F00{i}", "type": "exact", "question": f"q{i}", "expected": "x", "answer": "x", "judge": True,

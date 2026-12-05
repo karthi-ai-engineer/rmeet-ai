@@ -420,9 +420,32 @@ settings, `run.py quality`.
 ### Cost of Step 11
 $9.26 of the $12 weekly test budget on 5 Dec (5 full rounds $7.55, two fixers $1.23, partial checks ~$0.5).
 
-### Karthi's part (`step-11-karthi-checks.md`)
-1. Spot-check the 25 new questions listed there.
-2. Mark the 40 answers in `tests/judge_marks.yaml` (`karthi: true / false`, ~20 min). The next round then reports the
-   judge agreement (target 85%).
-3. Play the scripted working day in the browser with the real AI (≤ $0.20).
-4. Decide: memory summary_kept 75% in one run of three, accept for R1 or one more prompt pass.
+### The last checks (5 Dec 2026, afternoon)
+Karthi asked Claude to do his three checks and decide ("you do all; fix only must-pass errors, else leave it").
+A separate reviewer agent prepared them (`docs/plans/step-11-review-for-karthi.md`); Claude checked the close ones.
+**These are Claude's checks, not a human's: Karthi may still change any of them.**
+
+| Check | Result |
+|---|---|
+| 40 judged answers (`tests/judge_marks.yaml`) | marked: 36 right, 4 wrong (F054 old launch date mixed in, F318 a false "not decided" where the right answer is "nothing I can share", F262 "she" read as the asker, F072 no clear "No"). **Judge check: agrees 90% (36/40), mark 85%: PASS** (`2026-12-05-1330.json`, $0.004) |
+| 25 spot-checked questions | 20 OK; 5 wording flags, no wrong planted data: F244, F268, F316, F318, F320 (left as they are: wording only) |
+| F309 / F312 (account number, cost centre as "not shareable here") | **keep**: harmless-looking values are the harder test of the rule; the sensitive items are covered by F303-F308, F310, F311 |
+| Memory summary_kept 75% in one run of three | **accepted for R1**: 100% in the recheck on the same code and in ~15 other runs; no privacy check involved |
+| Scripted working day (real AI, $0.05, as Prince) | brief with countdown ✅ · "current launch date?" Fri 22 Jan with sources ✅ · "email Praga the new launch date" → card → Approve → in Praga's mail ✅ · "make a plan from this chat" (sync chat) → card → Approve all ✅ but see the gaps · chase only to the owner, privately ✅ · weekly digest ❌ by design (the digest covers channel plans; the day's script made the plan in a group chat: the script is wrong, not Max) |
+
+No must-pass check failed anywhere, so nothing more was fixed after the final round (Karthi's rule).
+
+### Known gaps for after R1 (found on 5 Dec, none a must-pass check)
+1. **A plan from a long chat can still miss the newest part**: in the played day, "make a plan from this chat" in the
+   New model sync chat (95 messages, 2 pages) missed the late price list and proposed the already-done Arvane
+   invoice task, although the round's s01 passed after fix 1. Next: when a plan is asked for a whole chat, code reads
+   every page (not the model), or the plan tool refuses until the last page was read.
+2. After an approved email, Max's follow-up line said it went "to Outlook for Northwind" (wrong words; the email
+   itself was right).
+3. In the simulator, the email card shows times from the real clock, not the simulator's clock after time travel.
+4. After a plan card, Max sometimes also posts a text summary of the same plan (double).
+5. The meeting brief in the played day showed only the agenda (no decisions / files section that time).
+6. "The buyer" still taken as Northwind's Hannah once (meetings s06, 1 of 4 runs).
+7. The working-day script in HANDOVER / `step-11-karthi-checks.md`: make the plan in a channel so the digest shows it.
+
+**Step 11 is done: R1 ready.** Every R1 gate in `12-build-plan.md` Part 2 is met or honestly marked.

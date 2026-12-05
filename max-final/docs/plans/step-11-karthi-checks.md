@@ -1,5 +1,10 @@
 # Step 11: what only Karthi can do (about 1 hour in total)
 
+> **5 Dec 2026: done by Claude on Karthi's instruction** ("you do all"): results in `step-11.md` → "The last
+> checks", details in `step-11-review-for-karthi.md`. Karthi may still redo any of them himself. For the played
+> day, make the plan in a channel (e.g. Product Planning > New models), not a group chat: the weekly digest only
+> covers channel plans.
+
 R1 is signed off only after these three. Everything else in Step 11 runs without you.
 
 ## 1. Spot-check 25 new questions (~20 min)
