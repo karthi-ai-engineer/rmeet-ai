@@ -93,7 +93,7 @@ interrupt himself), the recording notice, the lobby, Confirm buttons for guests,
 ---------------------------------------------------------------------------------------------------------------------
 ## Part 3: hearing
 
-**1. Cutting sentences (per speaker)** - **(Karthi to decide)**
+**1. Cutting sentences (per speaker)** - ✅ AGREED (Karthi, 5 Dec 2026)
 - **Silero VAD** (a tiny free local model: about 2 MB, under 1 ms per piece on one CPU thread, MIT licence) finds
   speech and quiet. Better than simple volume rules in noise; Pipecat and LiveKit use it.
 - A sentence ends after **1 s of quiet** (Karthi's number, a setting).
@@ -115,7 +115,7 @@ interrupt himself), the recording notice, the lobby, Confirm buttons for guests,
   the "Max is listening" notice says so (outside guests are heard too).
 - Each transcript line gets an id, the speaker, and the time in UTC (shown in the team's time zone).
 
-**3. "For Max?" (called / follow-up / backchannel / not for Max)** - **(Karthi to decide: small change)**
+**3. "For Max?" (called / follow-up / backchannel / not for Max)** - ✅ AGREED (Karthi, 5 Dec 2026)
 - Research: even strong AI models are weak at the open question "should I speak now?" (Interspeech 2026: 8 models
   "consistently fail"); they do well when the assistant is called by name and the AI sees the previous turns (Apple
   research, 2024: 20-40% fewer false alarms).
@@ -281,12 +281,16 @@ mine), jobs, forgetting. Missing: transcript store, notes maker, transcript line
 | `test_what_did_i_miss_only_for_members_and_goes_to_1to1_chat` | privacy |
 | `test_forget_removes_transcript_lines` | forgetting |
 | Quality (real AI, any model): transcription word errors and names; "for Max?" on labelled clips (called, follow-ups, "the max budget", "max out", a video saying "Max", missed names) | what the AI may get wrong |
-- Voices for tests: a short meeting script (Prince, Rachitaa, Karthi) rendered by Kokoro, one voice per person, plus
-  a few **real recorded clips** (with consent): Kokoro speech is cleaner than people, so scores would look too good.
+- **Part 7 AGREED (Karthi, 5 Dec 2026):** the tests above + the quality clips; **don't hold back on test cost** for
+  Max Meeting. Test voices: **Kokoro reads every person's lines (Karthi included), one voice per person, and the
+  simulator labels each voice as that person** ("this is Karthi speaking"), as a real call does. No recordings
+  needed, no new model.
+- Voices for tests: a short meeting script (Prince, Rachitaa, Karthi) rendered by Kokoro, one voice per person.
+  (Real recorded clips: only if Kokoro's clean speech later makes the scores look too good; not needed now.)
 - **Test cost:** fast tests offline and free (seconds); the recorded-meeting run ~2-3 min per run with Kokoro on CPU;
   quality tests ~50 clips, about $0.05 per run on flash-lite, run alone. OK for this laptop with the light settings.
 
-## Where the code lives (proposal, Part 8)
+## Where the code lives (Part 8) - ✅ AGREED (Karthi, 5 Dec 2026)
 | Place | What |
 |---|---|
 | `max/calls/` (already reserved in `docs/decisions.md` §6) | the call connection, call state, sentence cutting, "for Max?", speaking, talked over |

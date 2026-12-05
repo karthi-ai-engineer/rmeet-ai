@@ -1,7 +1,7 @@
 # Max Meeting: overview (separate module)
 
-**Status: 💬 DISCUSSION RESUMED (Karthi, 4 Dec 2026): plan now, build after R1 (Step 11).** Part 0 added (what Max
-does in a meeting); Part 1 proposed; Parts 2-7 open.
+**Status (5 Dec 2026): Max's side fully agreed (Parts 0-8); Part 9 (the real Teams side) later. Next: the
+build plan.** Where each part runs: `pictures/meetings-4-real-setup.png`.
 **Karthi (26 Nov 2026): Max Meeting is its own module and its own section of the plans**, because it has many parts
 and can grow into many more use cases later. It uses the same Max brain (knowledge, memory, tools, personality,
 cards) through a clear interface; meeting-specific work lives here. Files in this folder are numbered in reading order.
@@ -9,7 +9,7 @@ cards) through a clear interface; meeting-specific work lives here. Files in thi
 Research: `docs/research/meetings-live.md` (Microsoft options), `meetings-asr.md` (speech-to-text, boundaries,
 hearing "Max"), `meetings-live-agent.md` (addressee detection, live understanding, speaking, real systems).
 Pictures (in `docs/plans/pictures/`): `meetings-1-how-max-joins.png`, `meetings-2-audio.excalidraw`
-(quick view `meetings-2-audio-preview.png`).
+(quick view `meetings-2-audio-preview.png`, older: NVIDIA model, replaced by `02-max-side.md`), `meetings-3-where-max-runs.excalidraw` (quick view `meetings-3-where-max-runs-preview.png`: the 4 laptops, Microsoft's servers, Max's server; now vs later, 5 Dec 2026), `meetings-4-real-setup.png` (illustrated, source `.html`: the people, Teams servers, the audio door in Azure, Max on the company server, one question step by step; Karthi 5 Dec).
 Already agreed in the main plans: brief + live countdown, "taking notes" notice + pause, notes with review, owners
 confirm (`../09-cards.md` Part 3).
 
@@ -36,12 +36,12 @@ confirm (`../09-cards.md` Part 3).
 | 0 | What Max does in a meeting (shared, for everyone) | ✅ Agreed 4 Dec |
 | 1 | How Max joins and hears the call | ✅ Agreed 4 Dec |
 | 2 | Max's side + the loose connection (voice in/out, face; meeting chat stays on the chat path) | ✅ Agreed 4 Dec |
-| 3 | Hearing: transcription (✅ Gemini 3.1 flash-lite); sentence cutting and "was Max called?" | ⏸ On hold: own discussion later |
+| 3 | Hearing: transcription Gemini 3.1 flash-lite; sentences = Silero VAD, 1 s quiet, 30 s cap; "was Max called?" = name or follow-up window, then the AI decides | ✅ Agreed 5 Dec |
 | 4 | How Max acts and looks: all animations | ✅ Locked 4 Dec |
 | 5 | Answering: 2 sentences by voice + full chat answer, "note that" card (human in the loop), one at a time with "One moment", stops when talked over, "what did I miss?" privately, voice Kokoro `af_heart` | ✅ Agreed 4 Dec |
 | 6 | After the meeting: summary (fixed format) in the meeting chat; "Save decisions" button + owner task cards; transcript 30 days; no email | ✅ Agreed 4 Dec |
-| 7 | Testing: does Max work end to end in the simulator | ⬜ Next |
-| 8 | Code layout | ⬜ (proposal in `02-max-side.md`) |
+| 7 | Testing: does Max work end to end in the simulator; Kokoro voices for every person, labelled by the simulator | ✅ Agreed 5 Dec |
+| 8 | Code layout: `max/calls/`, `max/llm/` (hear + speak), `voice/server.py` (Kokoro), `teams_sim/cloud/calls.py` | ✅ Agreed 5 Dec |
 | 9 | Teams side later: the simulator's call, then the C# gateway with the real tenant (failures, guests, limits there) | ⬜ After Max's side |
 
 ## Part 0: what Max does in a meeting (AGREED, Karthi 4 Dec 2026)
