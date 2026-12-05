@@ -1,7 +1,7 @@
 # Max Meeting: overview (separate module)
 
-**Status: 💬 DISCUSSION RESUMED (Karthi, 4 Dec 2026): plan now, build after R1 (Step 11).** Part 0 added (what Max
-does in a meeting); Part 1 proposed; Parts 2-7 open.
+**Status (5 Dec 2026): Max's side fully agreed (Parts 0-8); Part 9 (the real Teams side) later. Next: the
+build plan.** Where each part runs: `pictures/meetings-4-real-setup.png`.
 **Karthi (26 Nov 2026): Max Meeting is its own module and its own section of the plans**, because it has many parts
 and can grow into many more use cases later. It uses the same Max brain (knowledge, memory, tools, personality,
 cards) through a clear interface; meeting-specific work lives here. Files in this folder are numbered in reading order.
@@ -9,7 +9,7 @@ cards) through a clear interface; meeting-specific work lives here. Files in thi
 Research: `docs/research/meetings-live.md` (Microsoft options), `meetings-asr.md` (speech-to-text, boundaries,
 hearing "Max"), `meetings-live-agent.md` (addressee detection, live understanding, speaking, real systems).
 Pictures (in `docs/plans/pictures/`): `meetings-1-how-max-joins.png`, `meetings-2-audio.excalidraw`
-(quick view `meetings-2-audio-preview.png`).
+(quick view `meetings-2-audio-preview.png`, older: NVIDIA model, replaced by `02-max-side.md`), `meetings-3-where-max-runs.excalidraw` (quick view `meetings-3-where-max-runs-preview.png`: the 4 laptops, Microsoft's servers, Max's server; now vs later, 5 Dec 2026), `meetings-4-real-setup.png` (illustrated, source `.html`: the people, Teams servers, the audio door in Azure, Max on the company server, one question step by step; Karthi 5 Dec).
 Already agreed in the main plans: brief + live countdown, "taking notes" notice + pause, notes with review, owners
 confirm (`../09-cards.md` Part 3).
 
@@ -30,17 +30,19 @@ confirm (`../09-cards.md` Part 3).
 - Plan first: how Max connects, what he can do, how it helps everyone, then the pipeline.
 - Same agent loop as the chat Max, with a "meeting mode" (`../r2-ideas.md` idea 4).
 
-## Parts
+## Parts (renumbered 4 Dec 2026: Max's side first; details in `02-max-side.md`)
 | # | Part | Status |
 |---|---|---|
 | 0 | What Max does in a meeting (shared, for everyone) | ✅ Agreed 4 Dec |
 | 1 | How Max joins and hears the call | ✅ Agreed 4 Dec |
-| 2 | Speech → text: which live transcription model, boundaries, hearing "Max" | ⬜ |
-| 3 | Understanding live: "was Max called?", meeting state, "what did I miss?" | ⬜ |
-| 4 | How Max acts and looks: the 10 moments (tile, voice, chat), never over people, confirm before acting | 🔄 Discussing (Karthi: do the UI first) |
-| 5 | After the meeting: notes from our own transcript | ⬜ |
-| 6 | Testing | ⬜ |
-| 7 | Module boundary: what Max Meeting owns vs the shared Max brain; code layout | ⬜ |
+| 2 | Max's side + the loose connection (voice in/out, face; meeting chat stays on the chat path) | ✅ Agreed 4 Dec |
+| 3 | Hearing: transcription Gemini 3.1 flash-lite; sentences = Silero VAD, 1 s quiet, 30 s cap; "was Max called?" = name or follow-up window, then the AI decides | ✅ Agreed 5 Dec |
+| 4 | How Max acts and looks: all animations | ✅ Locked 4 Dec |
+| 5 | Answering: 2 sentences by voice + full chat answer, "note that" card (human in the loop), one at a time with "One moment", stops when talked over, "what did I miss?" privately, voice Kokoro `af_heart` | ✅ Agreed 4 Dec |
+| 6 | After the meeting: summary (fixed format) in the meeting chat; "Save decisions" button + owner task cards; transcript 30 days; no email | ✅ Agreed 4 Dec |
+| 7 | Testing: does Max work end to end in the simulator; Kokoro voices for every person, labelled by the simulator | ✅ Agreed 5 Dec |
+| 8 | Code layout: `max/calls/`, `max/llm/` (hear + speak), `voice/server.py` (Kokoro), `teams_sim/cloud/calls.py` | ✅ Agreed 5 Dec |
+| 9 | Teams side later: the simulator's call, then the C# gateway with the real tenant (failures, guests, limits there) | ⬜ After Max's side |
 
 ## Part 0: what Max does in a meeting (AGREED, Karthi 4 Dec 2026)
 Base rule: a meeting is shared. Max answers for the room and uses only what **everyone in the meeting may see** (the
@@ -70,6 +72,21 @@ with the real tenant, a visible "Max is listening / recording" notice for everyo
   added later.
 - The meeting chat is still used: full answers, sources, cards, and "@Max" typed there as a backup.
 
+## Part 2: Max's side first (Karthi's direction, 4 Dec 2026; details being agreed)
+- **Build Max's side first, the Teams side later**, joined by a small loose contract (audio in per speaker, audio
+  out, chat out), so the simulator now and the C# gateway later both plug in without changing Max.
+- Pipeline: speech pieces -> **transcription (not live: a whole sentence at a time, accurate first)** -> "was Max
+  called?" -> the same agent -> voice (Kokoro) -> back to the meeting.
+- A sentence ends after **1 s of quiet** (a setting).
+- **The AI decides whether Max was called**, also when "Max" is in the middle of a sentence (not fixed word rules).
+- **The AI also decides follow-ups** (AGREED 4 Dec): every sentence goes to a small, cheap AI check with the last few
+  sentences and whether Max just answered; it returns "called / follow-up / not for Max". No word lists or scripts.
+- Agreed 4 Dec: the pop-up and chime come **after** the sentence ends (not at the word "Max"); total wait about 4-6 s,
+  hidden by the instant thinking animation and speaking the first sentence early.
+- Cost per meeting hour (4 people, starting estimate, flash-lite prices in `ai_usage/prices.py`): transcription about
+  $0.08 + the "called?" checks about $0.10 = **about $0.20, ~1,200 AI calls**. Meetings get **their own limits** in
+  `limits.toml` (separate from chat Max's daily cap of 1,000 calls), editable like every limit.
+
 ## Part 2 preview: live transcription model candidates (checked 26 Nov 2026)
 Behind one swappable `transcribe_stream(speaker)` function (partial + final text), chosen by our own test:
 | Candidate | Type | Notes |
@@ -97,3 +114,31 @@ after-meeting transcript API. Dropped by Karthi on 26 Nov (too dependent on Micr
 | 9 | Late joiner | - | - | "what you missed" in that person's 1:1 chat |
 | 10 | Ends | waves, leaves | silent | organizer: "Notes ready to review" |
 Open: a small sound when Max hears his name (like Alexa) or visual only.
+
+**Live demo (4 Dec 2026):** `python run.py start` -> http://localhost:5100/?view=meeting (branch `meeting-design`):
+the 10 moments on mock data with the agreed animated character; Next / Back / Replay / Play all; **Chime** on/off
+(the "heard you" sound) and **Voice** on/off (the browser reads Max's lines; the real voice will be Kokoro).
+Code: `teams_sim/web/src/MeetingDemo.tsx` (design only, not wired to Max).
+
+## Part 4: animations (Karthi, 4 Dec 2026: the first demo is "too flat", plan each state again)
+- Problem: listening barely moves; the talking mouth uses a fixed rhythm. Nothing reacts to real sound.
+- **Listening (AGREED, Karthi 4 Dec 2026): style 2 "body ripples with the voice"**: a calm face that turns to
+  whoever talks; Max's own cloud outline ripples softly with their voice (inside his shape, no rings or glow). Chosen
+  from 4 styles shown side by side (`max-listening-styles.html` in this folder); rejected: a glowing ring.
+- **Hears his name (AGREED, Karthi 4 Dec 2026): option 4, pop up + orange tile border**: a squash, a big pop
+  up with wide eyes and small "pop" lines, and his tile border turns orange until he answers (`max-hears-name-options.html`).
+  Chime: ON (a short two-note sound, like Alexa).
+- **Thinking (AGREED): option 1, thought bubble**: eyes up to the side, a thought bubble with bouncing dots.
+- **Talked over (AGREED): option 1, oops flinch**: stops at once, a blink and small flinch back, mouth shut, then listens.
+- **Paused (AGREED): option 2, falls asleep in colour**: droops, falls asleep (Zzz), the tile keeps its colour; wakes
+  with a big stretch on Resume.
+- **Join / leave (AGREED): option 1**: pops in with a wave; at the end waves and shrinks away twirling.
+- **Talking ring (Karthi, 4 Dec 2026): keep** the two faint orange circles that pulse with his voice while he talks.
+- **All Max Meeting animations are locked (4 Dec 2026).** Options pages: `max-*-options.html` in this folder.
+- **Talking (AGREED):** cartoon-style, not realistic. The mouth follows the **loudness** of Max's own voice (closed in
+  pauses, small / open / wide / "O" on long loud sounds, closes with a small smile at the end); a small body bounce on
+  stressed words, eyes squint a little on loud words. Loudness only = works with any voice (stays swappable).
+- Next, one state at a time with a live preview: listening (reacts to the room's voices, eyes to the speaker, breathing,
+  blinks) -> "heard you" (perk-up hop + an orange light sweep round the tile) -> thinking -> talked over -> paused /
+  wake -> join / leave. Research on how the best voice assistants animate: in progress.
+- In a real call Max's tile is a video stream Max sends: every animation must also work as video (to verify).

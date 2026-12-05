@@ -42,7 +42,7 @@ company servers (cost then doesn't matter, but usage and speed are still tracked
 **Change 25 Nov 2026: Gemini only for now.** There is no Qwen access at the moment (its limits were reduced).
 The model client stays provider-neutral, so Qwen can come back later as a settings change.
 Risk: Gemini free-tier limits (HTTP 429). A paid key with a daily cap is strongly advised.
-| Hearing (speech to text) | **Local faster-whisper `small.en`** (1.9 s per 5 s of speech on this PC) | Gemini |
+| Hearing (speech to text) | **Gemini 3.1 flash-lite, pinned** (Karthi, 4 Dec 2026: whole sentences, not live; accurate first; own provider-neutral settings in `max/llm/`) | Local faster-whisper / Parakeet (same accuracy test) |
 | Voice (text to speech) | **Local Kokoro**, sentence by sentence (about 1 s per sentence) | Gemini TTS |
 | Live meeting pipeline (later) | Small hand-written pipeline + Silero (voice detection) | |
 | Search | **Keyword (SQLite FTS5) + meaning search (embeddings) from R1**, merged (agreed 26 Nov in `docs/plans/07-rag.md` Part 6; built in Step 4) | Embedding model behind one `embed()`: `gemini-embedding-2` now; open `Qwen3-Embedding-0.6B` if tests show it is as good |

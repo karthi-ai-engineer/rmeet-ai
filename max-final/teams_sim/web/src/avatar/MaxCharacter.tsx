@@ -47,6 +47,11 @@ export const MAX_FREEZE_POSE: Record<MaxState, number> = {
   lookUp: 1.1, lookDown: 1.1,
 };
 
+/** Listening looks to compare: attentive = turns to the speaker, nods in pauses, no voice pulse ·
+ *  ripple = calm face, the cloud outline ripples with the voice · cartoon = big playful reactions to the voice ·
+ *  still = only breathing and blinks. Default (prop left out): ripple. */
+export type ListenStyle = "attentive" | "ripple" | "cartoon" | "still";
+
 export interface MaxCharacterProps {
   state?: MaxState;
   /** Rendered width and height in px (20 to 400). At 40 px or less a simpler silhouette is used. */
@@ -67,6 +72,12 @@ export interface MaxCharacterProps {
   reducedMotion?: boolean;
   /** Darker ground shadow for dark backgrounds. */
   onDark?: boolean;
+  /** Look toward someone: x -1 (left) .. 1 (right), y -1 (down) .. 1 (up); head, eyes and body turn. null = own glances. */
+  gaze?: { x: number; y: number } | null;
+  /** Play an in-between move now (a new key plays it again), e.g. { kind: "nod", key: 3 }. */
+  move?: { kind: MoveKind; key: number };
+  /** How the `listening` state reacts to the speaker (level + gaze). Default: "ripple". */
+  listenStyle?: ListenStyle;
   title?: string;
   className?: string;
   style?: CSSProperties;
@@ -117,31 +128,35 @@ function sdBase(x: number, y: number) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
-function sdCloud(x: number, y: number, bumps: Circle[], ox: number[], oy: number[]) {
+function sdCloud(x: number, y: number, bumps: Circle[], ox: number[], oy: number[], kBase = SMOOTH_BASE) {
   let d = 1e9;
   for (let i = 0; i < bumps.length; i++) {
     const b = bumps[i];
     d = smin(d, Math.hypot(x - b.x - ox[i], y - b.y - oy[i]) - b.r, SMOOTH);
   }
-  return smin(sdBase(x, y), d, SMOOTH_BASE);
+  return smin(sdBase(x, y), d, kBase);
 }
 
 /** Outline as one smooth closed path: cast rays from the middle, find the outer edge, join with Catmull-Rom curves.
  *  `radii` (optional) holds last frame's edge distance per ray, so the search starts close to the answer. */
-function cloudPath(bumps: Circle[], ox: number[], oy: number[], radii?: number[]) {
+/** `kBase` softens the join between bumps and base (bigger while an arm is raised, so it stays joined to the body). */
+function cloudPath(bumps: Circle[], ox: number[], oy: number[], radii?: number[], ripple?: { amp: number; phase: number }, kBase = SMOOTH_BASE) {
   const pts: [number, number][] = [];
   for (let i = 0; i < RAYS; i++) {
     const a = (i / RAYS) * Math.PI * 2;
     const dx = Math.cos(a), dy = Math.sin(a);
     let r = radii?.[i] !== undefined ? radii[i] + 18 : 250;
-    while (r > 0 && sdCloud(dx * r, RAY_CY + dy * r, bumps, ox, oy) > 0) r -= 6;
+    while (r < 250 && sdCloud(dx * r, RAY_CY + dy * r, bumps, ox, oy, kBase) <= 0) r += 18;   // the shape grew a lot (arms)
+    while (r > 0 && sdCloud(dx * r, RAY_CY + dy * r, bumps, ox, oy, kBase) > 0) r -= 6;
     let lo = r, hi = r + 6;
     for (let j = 0; j < 9; j++) {
       const m = (lo + hi) / 2;
-      if (sdCloud(dx * m, RAY_CY + dy * m, bumps, ox, oy) > 0) hi = m; else lo = m;
+      if (sdCloud(dx * m, RAY_CY + dy * m, bumps, ox, oy, kBase) > 0) hi = m; else lo = m;
     }
-    const rr = (lo + hi) / 2;
+    let rr = (lo + hi) / 2;
     if (radii) radii[i] = rr;
+    // voice ripple: a soft wave travelling round the outline (not on the flat bottom, which stays on the ground)
+    if (ripple && ripple.amp > 0.05) rr += ripple.amp * clamp01(0.35 - dy * 1.3) * Math.sin(6 * a - ripple.phase);
     pts.push([dx * rr, RAY_CY + dy * rr]);
   }
   const n = pts.length, f = (v: number) => v.toFixed(1);
@@ -205,12 +220,12 @@ const POSE0: Pose = {
 const STATE_POSE: Record<MaxState, Partial<Pose>> = {
   idle: {},
   listening: { wide: 1.1, pitch: 0.05, sq: 0.05, scale: 1.04, tilt: 4, breath: 0.016, swayLean: 0.4 },
-  thinking: { yaw: 0.34, pitch: 0.4, open: 0.82, sq: 0.025, swayLean: 0, swayTilt: 5, swayRate: 0.2, breathRate: 0.22 },
+  thinking: { yaw: 0.44, pitch: 0.5, open: 0.82, sq: 0.03, swayLean: 0, swayTilt: 4.5, swayRate: 0.2, breathRate: 0.22 },
   speaking: { sq: 0.01, swayLean: 1.8, swayRate: 0.32 },
   happy: { happy: 1, sq: 0.02, swayLean: 0, swayTilt: 3.5, swayRate: 0.85 },
   celebrate: { happy: 1, sq: 0.03, swayLean: 0, swayTilt: 4.5, swayRate: 1.0 },
   surprised: { wide: 1.32, wideX: 1.1, sq: 0.08, swayLean: 0, breath: 0.01 },
-  sleepy: { closed: 1, pitch: -0.12, sq: -0.08, tilt: 5, breath: 0.055, breathRate: 0.17, swayLean: 0, swayTilt: 1.2, swayRate: 0.085 },
+  sleepy: { pitch: -0.12, sq: -0.08, tilt: 5, breath: 0.07, breathRate: 0.2, swayLean: 0, swayTilt: 1.5, swayRate: 0.085 },
   confused: { lScale: 0.72, rScale: 1.1, lOpen: 0.75, pitch: 0.08, tilt: -7, shift: -4, swayLean: 0, swayTilt: 2.5, swayRate: 0.3 },
   sorry: { pitch: -0.3, open: 0.9, lid: 0.36, lidAngle: 22, sq: -0.07, scale: 0.92, tilt: 2, swayLean: 0.5, breathRate: 0.2 },
   wink: { rHappy: 1, lScale: 1.06, tilt: 8, yaw: 0.1, swayLean: 0.5 },
@@ -255,11 +270,20 @@ const plateau = (u: number, a: number, b: number, fade: number) => smooth((u - a
 
 // ---------------------------------------------------------------- in-between moves (short, layered on top of the state's loop)
 
-type MoveKind = "wake" | "startle" | "settle" | "recover" | "nod" | "poke";
-const MOVE_LEN: Record<MoveKind, number> = { wake: 0.8, startle: 0.5, settle: 1.0, recover: 0.7, nod: 0.6, poke: 1.05 };
+// meeting moves (Max Meeting Part 4): perk = heard "Max" · oops = talked over · stretch = wakes from paused ·
+// hello = joins (pop in + wave) · bye = leaves (wave, then shrink away). Played from outside with the `move` prop.
+export type MoveKind = "wake" | "startle" | "settle" | "recover" | "nod" | "poke" | "perk" | "oops" | "stretch" | "hello" | "bye";
+const MOVE_LEN: Record<MoveKind, number> = { wake: 0.8, startle: 0.5, settle: 1.0, recover: 0.7, nod: 0.6, poke: 1.05,
+  perk: 0.7, oops: 0.6, stretch: 1.4, hello: 1.6, bye: 1.4 };
 interface Move { kind: MoveKind; t0: number }
-interface Offsets { x: number; sq: number; tilt: number; scale: number; yaw: number; pitch: number; wide: number; open: number; happy: number; content: number; giggle: number }
-const NO_OFFSETS: Offsets = { x: 0, sq: 0, tilt: 0, scale: 0, yaw: 0, pitch: 0, wide: 0, open: 0, happy: 0, content: 0, giggle: 0 };
+// y = lift off the ground · vis = -1 shrinks Max to nothing (join / leave) · armL / armR = an outer bump raised like
+// an arm (0..1) · wave = that right arm swinging (-1..1) · yawn = big "O" mouth · hush = mouth snapped shut · grin = smile
+interface Offsets {
+  x: number; sq: number; tilt: number; scale: number; yaw: number; pitch: number; wide: number; open: number; happy: number;
+  content: number; giggle: number; y: number; vis: number; armL: number; armR: number; wave: number; yawn: number; hush: number; grin: number;
+}
+const NO_OFFSETS: Offsets = { x: 0, sq: 0, tilt: 0, scale: 0, yaw: 0, pitch: 0, wide: 0, open: 0, happy: 0, content: 0, giggle: 0,
+  y: 0, vis: 0, armL: 0, armR: 0, wave: 0, yawn: 0, hush: 0, grin: 0 };
 
 /** Which in-between move plays when changing from one state to another (none for most pairs). */
 function moveFor(prev: MaxState, next: MaxState): MoveKind | null {
@@ -273,8 +297,13 @@ function moveFor(prev: MaxState, next: MaxState): MoveKind | null {
 
 /** Adds one move's offsets at `u` seconds after it started. All curves start and end at 0, so nothing snaps. */
 function addMove(o: Offsets, kind: MoveKind, u: number, reduced: boolean) {
-  if (reduced) {   // reduced motion: a poke only changes the eyes
+  if (reduced) {   // reduced motion: mostly the eyes; join / leave fade the size softly, no overshoot
     if (kind === "poke") o.happy += plateau(u, 0, 0.95, 0.1);
+    if (kind === "perk") o.wide += 0.35 * plateau(u, 0, 0.65, 0.1);
+    if (kind === "oops") { o.open -= 0.9 * hump(u, 0, 0.16); o.hush = Math.max(o.hush, plateau(u, 0, 0.58, 0.04)); }
+    if (kind === "stretch") { o.open -= 0.7 * plateau(u, 0, 0.9, 0.2); o.wide += 0.25 * hump(u, 0.9, 1.4); }
+    if (kind === "hello") { o.vis += smooth(u / 0.5) - 1; o.happy += plateau(u, 0.45, 1.5, 0.15); }
+    if (kind === "bye") { o.happy += plateau(u, 0, 0.95, 0.15); o.vis -= smooth((u - 0.8) / 0.55); }
     return;
   }
   switch (kind) {
@@ -317,15 +346,76 @@ function addMove(o: Offsets, kind: MoveKind, u: number, reduced: boolean) {
       o.giggle = Math.max(o.giggle, plateau(u, 0.02, 0.95, 0.1));
       break;
     }
+    case "perk": {          // heard "Max": a 60 ms squash, then a big pop up (small hop), eyes very wide, settle
+      o.sq += -0.15 * hump(u, 0, 0.12) + 0.2 * hump(u, 0.06, 0.42) - 0.07 * hump(u, 0.4, 0.62);
+      o.y += 30 * hump(u, 0.07, 0.44);
+      o.scale += 0.07 * hump(u, 0.06, 0.6);
+      o.open -= 0.5 * hump(u, 0, 0.12);
+      o.wide += 0.7 * plateau(u, 0.05, 0.7, 0.1);
+      o.pitch += 0.12 * hump(u, 0.06, 0.6);
+      break;
+    }
+    case "oops": {          // talked over: flinch back and duck, mouth snaps shut, a hard blink, then "oh!" eyes
+      o.tilt -= 9 * hump(u, 0, 0.4);
+      o.x += -14 * hump(u, 0, 0.42) + 4 * ring(u, 0.02, 12, 10);
+      o.sq += -0.11 * hump(u, 0, 0.3) + 0.03 * hump(u, 0.28, 0.52);
+      o.scale -= 0.05 * hump(u, 0, 0.42);
+      o.pitch -= 0.1 * hump(u, 0, 0.32);
+      o.open -= hump(u, 0, 0.14);
+      o.wide += 0.5 * hump(u, 0.1, 0.56);
+      o.hush = Math.max(o.hush, plateau(u, 0, 0.58, 0.03));
+      break;
+    }
+    case "stretch": {       // wakes after a pause: crouch, a big stretch up with both arms and a yawn, a shake, bright eyes
+      const up = plateau(u, 0.12, 0.85, 0.22);
+      o.sq += -0.07 * hump(u, 0, 0.18) + 0.26 * up - 0.06 * hump(u, 0.8, 1.05);
+      o.y += 8 * up;
+      o.armL += up; o.armR += up;
+      o.open -= 0.9 * plateau(u, 0.1, 0.85, 0.15);
+      o.yawn = Math.max(o.yawn, plateau(u, 0.16, 0.85, 0.18));
+      o.pitch += 0.15 * up;
+      const shake = ring(u, 0.85, 6, 8);
+      o.tilt += 7 * shake; o.x += 7 * shake; o.yaw += 0.2 * shake;
+      o.wide += 0.45 * hump(u, 0.9, 1.4);
+      break;
+    }
+    case "hello": {         // joins: pops in from nothing with overshoot, then waves with a happy rock
+      o.vis += easeOutBack(u / 0.5) - 1;
+      o.sq += 0.1 * hump(u, 0, 0.32) - 0.07 * hump(u, 0.3, 0.58);
+      const w = plateau(u, 0.45, 1.55, 0.18);
+      o.armR += w; o.wave += w * Math.sin(2 * Math.PI * 2.6 * (u - 0.45));
+      o.tilt += 5 * w * Math.sin(2 * Math.PI * 1.3 * (u - 0.45));
+      o.happy += plateau(u, 0.5, 1.55, 0.12);
+      o.grin = Math.max(o.grin, plateau(u, 0.45, 1.55, 0.15));
+      break;
+    }
+    case "bye": {           // leaves: waves, a little grow (anticipation), then shrinks away to nothing with a twirl
+      const w = plateau(u, 0, 0.95, 0.15);
+      o.armR += w; o.wave += w * Math.sin(2 * Math.PI * 2.6 * u);
+      o.tilt += 4 * w * Math.sin(2 * Math.PI * 1.3 * u);
+      o.happy += plateau(u, 0, 1.4, 0.12);
+      o.grin = Math.max(o.grin, plateau(u, 0, 0.95, 0.15));
+      const sh = clamp01((u - 0.86) / 0.5);
+      o.vis += 0.08 * hump(u, 0.7, 0.92) - sh * sh;
+      o.y += 90 * sh; o.tilt += 14 * sh * sh;   // floats up as it shrinks, so it shrinks toward its middle
+      break;
+    }
   }
 }
 
-/** Speech-like loudness: syllables inside phrases with small pauses. Deterministic in t. */
+/** Cartoon talking (no voice level given): a syllable every ~0.2 s, each with its own size, never a long silence
+ *  while speaking (only a short breath now and then), so Max never looks idle mid-sentence. Deterministic in t. */
+function hash01(i: number) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+function syllable(t: number) {
+  const ph = t * 4.8 + 0.6 * Math.sin(t * 0.9);       // ~5 syllables a second, a little uneven
+  const i = Math.floor(ph), u = ph - i;
+  const pause = hash01(i * 7 + 3) < 0.07;             // a short breath (one syllable long), rarely
+  const peak = pause ? 0.06 : 0.42 + 0.58 * hash01(i);
+  return { i, u, peak, round: !pause && hash01(i * 13 + 5) > 0.78 };
+}
 function voiceAmp(t: number) {
-  const phrase = Math.sin(t * 0.9) + Math.sin(t * 1.7 + 1) > -0.6 ? 1 : 0;
-  const syll = Math.max(0, Math.sin(t * 12.5)) ** 0.6;
-  const vary = 0.55 + 0.45 * Math.sin(t * 3.1 + Math.sin(t * 1.3));
-  return phrase * syll * vary;
+  const s = syllable(t);
+  return s.peak * Math.sin(Math.PI * s.u) ** 0.7;
 }
 
 function rng(seed: number) {
@@ -382,9 +472,19 @@ class Engine {
   private rand = rng(7);
   private moves: Move[] = []; private off: Offsets = { ...NO_OFFSETS };
   private mShow = spring(0, 240, 0.55); private mOpen = spring(0, 900, 0.9); private mSmile = spring(0.3, 300, 0.8);
+  private mRound = spring(0, 500, 0.8); private lastSyl = -1;
+  private heardAt = -10; private lastNod = -10; private nextCurious = 3; private curious = 0;
+  // listening styles: smoothed voice (ripple, cartoon lean-in), ripple phase, cartoon "ooh" / happy blink times
+  private talk = spring(0, 40, 1); private ripPhase = 0; private oohAt = -10; private happyAt = -10; private nextHappy = 4;
+  private ripDirty = false; private ripOn = false;
+  // join / leave: gone = shrunk away after "bye" (until "hello" or a new state); appear springs him back in
+  private gone = false; private appear = spring(1, 260, 0.5); private arms = { lx: 0, ly: 0, rx: 0, ry: 0 };
+  private thinkK = -1; private thinkPulse = -10;
 
   // inputs
   level: number | undefined = undefined;
+  listenStyle: ListenStyle | undefined = undefined;
+  gaze: { x: number; y: number } | null = null;
   follow = false;
   reduced = false;
   onDark = false;
@@ -425,6 +525,7 @@ class Engine {
   // ---------- public
   setState(name: MaxState) {
     if (name === this.state && this.entered) return;
+    this.gone = false;   // after "bye", any new state brings Max back (he springs in)
     this.entered = true;
     this.enter(name);
   }
@@ -434,6 +535,18 @@ class Engine {
     const dy = (clientY - (r.top + r.height / 2)) / Math.max(40, r.height / 2);
     this.mouse.yaw = Math.max(-0.65, Math.min(0.65, dx * 0.5));
     this.mouse.pitch = Math.max(-0.45, Math.min(0.45, -dy * 0.42));
+  }
+  /** Play an in-between move now (from outside: the meeting asks for a nod, a perk-up, ...). */
+  play(kind: MoveKind) {
+    if (kind === "hello" || kind === "bye") this.moves = this.moves.filter((m) => m.kind !== "hello" && m.kind !== "bye");
+    if (kind === "hello" && this.gone) { this.gone = false; this.appear.v = 1; this.appear.vel = 0; }   // the pop-in starts from nothing
+    if (kind === "stretch") {   // replaces the automatic wake-up (sleepy -> awake) and its hop when they arrive together
+      const waking = this.moves.some((m) => m.kind === "wake" && this.t - m.t0 < 0.15);
+      this.moves = this.moves.filter((m) => m.kind !== "wake" && m.kind !== "stretch");
+      if (waking) { this.actions = []; this.jigTarget = 0; }
+    }
+    if (this.moves.length > 5) this.moves.shift();
+    this.moves.push({ kind, t0: this.t });
   }
   hoverAt(clientX: number, clientY: number) { this.hover = true; this.setMouse(clientX, clientY); }
   hoverEnd() { this.hover = false; }
@@ -569,11 +682,12 @@ class Engine {
       case "confused": this.P.tilt.vel -= 30; break;
       case "lookUp": this.jig.vel += 1.2; break;
       case "lookDown": this.jig.vel -= 1.0; break;
-      case "sleepy": this.zNext = this.t + 0.5; break;
+      case "sleepy": this.zNext = this.t + 1.9; this.at(1.15, () => { this.jig.vel += 1.3; }); break;   // the "catch myself" jolt
       default: this.jig.vel += 0.6;
     }
     // in-between move for this pair of states (layered on top; the old move, if any, finishes on its own)
-    const move = moveFor(prev, name);
+    let move = moveFor(prev, name);
+    if (move === "wake" && this.moves.some((m) => m.kind === "stretch")) move = null;   // a stretch is already waking him up
     if (!move) return;
     if (this.moves.length > 3) this.moves.shift();
     this.moves.push({ kind: move, t0: this.t });
@@ -617,8 +731,54 @@ class Engine {
       p.wideX = [1.18, 1.22, 1.1][ph];
     }
     if (this.state === "confused") p.yaw = 0.22 * Math.sin(t * 1.2);
-    if (this.state === "thinking") p.yaw += 0.06 * Math.sin(t * 0.8);
-    if (this.state === "listening") p.wide += clamp01(this.lvl.v) * 0.3;
+    if (this.state === "thinking") {   // eyes up and to the side; after 2.5 s he looks to the other side now and then
+      const k = st > 2.5 ? Math.floor((st - 2.5) / 2.2) : -1, side = k >= 0 && k % 2 === 0 ? -1 : 1;
+      p.yaw = side * 0.44 + 0.06 * Math.sin(t * 0.8);
+      p.tilt += side * 4;
+      if (k >= 0) p.open = 0.72;
+    }
+    if (this.state === "sleepy") {     // falling asleep: heavy lids, a droop, one "catch myself" jolt, then the eyes close
+      const heavy = smooth(st / 1.1), jolt = hump(st, 1.1, 1.6), asleep = smooth((st - 1.5) / 0.5);
+      p.lid = (0.3 + 0.6 * heavy) * (1 - 0.8 * jolt);
+      p.closed = asleep;
+      p.pitch = -0.04 - 0.16 * heavy + 0.22 * jolt - 0.04 * asleep;
+      p.sq = -0.03 - 0.06 * heavy + 0.05 * jolt - 0.03 * asleep;
+      p.tilt = 2 + 5 * heavy - 4 * jolt + 2 * asleep;
+      p.wide = 1 + 0.15 * jolt;
+    }
+    if (this.state === "speaking") {
+      const a = Math.max(0, this.amp.v);
+      p.pitch += 0.05 * a - 0.02;                       // the head bobs with the words
+      p.wide -= Math.max(0, a - 0.7) * 0.35;            // a little squint on loud beats
+      p.tilt += 2.2 * Math.sin(t * 1.9);                // a casual rock while talking
+    }
+    const ls = this.state === "listening" ? this.listenStyle ?? "ripple" : undefined;
+    if (this.state === "listening") {
+      const L = clamp01(this.lvl.v);
+      if (ls === "attentive") {                  // a good listener: turned to the speaker, small head tilts, nods
+        p.wide = 1.04; p.scale = 1.02; p.pitch += 0.06; p.breath = 0.02; p.swayLean = 0.6;
+        p.tilt = 2 + 8 * this.curious;
+        if (this.gaze) { p.yaw += this.gaze.x * 0.15; p.lean += this.gaze.x * 6; p.shift += this.gaze.x * 8; }
+      } else if (ls === "ripple") {                     // calm face; the outline does the reacting
+        p.wide = 1; p.scale = 1; p.sq = 0.02; p.tilt = 0; p.pitch += 0.04; p.swayLean = 0.5;
+      } else if (ls === "cartoon") {                    // big playful reactions to the voice
+        const T = clamp01(this.talk.v), pause = t - this.heardAt;
+        const hmm = this.heardAt > 0 && T < 0.25 ? smooth((pause - 0.7) / 0.3) * (1 - smooth((pause - 3.2) / 0.4)) : 0;
+        p.scale += 0.09 * T; p.sq += 0.04 * T; p.pitch += 0.08 + 0.1 * T;
+        p.wide += 0.75 * clamp01((L - 0.4) / 0.45) + 0.1 * T;
+        p.wideX = 1 + 0.12 * clamp01((L - 0.5) / 0.4);
+        p.open *= 1 - 0.6 * hmm; p.wideX += 0.3 * hmm; p.lTilt = 9 * hmm; p.rTilt = -9 * hmm;
+        p.tilt += 12 * hmm; p.yaw += 0.12 * hmm; p.pitch += 0.12 * hmm;
+        p.happy = Math.max(p.happy, hump(t - this.happyAt, 0, 0.5));
+        if (this.gaze) p.lean += this.gaze.x * 10;    // leans in hard toward the speaker
+      } else {                                          // still: only breathing and blinks
+        p.tilt = 0; p.breath = 0.034; p.swayLean = 0; p.swayTilt = 0; p.sq = 0; p.scale = 1; p.wide = 1; p.pitch = 0;
+      }
+    }
+    if (this.gaze && !this.follow && ls !== "still") {  // turns to the person talking: eyes, head and body
+      p.yaw += this.gaze.x * 0.55; p.pitch += this.gaze.y * 0.28;
+      p.lean += this.gaze.x * 12; p.shift += this.gaze.x * 18;
+    }
     if (this.follow) {
       p.yaw = this.mouse.yaw; p.pitch = this.mouse.pitch;
       p.lean += this.mouse.yaw * 9; p.shift += this.mouse.yaw * 8;
@@ -649,9 +809,56 @@ class Engine {
     const speakSrc = this.state === "speaking" ? (this.level === undefined ? voiceAmp(t) : clamp01(this.level)) : 0;
     stepSpring(this.amp, speakSrc, dt);
     stepSpring(this.softAmp, speakSrc, dt);
+    let round = 0;
+    if (this.state === "speaking") {
+      if (this.level === undefined) {
+        const s = syllable(t);
+        round = s.round ? 1 : 0;
+        if (s.i !== this.lastSyl) {                       // a new syllable: loud ones give a small bounce
+          this.lastSyl = s.i;
+          if (!this.reduced && s.peak > 0.72) this.jig.vel += 0.55 * s.peak;
+        }
+      } else round = this.level > 0.85 ? 1 : 0;
+    }
+    const ooh = this.state === "listening" && this.listenStyle === "cartoon" && !this.reduced ? plateau(t - this.oohAt, 0, 0.5, 0.08) : 0;
+    if (ooh > 0) round = 1;
+    if (this.state === "sleepy" || this.off.yawn > 0.05) round = 1;
+    stepSpring(this.mRound, round, dt);
+
+    const ls = this.state === "listening" ? this.listenStyle ?? "ripple" : undefined;
+    const lvIn = this.state === "listening" && ls !== "still" ? clamp01(this.level ?? 0) : 0;
+    stepSpring(this.talk, lvIn > 0.12 ? Math.min(1, 0.4 + lvIn) : 0, dt);
+    if (ls === "ripple") this.ripPhase += dt * (2.2 + 4 * clamp01(this.lvl.v)) * Math.PI;   // faster with a louder voice
+    if (ls === "ripple" || this.ripOn) this.ripDirty = true;   // one more redraw after it stops, back to the rest shape
+    this.ripOn = ls === "ripple";
+    if (this.state === "listening" && ls !== "still") {
+      const lv = this.level ?? 0;
+      if (lv > 0.4) this.heardAt = t;
+      const pause = t - this.heardAt;
+      if (ls !== "ripple" && lv < 0.06 && pause > 0.18 && pause < 0.5 && t - this.lastNod > 1.6) { this.play("nod"); this.lastNod = t; if (!this.reduced) this.jig.vel -= 1.1; }
+      if (ls === "attentive") {
+        if (t > this.nextCurious) {
+          this.curious = this.curious !== 0 ? 0 : this.rand() < 0.5 ? -1 : 1;
+          this.nextCurious = t + (this.curious ? 1.6 : 3) + this.rand() * 3;
+        }
+      } else this.curious = 0;
+      if (ls === "cartoon") {
+        if (lv > 0.8 && t - this.oohAt > 0.5) this.oohAt = t;           // a strong peak: "ooh"
+        if (t > this.nextHappy) {                                         // an occasional happy blink
+          this.happyAt = t; this.nextHappy = t + 4 + this.rand() * 3;
+          if (!this.reduced) this.jig.vel += 0.8;
+        }
+      }
+    } else this.curious = 0;
+    if (this.state === "thinking") {   // each look to the other side: a small bounce and the thought bubble pulses
+      const st = t - this.stateT, k = st > 2.5 ? Math.floor((st - 2.5) / 2.2) : -1;
+      if (k !== this.thinkK && k >= 0) { this.thinkPulse = t; if (!this.reduced) this.jig.vel += 0.9; }
+      this.thinkK = k;
+    } else this.thinkK = -1;
 
     // glances
-    const glancing = !this.calm && !this.follow && !this.hover && (this.state === "idle" || this.state === "speaking" || this.state === "listening");
+    const glancing = !this.calm && !this.follow && !this.hover && !this.gaze && ls !== "still" &&
+      (this.state === "idle" || this.state === "speaking" || this.state === "listening");
     if (glancing && t > this.nextSaccade) {
       const back = this.rand() < 0.4;
       const range = this.state === "listening" ? 0.15 : 0.3;
@@ -689,7 +896,11 @@ class Engine {
     stepSpring(this.jig, this.jigTarget, dt);
 
     // in-between moves and pokes: sum their offsets, drop the finished ones
-    if (this.moves.length) this.moves = this.moves.filter((m) => t - m.t0 < MOVE_LEN[m.kind]);
+    if (this.moves.length) {
+      if (this.moves.some((m) => m.kind === "bye" && t - m.t0 >= MOVE_LEN.bye)) { this.gone = true; this.appear.v = 0; this.appear.vel = 0; }
+      this.moves = this.moves.filter((m) => t - m.t0 < MOVE_LEN[m.kind]);
+    }
+    stepSpring(this.appear, this.gone ? 0 : 1, dt);
     const O: Offsets = { ...NO_OFFSETS };
     for (const m of this.moves) addMove(O, m.kind, t - m.t0, this.reduced);
     this.off = O;
@@ -698,7 +909,7 @@ class Engine {
     if (!this.compact) {
       const s = this.state, st = t - this.stateT;
       let show = 0, open = 0, smile = 0.25;
-      if (s === "speaking") { show = 1; open = this.reduced ? 0.1 + 0.6 * this.softAmp.v : this.amp.v * 1.1; }
+      if (s === "speaking") { show = 1; open = this.reduced ? 0.1 + 0.6 * this.softAmp.v : 0.12 + this.amp.v * 1.05; }
       else if ((s === "happy" || s === "celebrate") && (st < 1.5 || this.airborne)) {
         show = 1; open = this.airborne ? 0.75 : 0.5; smile = 1;
       }
@@ -707,6 +918,14 @@ class Engine {
         open = Math.max(open, O.giggle * (0.3 + 0.45 * Math.sin(2 * Math.PI * 4.5 * t) ** 2));
         smile = Math.max(smile, O.giggle);
       }
+      if (ooh > 0) { show = Math.max(show, ooh); open = Math.max(open, 0.62 * ooh); smile = 0; }
+      if (O.grin > 0) { show = Math.max(show, O.grin); open = Math.max(open, 0.35 * O.grin); smile = Math.max(smile, O.grin); }
+      if (O.yawn > 0) { show = Math.max(show, O.yawn); open = Math.max(open, 1.05 * O.yawn); smile = 0; }
+      if (s === "sleepy" && !this.reduced) {   // asleep: a small round mouth that breathes
+        const z = smooth((st - 1.9) / 0.6);
+        show = Math.max(show, 0.75 * z); open = Math.max(open, z * (0.12 + 0.16 * (0.5 + 0.5 * Math.sin(this.breathPhase)))); smile = 0;
+      }
+      if (O.hush > 0) { open *= 1 - O.hush; show = Math.max(show, 0.85 * O.hush); smile = 0; this.mOpen.v *= 1 - 0.3 * O.hush; }
       stepSpring(this.mShow, show, dt); stepSpring(this.mOpen, open, dt); stepSpring(this.mSmile, smile, dt);
     }
 
@@ -714,7 +933,7 @@ class Engine {
     if (!this.reduced && !this.compact) {
       const lean = (this.P.lean.v * Math.PI) / 180, tilt = ((this.P.tilt.v + O.tilt) * Math.PI) / 180;
       const topX = this.P.shift.v + O.x + 150 * (Math.tan(lean) + Math.sin(tilt));
-      const topY = this.air + 150 * (this.jig.v + this.P.sq.v + O.sq + this.amp.v * 0.09);
+      const topY = this.air + O.y + 150 * (this.jig.v + this.P.sq.v + O.sq + this.amp.v * 0.09);
       const vx = (topX - this.prevTop.x) / dt, vyTop = (topY - this.prevTop.y) / dt;
       const ax = (vx - this.prevTop.vx) / dt, ay = (vyTop - this.prevTop.vy) / dt;
       this.prevTop = { x: topX, y: topY, vx, vy: vyTop };
@@ -729,6 +948,13 @@ class Engine {
       }
       this.pathDirty = true;
     }
+    // arms: an outer bump lifted up and out (stretch, wave); the right one swings side to side when waving
+    const A = this.arms, armsBefore = A.lx || A.ly || A.rx || A.ry;
+    // the right arm turns round a shoulder point inside the body, so it never comes loose from the cloud
+    const th = -0.85 + 0.6 * O.wave;
+    A.lx = -14 * O.armL; A.ly = -54 * O.armL;
+    A.rx = O.armR * (90 + 50 * Math.cos(th) - 110); A.ry = O.armR * (-122 + 50 * Math.sin(th) + 110);
+    if (!this.compact && (armsBefore || A.lx || A.ly || A.rx || A.ry)) this.pathDirty = true;
 
     // speaking rings, sleepy z's
     if (this.state === "speaking" && !this.reduced && this.amp.v > 0.35 && t - this.lastRing > 0.5) {
@@ -738,7 +964,7 @@ class Engine {
     }
     if (this.state === "sleepy" && t > this.zNext && this.zs.length) {
       this.zs[this.zIdx++ % this.zs.length].born = t;
-      this.zNext = t + 1.0;
+      this.zNext = t + 0.9;
     }
   }
 
@@ -760,32 +986,39 @@ class Engine {
     const a = this.reduced ? 0 : Math.max(0, this.amp.v), L = this.reduced ? 0 : clamp01(this.lvl.v);
 
     // body shape
-    if (this.pathDirty) {
-      const moving = this.bx.some((v, i) => Math.abs(v) > 0.04 || Math.abs(this.by[i]) > 0.04);
-      if (moving) this.set(this.path, "d", cloudPath(this.bumps, this.bx, this.by, this.radii));
+    const ls = this.state === "listening" ? this.listenStyle ?? "ripple" : undefined;
+    const ripAmp = ls === "ripple" && !this.compact ? (this.reduced ? 4 : 1) * (0.6 * clamp01(this.talk.v) + clamp01(this.lvl.v)) * (this.reduced ? 1 : 9) : 0;
+    if (this.pathDirty || this.ripDirty) {
+      const A = this.arms, n = this.bumps.length;
+      const ox = this.bx.map((v, i) => v + (i === 0 ? A.lx : i === n - 1 ? A.rx : 0));
+      const oy = this.by.map((v, i) => v + (i === 0 ? A.ly : i === n - 1 ? A.ry : 0));
+      const moving = ox.some((v, i) => Math.abs(v) > 0.04 || Math.abs(oy[i]) > 0.04);
+      const ripple = ripAmp > 0.05 ? { amp: ripAmp, phase: this.ripPhase } : undefined;
+      const kBase = SMOOTH_BASE + 0.75 * Math.max(Math.hypot(A.lx, A.ly), Math.hypot(A.rx, A.ry));
+      if (moving || ripple) this.set(this.path, "d", cloudPath(this.bumps, ox, oy, this.radii, ripple, kBase));
       else this.set(this.path, "d", restPath(this.compact));
-      this.pathDirty = false;
+      this.pathDirty = false; this.ripDirty = false;
     }
 
     // squash & stretch (keeps area), lean, tilt
     const airStretch = Math.min(0.13, Math.abs(this.vy) / 4200);
-    const listenPulse = this.state === "listening" ? L * 0.07 : 0;
+    const listenPulse = ls === "cartoon" ? L * 0.1 : 0;
     const O = this.off;
     const breath = P.breath.v * Math.sin(this.breathPhase);
-    const sq = Math.max(-0.3, Math.min(0.35, P.sq.v + this.jig.v + breath + a * 0.09 + airStretch + listenPulse + O.sq));
+    const sq = Math.max(-0.3, Math.min(0.42, P.sq.v + this.jig.v + breath + a * 0.09 + airStretch + listenPulse + O.sq));
     const yaw = P.yaw.v + (this.follow ? 0 : this.sacYaw.v) + O.yaw;
     const sy = 1 + sq;
     const sx = (1 / sy) * (1 - Math.abs(yaw) * 0.03);
-    const S = P.scale.v + O.scale;
+    const S = Math.max(0, (P.scale.v + O.scale) * (1 + O.vis) * this.appear.v);   // vis / appear: join and leave
+    const lift = this.air + O.y;
     const lean = P.lean.v + P.swayLean.v * Math.sin(this.swayPhase);
     const tilt = P.tilt.v + P.swayTilt.v * Math.sin(this.swayPhase) + (this.state === "speaking" ? a * 1.5 : 0) + O.tilt;
     const shift = P.shift.v + O.x;
     this.set(this.body, "transform",
-      `translate(${shift.toFixed(2)} ${(-this.air).toFixed(2)}) rotate(${tilt.toFixed(2)}) skewX(${(-lean).toFixed(2)}) scale(${(sx * S).toFixed(4)} ${(sy * S).toFixed(4)})`);
+      `translate(${shift.toFixed(2)} ${(-lift).toFixed(2)}) rotate(${tilt.toFixed(2)}) skewX(${(-lean).toFixed(2)}) scale(${(sx * S).toFixed(4)} ${(sy * S).toFixed(4)})`);
 
     // ground shadow: smaller and lighter when high up, wider when squashed
     if (this.shadow) {
-      const lift = this.air;
       this.set(this.shadow, "transform", `translate(${(shift * 0.9).toFixed(2)} 0) scale(${(sx * S * (1 - lift / 330)).toFixed(4)} 1)`);
       this.op(this.shadow, (this.onDark ? 0.42 : 0.13) * (1 - lift / 240));
     }
@@ -867,8 +1100,9 @@ class Engine {
     // symbols ride on the top of the body
     const leanR = (lean * Math.PI) / 180, tiltR = (tilt * Math.PI) / 180;
     const fxX = shift + 200 * (Math.tan(leanR) + Math.sin(tiltR)) * 0.8;
-    const fxY = -this.air - BODY_H * (sy * S - 1);
+    const fxY = -lift - BODY_H * (sy * S - 1);
     this.set(this.fx, "transform", `translate(${fxX.toFixed(2)} ${fxY.toFixed(2)})`);
+    this.op(this.fx, clamp01((1 + O.vis) * this.appear.v * 1.5));   // symbols leave with Max
     this.renderFx(t, st);
   }
 
@@ -886,9 +1120,10 @@ class Engine {
     const mp = pitch - 0.45;
     const mx = SPHERE_R * Math.sin(yaw) * Math.cos(mp), my = FACE_Y - SPHERE_R * Math.sin(mp);
     const fxs = Math.max(0.3, Math.cos(yaw)), fys = Math.max(0.3, Math.cos(mp));
-    const w = 38 + sm * 10 - o * 6;           // a little narrower as it opens
-    const c = 2 + sm * 5;                     // corners lift with the smile
-    const depth = 6 + o * 27 + sm * 3;
+    const r = clamp01(this.mRound.v) * o;      // "O": narrower, rounder, corners down
+    const w = 38 + sm * 10 - o * 6 - r * 16;   // a little narrower as it opens
+    const c = (2 + sm * 5) * (1 - r);          // corners lift with the smile
+    const depth = 6 + o * 27 + sm * 3 + r * 4;
     const k = (depth + 0.25 * c) / 0.75;      // cubic control depth that gives `depth` at the middle
     const f = (v: number) => v.toFixed(1);
     const d = `M${f(-w / 2)} ${f(-c)}Q0 ${f(c * 0.6)} ${f(w / 2)} ${f(-c)}C${f(w * 0.46)} ${f(k)} ${f(-w * 0.46)} ${f(k)} ${f(-w / 2)} ${f(-c)}Z`;
@@ -898,7 +1133,7 @@ class Engine {
     this.set(M.tongue, "rx", f(w * 0.3));
     this.set(M.tongue, "ry", f(depth * 0.36));
     this.op(M.tongue, clamp01((depth - 11) / 8));
-    const sc = Math.max(0.0001, show);
+    const sc = Math.max(0.0001, show) * (1 + 0.6 * clamp01(this.off.yawn));   // a yawn is a big "O"
     this.set(M.g, "transform", `translate(${mx.toFixed(2)} ${my.toFixed(2)}) scale(${(fxs * sc).toFixed(4)} ${(fys * sc).toFixed(4)})`);
     this.op(M.g, show * 2.5);
 
@@ -925,8 +1160,16 @@ class Engine {
       this.tf(F.ex, EX[0], EX[1], sc, wob); this.op(F.ex, still || st > EX_AT ? o : 0);
     } else this.op(F.ex, 0);
     const angles = [-160, -126, -54, -20];
+    const perk = this.moves.find((m) => m.kind === "perk");
+    const pa = perk && !still ? t - perk.t0 - 0.08 : -1;      // "heard you": pop lines round the head as he pops up
     this.burst.forEach((ln, i) => {
-      if (s === "surprised" && !still && st > EX_AT && st < EX_AT + 0.6) {
+      if (s !== "surprised" && pa >= 0 && pa < 0.45) {
+        const p = pa / 0.45, an = ([-150, -112, -68, -30][i] * Math.PI) / 180;
+        const r1 = 142 + p * 40, r2 = r1 + 26 * (1 - p) + 4;
+        this.set(ln, "x1", (Math.cos(an) * r1).toFixed(1)); this.set(ln, "y1", (-110 + Math.sin(an) * r1).toFixed(1));
+        this.set(ln, "x2", (Math.cos(an) * r2).toFixed(1)); this.set(ln, "y2", (-110 + Math.sin(an) * r2).toFixed(1));
+        this.op(ln, 1 - p * p);
+      } else if (s === "surprised" && !still && st > EX_AT && st < EX_AT + 0.6) {
         const p = (st - EX_AT) / 0.6, an = (angles[i] * Math.PI) / 180;
         const r1 = 40 + p * 24, r2 = r1 + 16 * (1 - p) + 3;
         this.set(ln, "x1", (EX[0] + Math.cos(an) * r1).toFixed(1)); this.set(ln, "y1", (EX[1] - 22 + Math.sin(an) * r1).toFixed(1));
@@ -945,16 +1188,19 @@ class Engine {
     } else { this.op(F.q1, 0); this.op(F.q2, 0); }
 
     // thought bubble grows from the head, dots bounce
-    if (s === "thinking") {
-      const fl = still ? 0 : 2.5 * Math.sin(t * 1.6);
+    if (s === "thinking") {   // a big thought bubble; dots bounce faster and the bubble pulses once he has thought a while
+      const fl = still ? 0 : 3.5 * Math.sin(t * 1.6);
+      const pulse = still ? 0 : 0.16 * hump(t - this.thinkPulse, 0, 0.5);
       const g1 = still ? 1 : easeOutBack(st / 0.25), g2 = still ? 1 : easeOutBack((st - 0.12) / 0.25), g3 = still ? 1 : easeOutBack((st - 0.24) / 0.35);
-      this.tf(F.b1, 112, -214 + fl * 0.4, g1); this.op(F.b1, g1 > 0.01 ? 1 : 0);
-      this.tf(F.b2, 132, -240 + fl * 0.7, g2); this.op(F.b2, g2 > 0.01 ? 1 : 0);
-      this.tf(F.b3, 160, -276 + fl, g3); this.op(F.b3, g3 > 0.01 ? 1 : 0);
+      this.tf(F.b1, 108, -208 + fl * 0.4, 1.3 * g1); this.op(F.b1, g1 > 0.01 ? 1 : 0);
+      this.tf(F.b2, 130, -238 + fl * 0.7, 1.3 * g2); this.op(F.b2, g2 > 0.01 ? 1 : 0);
+      this.tf(F.b3, 156, -276 + fl, 1.42 * g3 * (1 + pulse), 4 * Math.sin(t * 1.1) * (still ? 0 : 1)); this.op(F.b3, g3 > 0.01 ? 1 : 0);
+      const speed = st > 2.5 ? 9 : 6.5;
       this.dots.forEach((d, i) => {
-        const bounce = still ? 0.5 : Math.max(0, Math.sin(t * 6.5 - i * 0.9));
-        this.set(d, "cy", (2 - 5 * bounce).toFixed(2));
-        this.op(d, 0.45 + 0.55 * bounce);
+        const bounce = still ? 0.5 : Math.max(0, Math.sin(t * speed - i * 0.9));
+        this.set(d, "cy", (2 - 7 * bounce).toFixed(2));
+        this.set(d, "r", (4.8 + 1.4 * bounce).toFixed(2));
+        this.op(d, 0.4 + 0.6 * bounce);
       });
     } else { this.op(F.b1, 0); this.op(F.b2, 0); this.op(F.b3, 0); }
 
@@ -963,7 +1209,7 @@ class Engine {
       const life = 2.8, age = t - z.born;
       if (s !== "sleepy" || age < 0 || age > life) { this.op(z.el, 0); return; }
       const p = age / life;
-      this.tf(z.el, 104 + p * 62 + 7 * Math.sin(age * 3), -196 - p * 100, 0.6 + p * 1.0, -12 + 18 * p);
+      this.tf(z.el, 100 + p * 70 + 9 * Math.sin(age * 3), -190 - p * 110, 0.9 + p * 1.5, -12 + 18 * p);
       this.op(z.el, Math.min(1, p / 0.15) * (1 - Math.max(0, (p - 0.6) / 0.4)));
     });
 
@@ -993,7 +1239,7 @@ class Engine {
 
 export function MaxCharacter({
   state = "idle", size = 160, level, followCursor = false, color = MAX_COLOR, still = false,
-  freezeAt, freezeFrom, interactive, reducedMotion, onDark = false, title = "Max", className, style,
+  freezeAt, freezeFrom, interactive, reducedMotion, onDark = false, title = "Max", className, style, gaze = null, move, listenStyle,
 }: MaxCharacterProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const engRef = useRef<Engine | null>(null);
@@ -1007,15 +1253,17 @@ export function MaxCharacter({
   const playable = (interactive ?? size >= 64) && !still && !frozen;
   const [focusRing, setFocusRing] = useState(false);
 
+  const gazeRef = useRef(gaze);
+  gazeRef.current = gaze;
   // live values the engine reads every frame
-  const live = useRef({ state, level, followCursor, reduced, onDark });
-  live.current = { state, level, followCursor, reduced, onDark };
+  const live = useRef({ state, level, followCursor, reduced, onDark, listenStyle });
+  live.current = { state, level, followCursor, reduced, onDark, listenStyle };
 
   useLayoutEffect(() => {
     const eng = new Engine(svgRef.current!, compact);
     engRef.current = eng;
     const l = live.current;
-    eng.level = l.level; eng.follow = l.followCursor; eng.reduced = l.reduced; eng.onDark = l.onDark;
+    eng.level = l.level; eng.gaze = gazeRef.current; eng.listenStyle = l.listenStyle; eng.follow = l.followCursor; eng.reduced = l.reduced; eng.onDark = l.onDark;
     if (still) { eng.renderStill(); }
     else if (frozen) { eng.freeze(l.state, freezeAt!, freezeFrom); }
     else { eng.setState(l.state); eng.start(); }
@@ -1024,6 +1272,9 @@ export function MaxCharacter({
 
   useEffect(() => { if (!still && !frozen) engRef.current?.setState(state); }, [state, still, frozen]);
   useEffect(() => { if (engRef.current) engRef.current.level = level; }, [level]);
+  useEffect(() => { if (engRef.current) engRef.current.listenStyle = listenStyle; }, [listenStyle]);
+  useEffect(() => { if (engRef.current) engRef.current.gaze = gaze; }, [gaze?.x, gaze?.y]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (move && engRef.current) engRef.current.play(move.kind); }, [move?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (engRef.current) engRef.current.reduced = reduced; }, [reduced]);
   useEffect(() => { if (engRef.current) engRef.current.onDark = onDark; }, [onDark]);
   useEffect(() => {

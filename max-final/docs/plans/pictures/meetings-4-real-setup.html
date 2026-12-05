@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Max in a real meeting: where each part runs</title>
+<style>
+  :root { --ink:#1f2328; --sub:#59636e; --max:#F7630C; --line:#3b4048; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#ffffff; font-family:"Segoe UI", Arial, sans-serif; color:var(--ink); }
+  .page { position:relative; width:1700px; height:1060px; }
+  h1 { position:absolute; left:0; right:0; top:22px; margin:0; text-align:center; font-size:32px; font-weight:650; }
+  .lead { position:absolute; left:0; right:0; top:70px; text-align:center; font-size:18px; color:var(--sub); }
+  .zone { position:absolute; border-radius:22px; }
+  .zlabel { position:absolute; font-size:15px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  .person { position:absolute; left:40px; width:330px; height:118px; border:2px solid #d0d7de; border-radius:16px;
+            background:#f6f8fa; display:flex; align-items:center; gap:14px; padding:0 14px; }
+  .person .name { font-size:20px; font-weight:650; }
+  .person .what { font-size:14px; color:var(--sub); }
+  .card { position:absolute; border:2px solid var(--line); border-radius:16px; background:#fff; padding:14px 16px; }
+  .card h3 { margin:0 0 6px; font-size:19px; }
+  .card p { margin:0; font-size:15px; line-height:1.45; color:#303841; }
+  .tag { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:20px; margin-left:6px;
+         vertical-align:middle; }
+  .steps { position:absolute; left:40px; right:40px; top:868px; height:170px; border:2px solid #d0d7de;
+           border-radius:18px; background:#fbfbfc; padding:14px 18px; }
+  .steps h2 { margin:0 0 10px; font-size:19px; }
+  .row { display:flex; gap:12px; }
+  .step { flex:1; background:#fff; border:1.5px solid #d0d7de; border-radius:14px; padding:10px 12px; font-size:14.5px;
+          line-height:1.4; }
+  .step b.n { display:inline-flex; width:26px; height:26px; border-radius:50%; background:var(--max); color:#fff;
+              align-items:center; justify-content:center; margin-right:6px; font-size:14px; }
+  .quote { color:#0b5394; font-style:italic; }
+  svg.arrows { position:absolute; left:0; top:0; pointer-events:none; }
+  .alabel { position:absolute; font-size:14px; font-weight:600; background:#fff; padding:2px 8px; border-radius:8px;
+            border:1px solid #d0d7de; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Max in a real Teams meeting: where each part runs</h1>
+  <div class="lead">4 people in a meeting + Max. Nobody's laptop runs Max. Only a small "audio door" must be in Azure; Max himself lives on your company server.</div>
+
+  <!-- zones -->
+  <div class="zone" style="left:20px; top:118px; width:370px; height:730px; background:#f3f4f6;"></div>
+  <div class="zlabel" style="left:40px; top:128px; color:#57606a;">The people (anywhere)</div>
+
+  <div class="zone" style="left:430px; top:118px; width:380px; height:730px; background:#efe9fb;"></div>
+  <div class="zlabel" style="left:450px; top:128px; color:#5b3fa8;">Microsoft's cloud</div>
+
+  <div class="zone" style="left:850px; top:118px; width:380px; height:730px; background:#e7f1fd;"></div>
+  <div class="zlabel" style="left:870px; top:128px; color:#0b5cad;">Azure (Microsoft's cloud for us)</div>
+
+  <div class="zone" style="left:1270px; top:118px; width:410px; height:730px; background:#fff1e6;"></div>
+  <div class="zlabel" style="left:1290px; top:128px; color:#b4480a;">Your company</div>
+
+  <!-- people -->
+  <div class="person" style="top:170px">
+    <svg width="96" height="80" viewBox="0 0 96 80"><rect x="14" y="6" width="68" height="46" rx="5" fill="#2b3137"/><rect x="18" y="10" width="60" height="38" rx="3" fill="#cfe3ff"/><circle cx="48" cy="25" r="8" fill="#7a5af8"/><rect x="38" y="35" width="20" height="9" rx="4" fill="#7a5af8"/><path d="M4 56 h88 l-8 10 h-72 z" fill="#57606a"/></svg>
+    <div><div class="name">Prince</div><div class="what">laptop, normal Teams app</div></div>
+    <svg width="44" height="40" viewBox="0 0 44 40"><g stroke="#7a5af8" stroke-width="4" stroke-linecap="round"><line x1="6" y1="16" x2="6" y2="24"/><line x1="15" y1="9" x2="15" y2="31"/><line x1="24" y1="4" x2="24" y2="36"/><line x1="33" y1="11" x2="33" y2="29"/><line x1="42" y1="17" x2="42" y2="23"/></g></svg>
+  </div>
+  <div class="person" style="top:338px">
+    <svg width="96" height="80" viewBox="0 0 96 80"><rect x="14" y="6" width="68" height="46" rx="5" fill="#2b3137"/><rect x="18" y="10" width="60" height="38" rx="3" fill="#cfe3ff"/><circle cx="48" cy="25" r="8" fill="#1a7f37"/><rect x="38" y="35" width="20" height="9" rx="4" fill="#1a7f37"/><path d="M4 56 h88 l-8 10 h-72 z" fill="#57606a"/></svg>
+    <div><div class="name">Praga</div><div class="what">laptop, normal Teams app</div></div>
+    <svg width="44" height="40" viewBox="0 0 44 40"><g stroke="#1a7f37" stroke-width="4" stroke-linecap="round"><line x1="6" y1="18" x2="6" y2="22"/><line x1="15" y1="12" x2="15" y2="28"/><line x1="24" y1="7" x2="24" y2="33"/><line x1="33" y1="14" x2="33" y2="26"/><line x1="42" y1="18" x2="42" y2="22"/></g></svg>
+  </div>
+  <div class="person" style="top:506px; border-color:#0b5394; background:#eef5ff">
+    <svg width="96" height="80" viewBox="0 0 96 80"><rect x="14" y="6" width="68" height="46" rx="5" fill="#2b3137"/><rect x="18" y="10" width="60" height="38" rx="3" fill="#cfe3ff"/><circle cx="48" cy="25" r="8" fill="#0b5394"/><rect x="38" y="35" width="20" height="9" rx="4" fill="#0b5394"/><path d="M4 56 h88 l-8 10 h-72 z" fill="#57606a"/></svg>
+    <div><div class="name">Rachitaa <span class="tag" style="background:#0b5394;color:#fff">speaking</span></div><div class="what quote">"Max, when is the launch?"</div></div>
+    <svg width="44" height="40" viewBox="0 0 44 40"><g stroke="#0b5394" stroke-width="4" stroke-linecap="round"><line x1="6" y1="12" x2="6" y2="28"/><line x1="15" y1="4" x2="15" y2="36"/><line x1="24" y1="9" x2="24" y2="31"/><line x1="33" y1="2" x2="33" y2="38"/><line x1="42" y1="12" x2="42" y2="28"/></g></svg>
+  </div>
+  <div class="person" style="top:674px">
+    <svg width="96" height="80" viewBox="0 0 96 80"><rect x="30" y="2" width="36" height="66" rx="7" fill="#2b3137"/><rect x="33" y="8" width="30" height="52" rx="3" fill="#cfe3ff"/><circle cx="48" cy="28" r="7" fill="#bf3989"/><rect x="40" y="38" width="16" height="8" rx="4" fill="#bf3989"/></svg>
+    <div><div class="name">Karthi</div><div class="what">phone, normal Teams app</div></div>
+    <svg width="44" height="40" viewBox="0 0 44 40"><g stroke="#bf3989" stroke-width="4" stroke-linecap="round"><line x1="6" y1="18" x2="6" y2="22"/><line x1="15" y1="14" x2="15" y2="26"/><line x1="24" y1="10" x2="24" y2="30"/><line x1="33" y1="15" x2="33" y2="25"/><line x1="42" y1="18" x2="42" y2="22"/></g></svg>
+  </div>
+
+  <!-- Microsoft Teams servers -->
+  <div class="card" style="left:455px; top:300px; width:330px; height:330px; border-color:#5b3fa8; text-align:center;">
+    <svg width="230" height="120" viewBox="0 0 230 120"><path d="M60 100 a38 38 0 0 1 4-76 a50 50 0 0 1 94-6 a40 40 0 0 1 14 82 z" fill="#d8ccf6" stroke="#5b3fa8" stroke-width="3"/><g fill="#5b3fa8"><rect x="80" y="52" width="70" height="12" rx="3"/><rect x="80" y="70" width="70" height="12" rx="3"/><circle cx="141" cy="58" r="3" fill="#fff"/><circle cx="141" cy="76" r="3" fill="#fff"/></g></svg>
+    <h3>Microsoft Teams servers</h3>
+    <p>The meeting lives here.<br>Every voice comes here first<br>and is sent on to everyone,<br><b>and to Max's audio door.</b></p>
+  </div>
+
+  <!-- Azure: audio door -->
+  <div class="card" style="left:875px; top:300px; width:330px; height:330px; border-color:#0b5cad; text-align:center;">
+    <svg width="230" height="120" viewBox="0 0 230 120"><path d="M60 104 a38 38 0 0 1 4-76 a50 50 0 0 1 94-6 a40 40 0 0 1 14 82 z" fill="#cfe2fb" stroke="#0b5cad" stroke-width="3"/><rect x="88" y="44" width="54" height="50" rx="6" fill="#0b5cad"/><rect x="96" y="54" width="38" height="6" rx="3" fill="#cfe2fb"/><rect x="96" y="66" width="38" height="6" rx="3" fill="#cfe2fb"/><circle cx="128" cy="84" r="4" fill="#7ee787"/></svg>
+    <h3>Audio door <span class="tag" style="background:#0b5cad;color:#fff">small C# program</span></h3>
+    <p>Joins the meeting as <b>"Max (bot)"</b>.<br>Turns on "Max is listening".<br>Passes audio in and Max's voice out.<br><b>Keeps nothing.</b> Must be in Azure<br>(Microsoft's rule for live audio).</p>
+  </div>
+
+  <!-- Company server -->
+  <div class="card" style="left:1295px; top:240px; width:360px; height:430px; border-color:#b4480a;">
+    <div style="text-align:center">
+      <svg width="170" height="150" viewBox="0 0 170 150"><path d="M20 140 V40 l65 -30 l65 30 v100 z" fill="#ffe0cc" stroke="#b4480a" stroke-width="3"/><g><rect x="52" y="52" width="66" height="22" rx="4" fill="#3b4048"/><rect x="52" y="80" width="66" height="22" rx="4" fill="#3b4048"/><rect x="52" y="108" width="66" height="22" rx="4" fill="#3b4048"/><circle cx="106" cy="63" r="4" fill="#7ee787"/><circle cx="106" cy="91" r="4" fill="#7ee787"/><circle cx="106" cy="119" r="4" fill="#7ee787"/><rect x="60" y="60" width="30" height="5" rx="2" fill="#8b949e"/><rect x="60" y="88" width="30" height="5" rx="2" fill="#8b949e"/><rect x="60" y="116" width="30" height="5" rx="2" fill="#8b949e"/></g></svg>
+      <h3>Your company server <span class="tag" style="background:var(--max);color:#fff">Max lives here</span></h3>
+    </div>
+    <p style="margin-top:8px"><b>Max's code (Python):</b><br>
+      • hears: 1 s of quiet = a sentence → text<br>
+      • "was Max called?" → yes / no<br>
+      • the brain: knowledge, memory, tools<br>
+      • answers: Kokoro voice + meeting chat<br>
+      • the database (only text, never audio)<br>
+      <span style="color:var(--sub)">Today: this "server" is your laptop.</span></p>
+  </div>
+
+  <!-- arrows -->
+  <svg class="arrows" width="1700" height="1060">
+    <defs>
+      <marker id="h" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto-start-reverse"><path d="M0,0 L12,6 L0,12 z" fill="#3b4048"/></marker>
+      <marker id="ho" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto-start-reverse"><path d="M0,0 L12,6 L0,12 z" fill="#F7630C"/></marker>
+    </defs>
+    <g stroke="#3b4048" stroke-width="2.5" fill="none">
+      <path d="M370 229 C 410 229, 420 380, 455 390" marker-end="url(#h)" marker-start="url(#h)"/>
+      <path d="M370 397 C 410 397, 420 430, 455 435" marker-end="url(#h)" marker-start="url(#h)"/>
+      <path d="M370 565 C 410 565, 420 490, 455 480" marker-end="url(#h)" marker-start="url(#h)"/>
+      <path d="M370 733 C 410 733, 420 540, 455 525" marker-end="url(#h)" marker-start="url(#h)"/>
+      <path d="M785 400 L 875 400" marker-end="url(#h)"/>
+      <path d="M1205 420 C 1250 420, 1250 420, 1295 420" marker-end="url(#h)"/>
+    </g>
+    <g stroke="#F7630C" stroke-width="3" fill="none" stroke-dasharray="9 6">
+      <path d="M1295 520 C 1250 520, 1250 520, 1205 520" marker-end="url(#ho)"/>
+      <path d="M875 540 L 785 540" marker-end="url(#ho)"/>
+    </g>
+  </svg>
+  <div class="alabel" style="left:392px; top:290px;">voices</div>
+  <div class="alabel" style="left:768px; top:362px;">meeting audio</div>
+  <div class="alabel" style="left:1196px; top:382px;">over the internet</div>
+  <div class="alabel" style="left:1200px; top:548px; color:#b4480a; border-color:#F7630C;">Max's voice</div>
+  <div class="alabel" style="left:770px; top:552px; color:#b4480a; border-color:#F7630C;">Max's voice</div>
+  <div class="alabel" style="left:1300px; top:740px; width:355px; white-space:normal; text-align:center; background:#fff8f2;">The meeting chat (full answer, sources, cards) keeps using the normal Teams bot path, as in chats today.</div>
+
+  <!-- the story in 5 steps -->
+  <div class="steps">
+    <h2>One question, step by step</h2>
+    <div class="row">
+      <div class="step"><b class="n">1</b>Rachitaa says <span class="quote">"Max, when is the launch?"</span> Her laptop sends her voice to the Teams servers.</div>
+      <div class="step"><b class="n">2</b>The Teams servers send the meeting audio (and "Rachitaa is speaking") to Max's <b>audio door</b> in Azure.</div>
+      <div class="step"><b class="n">3</b>The door passes it over the internet to <b>Max on your company server</b>.</div>
+      <div class="step"><b class="n">4</b>Max: 1 s quiet → text → "called? yes" → finds the answer (Fri 22 Jan) → makes his voice with Kokoro.</div>
+      <div class="step"><b class="n">5</b>Voice goes back the same way: server → door → Teams → <b>all 4 hear</b> <span class="quote">"The launch is Fri 22 Jan."</span> The full answer appears in the meeting chat.</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
