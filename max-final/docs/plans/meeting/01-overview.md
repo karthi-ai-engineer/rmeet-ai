@@ -9,7 +9,7 @@ cards) through a clear interface; meeting-specific work lives here. Files in thi
 Research: `docs/research/meetings-live.md` (Microsoft options), `meetings-asr.md` (speech-to-text, boundaries,
 hearing "Max"), `meetings-live-agent.md` (addressee detection, live understanding, speaking, real systems).
 Pictures (in `docs/plans/pictures/`): `meetings-1-how-max-joins.png`, `meetings-2-audio.excalidraw`
-(quick view `meetings-2-audio-preview.png`, older: NVIDIA model, replaced by `02-max-side.md`), `meetings-3-where-max-runs.excalidraw` (quick view `meetings-3-where-max-runs-preview.png`: the 4 laptops, Microsoft's servers, Max's server; now vs later, 5 Dec 2026), `meetings-4-real-setup.png` (illustrated, source `.html`: the people, Teams servers, the audio door in Azure, Max on the company server, one question step by step; Karthi 5 Dec).
+(quick view `meetings-2-audio-preview.png`, older: NVIDIA model, replaced by `02-max-side.md`), `meetings-3-where-max-runs.excalidraw` (quick view `meetings-3-where-max-runs-preview.png`: the 4 laptops, Microsoft's servers, Max's server; now vs later, 5 Dec 2026), `meetings-4-real-setup.png`, `meetings-5-hearing-lanes.excalidraw` (quick view `meetings-5-hearing-lanes-preview.png`: how 4 voices become one transcript: one lane per person (Silero -> 1 s quiet -> Gemini), merged by start time; Karthi 7 Dec) (illustrated, source `.html`: the people, Teams servers, the audio door in Azure, Max on the company server, one question step by step; Karthi 5 Dec).
 Already agreed in the main plans: brief + live countdown, "taking notes" notice + pause, notes with review, owners
 confirm (`../09-cards.md` Part 3).
 
