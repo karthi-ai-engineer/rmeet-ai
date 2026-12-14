@@ -1,0 +1,39 @@
+/* Home page: FAQ (#faq), compact (11 Dec 2026). The last section before the footer: a one-line heading row, then the
+   questions in two columns, all closed. The question rows are the kit FAQ (kit.css); only what differs is set here. */
+
+.faq { background: var(--mist); }
+.faq-inner { max-width: 1440px; margin: 0 auto; padding: 72px 64px 80px; }
+
+.faq-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 32px; }
+.faq-head h2 {
+  font-family: var(--font-display); font-weight: 800; color: var(--ink);
+  font-size: clamp(32px, 3.4vw, 44px); line-height: 1; letter-spacing: -0.035em;
+}
+.faq-head h2 .accent { color: var(--orange-deep); } /* mist ground: bright orange is 2.8:1 */
+.faq-head p { font-size: 17px; color: var(--ink-2); }
+.faq-head a { color: var(--ink); font-weight: 700; text-underline-offset: 3px; }
+
+.faq-cols { margin-top: 28px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; align-items: start; }
+
+/* the kit list, smaller, on mist */
+.faq .faq-list { margin-top: 0; max-width: none; }
+.faq .kit-faq-item summary { padding-block: 16px; }
+.faq .kit-faq-item summary h3 { font-size: 19px; line-height: 1.3; letter-spacing: -0.01em; }
+.faq .kit-faq-icon { width: 32px; height: 32px; background: var(--paper); }
+@media (hover: hover) {
+  .faq .kit-faq-item summary:hover .kit-faq-icon { background: var(--line); }
+  .faq .kit-faq-item[open] summary:hover .kit-faq-icon { background: var(--orange); }
+}
+.faq .kit-faq-body { padding: 0 44px 18px 2px; }
+.faq .kit-faq-body p { font-size: 16.5px; line-height: 1.55; }
+
+@media (max-width: 960px) {
+  .faq-inner { padding: 56px 28px 64px; }
+  .faq-cols { grid-template-columns: minmax(0, 1fr); }
+  .faq-cols .faq-list + .faq-list { border-top: 0; }   /* one list on phones: no second thick rule */
+}
+@media (max-width: 600px) {
+  .faq .kit-faq-item summary { padding: 14px 2px; }
+  .faq .kit-faq-item summary h3 { font-size: 17.5px; }
+  .faq .kit-faq-body { padding-right: 8px; }
+}

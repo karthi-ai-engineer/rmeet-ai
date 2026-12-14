@@ -1,0 +1,3 @@
+/* C3 only. Max's finished answers in the feed: the same white box the Working card morphs into in C1 (radius 14,
+   hairline shadow), drawn statically for the answers that are already there. */
+.c3-ans { margin-top: 4px; background: #fff; border-radius: 14px; box-shadow: 0 1px 2px rgb(20 22 27 / 0.07); }

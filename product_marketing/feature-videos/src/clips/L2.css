@@ -1,0 +1,10 @@
+/* L2 only. Prefix l2-. The three screens (usage page, Setup, chat) fade through on one window shell, so the Teams
+   windows' own shadows are off; Setup has no composer. */
+.l2-shell { position: absolute; border-radius: 20px; background: #fff; }
+.l2-ns .st-win-shadow { display: none; }
+.l2-nocomp .st-compose { display: none; }
+/* corner chip: where / when this happens (a clip device, not product UI), top right of the frame, just under the
+   "Computer-generated voice" label */
+.l2-chip { position: absolute; z-index: 21; right: 16px; top: 34px; margin: 0; padding: 6px 11px; border-radius: 999px;
+  background: rgb(20 22 27 / 0.72); color: #fff; font: 700 11.5px/1 var(--font-body); letter-spacing: 0.01em; white-space: nowrap;
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.5); }

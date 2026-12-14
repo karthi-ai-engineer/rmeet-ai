@@ -1,0 +1,4 @@
+/* E2 only. Prefix: e2- */
+.e2-cover { position: absolute; z-index: 3; background: #fff; border-radius: 0 20px 20px 0; }
+.e2-calclip { position: absolute; z-index: 3; overflow: hidden; border-radius: 0 20px 20px 0; }
+.e2-rail { position: absolute; z-index: 3; width: 24px; height: 24px; border-radius: 8px; }

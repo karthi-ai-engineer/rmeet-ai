@@ -1,0 +1,35 @@
+// Every clip, by id. Add a clip: write src/clips/<ID>.tsx exporting a ClipDef, then list it here.
+import type { ClipDef } from "../studio/clip";
+import { C1 } from "./C1";
+import { M1 } from "./M1";
+import { W3 } from "./W3";
+import { E2 } from "./E2";
+import { C2 } from "./C2";
+import { C8 } from "./C8";
+import { L2 } from "./L2";
+import { W1 } from "./W1";
+import { C4 } from "./C4";
+import { C3 } from "./C3";
+import { C14 } from "./C14";
+import { C6 } from "./C6";
+import { C12 } from "./C12";
+import { C13 } from "./C13";
+import { C15 } from "./C15";
+import { C7 } from "./C7";
+import { C10 } from "./C10";
+import { W2 } from "./W2";
+import { L1 } from "./L1";
+import { B1 } from "./B1";
+import { E3 } from "./E3";
+import { M7 } from "./M7";
+import { M6 } from "./M6";
+import { M5 } from "./M5";
+import { C11 } from "./C11";
+import { M9 } from "./M9";
+import { E4 } from "./E4";
+import { W5 } from "./W5";
+import { W4 } from "./W4";
+import { M4 } from "./M4";
+import { M2 } from "./M2";
+
+export const CLIPS: Record<string, ClipDef> = { C1, M1, W3, E2, C2, C8, L2, W1, C4, C3, C14, C6, C12, C13, C15, C7, C10, W2, M2, M4, W4, W5, E4, M9, C11, L1, B1, M5, M6, M7, E3 };

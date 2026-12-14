@@ -1,0 +1,10 @@
+/* C14 only. Prefix: c14- */
+
+/* Max's message bubble in a 1:1 chat (white, as C2 draws it); the answer content sits inside */
+.c14-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+
+/* the marker behind the key words: one background strip across the wrapped line fragments (box-decoration "slice"),
+   so a background-size of p·100 % sweeps left to right in reading order. The size is set from t. */
+.c14-mark { background-image: linear-gradient(rgb(47 91 234 / 0.16), rgb(47 91 234 / 0.16)); background-repeat: no-repeat;
+  background-position: 0 50%; border-radius: 4px; padding: 1px 3px; margin: 0 -3px; }

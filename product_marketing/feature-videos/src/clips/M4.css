@@ -1,0 +1,6 @@
+/* M4 only. Prefix: m4x- (the notice card and notes live in studio/ui/m4-pause.css; the call look is studio.css mt-*). */
+
+/* Max's tile while paused: a calm night sky fades over it (the face stays above it); its opacity is set from t */
+.m4x-night { position: absolute; inset: 0; border-radius: 12px; pointer-events: none;
+  background: radial-gradient(circle at 50% 45%, #2c3150 0%, #23263a 72%); }
+.m4x-face { position: relative; margin-top: -26px; }

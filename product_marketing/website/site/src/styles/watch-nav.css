@@ -1,0 +1,59 @@
+/* "Watch Max" in the top bar (components/kit/WatchNavLink.tsx). A yellow pill (the site's own yellow, --t-mail)
+   with a round ink play icon (11 Dec 2026: replaced the tiny video crop). Ink on the yellow: 11.5:1;
+   on the hover yellow #ffb81c: 10.5:1. The black "Get Max" button stays the main action. */
+
+/* ---------------------------------------------------------------- desktop pill (sits in .kit-top-links) */
+.kit-top-links .kit-watch {
+  gap: 8px; margin-inline: 6px; padding: 0 16px 0 6px;
+  background: var(--t-mail); color: var(--ink); font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgb(20 22 27 / 0.06);
+  transition: background-color 0.2s var(--ease-out), transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
+}
+.kit-top-links .kit-watch::after { content: none; }                  /* the pill is its own marker: no underline */
+.kit-top-links .kit-watch[aria-current] { color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.kit-top-links .kit-watch:focus-visible { border-radius: 999px; }
+.kit-top-links .kit-watch:active { transform: scale(0.97); }
+@media (hover: hover) {
+  .kit-top-links .kit-watch:hover {
+    background: #ffb81c; color: var(--ink); transform: translateY(-1px);
+    box-shadow: 0 10px 18px -10px rgb(160 110 0 / 0.65);
+  }
+  .kit-top-links .kit-watch[aria-current]:hover { box-shadow: inset 0 0 0 2px var(--ink), 0 10px 18px -10px rgb(160 110 0 / 0.65); }
+  .kit-top-links .kit-watch:hover .kit-watch-play { transform: scale(1.08); }
+}
+
+/* the round play icon: ink circle, yellow triangle */
+.kit-watch-play {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 5px; border-radius: 50%;
+  background: var(--ink); color: var(--t-mail);
+  transition: transform 0.2s var(--ease-out);
+}
+.kit-watch-play-big { width: 48px; height: 48px; padding: 9px; }
+
+/* ---------------------------------------------------------------- phone menu row (sits in .kit-sheet-links) */
+.kit-sheet-links .kit-watch-row {
+  justify-content: flex-start; gap: 14px; margin: 8px -8px; padding: 12px; border-bottom: 0; border-radius: 18px;
+  background: var(--t-mail); color: var(--ink);
+  transition: transform 0.2s var(--ease-out);
+}
+.kit-sheet-links .kit-watch-row:active { transform: scale(0.98); }
+.kit-sheet-links .kit-watch-row:focus-visible { border-radius: 18px; }
+.kit-sheet-links .kit-watch-row[aria-current] { color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.kit-sheet-links .kit-watch-row[aria-current]::after { margin-left: auto; background: var(--ink); }
+.kit-watch-row-text { display: grid; gap: 4px; }
+.kit-watch-row-meta { font: 600 15px/1.25 var(--font-body); letter-spacing: 0; color: var(--ink-2); }   /* 6.9:1 on the yellow */
+
+/* ---------------------------------------------------------------- phone bar button (TopBar): "Watch Max" in place of
+   "Get Max" wherever the top links fold into the menu (900 px and below). Hidden on wider screens. */
+.kit-watch-cta { display: none; }
+@media (max-width: 900px) {
+  .kit-top-cta[data-phone-swap="true"] { display: none; }
+  .kit-watch-cta {
+    display: inline-flex; align-items: center; gap: 8px; margin-left: auto; padding: 6px 16px 6px 6px; min-height: 44px;
+    border-radius: 999px; background: var(--t-mail); color: var(--ink); text-decoration: none; white-space: nowrap;
+    font: 700 15px/1 var(--font-body); box-shadow: inset 0 0 0 1px rgb(20 22 27 / 0.06);
+    transition: transform 0.2s var(--ease-out);
+  }
+  .kit-watch-cta:active { transform: scale(0.97); }
+  .kit-watch-cta:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+}

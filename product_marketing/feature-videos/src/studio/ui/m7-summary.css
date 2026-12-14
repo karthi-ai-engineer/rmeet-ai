@@ -1,0 +1,36 @@
+/* M7 parts (m7-summary.tsx): the Forget a part panel and its dropdown (inside M6's summary card) and the short card.
+   Look D, in M6's card sizes. Padding only (no margins), so a block's height is the space it leaves. Prefix: m7s- */
+
+.m7s-card { position: relative; }
+.m7s-box { position: absolute; left: 0; right: 0; top: 0; background: #fff; border-radius: 16px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06), 0 10px 26px -16px rgb(20 22 27 / 0.4); }
+.m7s-in { position: relative; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.m7s-in p { margin: 0; }
+/* Forget a part's card (Action.ShowCard): a light box under the buttons (M6's panel part gives the side and bottom room) */
+.m7s-panel { padding: 10px 12px 12px; border-radius: 10px; background: var(--mist); }
+.m7s-ptext { font-size: 11.5px; line-height: 1.42; color: var(--ink-3); }
+.m7s-plabel { padding-top: 8px; font-size: 11.5px; font-weight: 700; color: var(--ink-2); }
+.m7s-select { display: flex; align-items: center; gap: 10px; height: 30px; margin-top: 4px; padding: 0 11px; border-radius: 7px;
+  background: #fff; color: var(--ink-2); }
+.m7s-seltxt { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink); white-space: nowrap; overflow: hidden; }
+.m7s-select svg { display: block; flex: none; }
+.m7s-pacts { display: flex; padding-top: 10px; }
+.m7s-pacts .cb-btn { padding: 5px 14px; font-size: 12px; line-height: 17px; }
+.m7s-hlspan { border-radius: 3px; background-repeat: no-repeat; padding: 1px 2px; margin: 0 -2px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+/* the dropdown's open list */
+.m7s-menu { padding: 4px; background: #fff; border-radius: 9px; box-shadow: 0 0 0 1px var(--line), 0 14px 30px -14px rgb(20 22 27 / 0.45); }
+.m7s-mi { height: 30px; padding: 0 9px; border-radius: 6px; font-size: 12.5px; line-height: 30px; color: var(--ink); white-space: nowrap;
+  overflow: hidden; }
+
+/* the short card */
+.m7s-short { padding: 11px 16px 13px; }
+.m7s-subj { font-size: 11.5px; font-weight: 700; line-height: 1.4; color: var(--ink-3); }
+.m7s-why { padding-top: 2px; }
+.m7s-short .m7s-acts { display: flex; gap: 8px; padding-top: 11px; }
+.m7s-short .m7s-acts .cb-btn { padding: 6px 14px; font-size: 12.5px; line-height: 18px; }
+.m7s-end { position: relative; }
+.m7s-status { position: absolute; left: 0; top: 0; padding-top: 4px; font-size: 11.5px; line-height: 1.4; color: var(--ink-3);
+  white-space: nowrap; }
+.m7s-status.is-flow { position: relative; }

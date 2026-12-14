@@ -1,0 +1,201 @@
+/* Studio styles. The composition is laid out in "units": a 960×540 stage for 16:9 (540×540 for a later square),
+   scaled up to the output size by one transform. Inside the frame nothing animates on its own: every
+   changing style is set from t. Look "D · Combined" (.cb-*) copied from website/lab designed-look.astro. */
+
+.st-frame, .st-frame *, .st-frame *::before, .st-frame *::after { transition: none !important; animation: none !important; }
+.st-frame { position: relative; overflow: hidden; isolation: isolate; font-family: var(--font-body); color: var(--ink);
+  -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+.st-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.st-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.st-abs { position: absolute; left: 0; top: 0; }
+.st-overlay { position: absolute; inset: 0; pointer-events: none; }
+.st-probe { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; }
+.st-probe > * { position: absolute; left: 0; top: 0; }
+
+/* ---------------- frame: small Max logo on the track colour */
+.st-logo { position: absolute; z-index: 3; display: flex; align-items: center; gap: 6px; margin: 0; font: 800 17px/1 var(--font-display);
+  letter-spacing: -0.02em; white-space: nowrap; }
+.st-logo-ico { width: 22px; height: 22px; display: grid; place-items: center; }
+
+/* ---------------- caption: one-line ink pill */
+.st-cap { position: absolute; left: 50%; z-index: 20; height: 46px; border-radius: 999px; background: var(--ink);
+  box-shadow: 0 14px 30px -14px rgb(0 0 0 / 0.55), 0 2px 6px -2px rgb(0 0 0 / 0.25); overflow: hidden; }
+.st-cap-txt { position: absolute; left: 50%; top: 0; height: 46px; display: flex; align-items: center; white-space: nowrap;
+  color: #fff; font: 700 22px/1 var(--font-display); letter-spacing: -0.012em; }
+.st-cap-probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; font: 700 22px/1 var(--font-display);
+  letter-spacing: -0.012em; }
+
+/* ---------------- dark tracks (frame[data-dark], e.g. "control" on ink): the rail, the window's edge and the caption
+   pill are ink too and would melt into the background, so each is lifted one step: the pill is a lighter slate with
+   a hairline, the window gets a hairline edge, the rail a lighter ink. Window shadows are lost on ink anyway (and
+   one window's shadow fell onto its neighbour), so they are off. */
+.st-frame[data-dark] .st-cap { background: #2a2e37; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09), 0 14px 30px -14px rgb(0 0 0 / 0.7); }
+.st-frame[data-dark] .cb-win { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14); }
+.st-frame[data-dark] .cb-rail { background: #262a33; }
+.st-frame[data-dark] .st-win-shadow { display: none; }
+
+/* ---------------- cursor */
+.st-cursor { position: absolute; left: 0; top: 0; z-index: 30; width: 0; height: 0; pointer-events: none; }
+.st-cursor svg { position: absolute; left: -4px; top: -2px; width: 26px; height: 26px; transform-origin: 4px 2px; overflow: visible;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.28)); }
+.st-ripple { position: absolute; left: 0; top: 0; width: 40px; height: 40px; border-radius: 50%; border: 2.5px solid var(--orange); }
+
+/* ---------------- end card: logo (Max in his white tile + wordmark), the clip's line, the call to action */
+.st-end { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; }
+.st-end-in { display: flex; flex-direction: column; align-items: center; margin-top: -6px; }
+.st-end-lock { display: flex; align-items: center; gap: 18px; }
+.st-end-icon { width: 100px; height: 100px; border-radius: 28px; background: #fff; display: grid; place-items: center;
+  box-shadow: 0 18px 36px -18px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.2); }
+.st-end-icon svg { margin-top: 2px; }
+.st-end-word { font: 800 68px/1 var(--font-display); letter-spacing: -0.04em; }
+.st-end-what { margin: 14px 0 0; font: 600 19px/1.1 var(--font-body); letter-spacing: -0.005em; white-space: nowrap; }
+.st-end-line { margin: 30px 0 0; font: 700 30px/1.1 var(--font-display); letter-spacing: -0.02em; white-space: nowrap; }
+.st-end-cta { margin: 22px 0 0; padding: 12px 22px; border-radius: 999px; font: 700 18px/1 var(--font-body); letter-spacing: -0.005em;
+  white-space: nowrap; box-shadow: 0 12px 26px -14px rgb(0 0 0 / 0.45); }
+
+/* ---------------- the app window (look D) */
+.cb-win { position: absolute; background: #fff; border-radius: 20px; overflow: hidden; display: flex; font-family: var(--font-body);
+  color: var(--ink); }
+.st-win-shadow { position: absolute; border-radius: 20px;
+  box-shadow: 0 2px 4px rgb(10 20 60 / 0.06), 0 8px 16px rgb(10 20 60 / 0.07), 0 24px 48px -10px rgb(10 20 60 / 0.28),
+    0 48px 80px -36px rgb(10 20 60 / 0.4); }
+.cb-rail { width: 58px; flex: none; background: var(--ink); display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 20px; }
+.cb-rail-i { width: 24px; height: 24px; border-radius: 8px; background: rgb(255 255 255 / 0.16); }
+.cb-rail-i.on { background: var(--orange); }
+.cb-main { position: relative; flex: 1; min-width: 0; }
+.cb-top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-end; gap: 26px; padding: 0 22px;
+  border-bottom: 1px solid var(--line); background: #fff; z-index: 2; }
+.cb-top b { font: 800 18px/1 var(--font-display); letter-spacing: -0.015em; padding-bottom: 15px; white-space: nowrap; }
+.cb-top b small { font: 700 13px/1 var(--font-body); color: var(--ink-3); margin-right: 6px; letter-spacing: 0; }
+.cb-top nav { display: flex; gap: 20px; font-size: 14px; color: var(--ink-3); font-weight: 600; }
+.cb-top nav span { padding-bottom: 14px; }
+.cb-top nav .on { color: var(--ink); box-shadow: inset 0 -3px var(--orange); }
+.st-feed { position: absolute; left: 0; right: 0; background: var(--mist); overflow: hidden; }
+.st-compose { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 22px 12px; background: var(--mist); z-index: 2; }
+.st-compose-box { height: 36px; display: flex; align-items: center; padding: 0 14px; background: #fff; border-radius: 12px;
+  box-shadow: inset 0 0 0 1.5px var(--line); font-size: 14px; }
+.st-compose-box.on { box-shadow: inset 0 0 0 2px var(--t-answers); }
+.st-ph { color: var(--ink-3); }
+
+/* ---------------- messages */
+.cb-msg { display: flex; gap: 10px; align-items: flex-start; }
+.st-msg-body { flex: 1; min-width: 0; }
+.cb-av { width: 30px; height: 30px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px;
+  flex: none; overflow: hidden; }
+.cb-av-max { background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.cb-who { margin: 0; height: 16px; font-size: 12.5px; line-height: 16px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
+.cb-bubble { margin: 4px 0 0; width: fit-content; max-width: 404px; background: #fff; border-radius: 14px; padding: 9px 13px;
+  font-size: 14px; line-height: 1.45; box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); }
+.st-mention { color: var(--t-answers); font-weight: 700; }
+.st-day { height: 30px; margin: 0; display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-weight: 700; color: var(--ink-3); }
+.st-day::before, .st-day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+/* ---------------- Working card (status line) and answer */
+.st-work { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.st-work-txt { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.st-work-txt small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.st-work .cb-btn { padding: 5px 12px; font-size: 12.5px; }
+.st-morph { position: absolute; left: 0; top: 0; background: #fff; }
+.st-morph-c { position: absolute; left: 0; top: 0; }
+.st-answer { padding: 9px 13px; font-size: 14px; line-height: 1.45; }
+.st-answer p { margin: 0; }
+.st-answer b { font-weight: 800; }
+.st-cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 5px;
+  font: 800 11.5px/1 var(--font-body); color: var(--t-answers); vertical-align: 1px; }
+.st-cite-big { min-width: 22px; height: 22px; font-size: 13px; background: rgb(47 91 234 / 0.14); flex: none; }
+.st-ai { display: flex; gap: 10px; align-items: center; margin-top: 7px !important; font-size: 11.5px; color: var(--ink-3); }
+.st-ai span:first-child { border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; font-weight: 700; }
+.st-emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; font-weight: 400; }
+
+/* ---------------- source popover */
+.st-pop { position: absolute; left: 0; top: 0; width: 372px; background: #fff; border-radius: 16px; padding: 14px 16px 14px;
+  font-size: 13px; box-shadow: 0 22px 44px -18px rgb(20 22 27 / 0.45), 0 0 0 1px var(--line); }
+.st-pop-head { display: flex; gap: 8px; align-items: flex-start; }
+.st-pop-head b { font-size: 13.5px; line-height: 1.4; padding-top: 1px; }
+.st-pop-ico { flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--mist); display: grid; place-items: center; font-size: 12px; }
+.st-pop blockquote { margin: 10px 0 0; padding: 8px 11px; border-left: 3px solid var(--t-answers); background: var(--mist);
+  border-radius: 0 8px 8px 0; line-height: 1.45; color: var(--ink-2); }
+.st-pop-foot { display: flex; align-items: center; gap: 6px; margin-top: 11px; }
+.st-chip { font-size: 11.5px; font-weight: 700; background: var(--mist); border-radius: 999px; padding: 5px 9px; color: var(--ink-2); white-space: nowrap; }
+.st-open { margin-left: auto; display: inline-flex; }
+.st-open .cb-btn { padding: 6px 16px; }
+.st-lift-shadow { position: absolute; inset: 0; border-radius: 16px;
+  box-shadow: 0 1px 2px rgb(10 25 90 / 0.08), 0 2px 4px rgb(10 25 90 / 0.08), 0 4px 8px rgb(10 25 90 / 0.08),
+    0 8px 16px rgb(10 25 90 / 0.09), 0 16px 32px rgb(10 25 90 / 0.11), 0 32px 64px rgb(10 25 90 / 0.14); }
+
+/* ---------------- cards and buttons */
+.cb-card { background: #fff; border-radius: 18px; padding: 14px 16px; font-size: 13.5px; line-height: 1.45;
+  box-shadow: 0 10px 26px -16px rgb(20 22 27 / 0.4); }
+.cb-card p { margin: 0; }
+.cb-btn { display: inline-block; border-radius: 999px; padding: 7px 14px; font-weight: 700; box-shadow: inset 0 0 0 2px var(--ink); white-space: nowrap; }
+.cb-btn-p { color: #fff; }
+.st-anchor { display: inline-flex; }
+
+/* ---------------- small moving parts */
+.st-swap { display: inline-grid; }
+.st-swap > span { grid-area: 1 / 1; white-space: nowrap; }
+.st-roll { display: inline-grid; overflow: hidden; vertical-align: bottom; font-variant-numeric: tabular-nums; }
+.st-roll > span { grid-area: 1 / 1; }
+.st-spin { display: block; flex: none; }
+.st-caret { display: inline-block; width: 2px; height: 18px; margin-left: 1px; background: var(--ink); vertical-align: -3px; }
+.st-hl { position: absolute; border-radius: 14px; transform-origin: 0 50%; }
+
+/* ---------------- meeting clips: the website's dark call window (website meeting.css), redrawn in units */
+.mt-call { position: absolute; background: #1b1e25; border-radius: 20px; overflow: hidden; color: var(--room-text);
+  font-family: var(--font-body); box-shadow: inset 0 0 0 1px var(--room-3); }
+.mt-shadow { position: absolute; border-radius: 20px;
+  box-shadow: 0 2px 4px rgb(10 12 20 / 0.08), 0 10px 20px rgb(10 12 20 / 0.10), 0 30px 60px -14px rgb(10 12 20 / 0.45),
+    0 60px 90px -40px rgb(10 12 20 / 0.5); }
+.mt-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 18px;
+  border-bottom: 1px solid var(--room-3); font-size: 12.5px; white-space: nowrap; }
+.mt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
+.mt-bar strong { font-weight: 700; font-size: 13.5px; }
+.mt-time { color: var(--room-quiet); font-variant-numeric: tabular-nums; }
+.mt-leave { margin-left: auto; background: #c4314b; color: #fff; font-weight: 700; font-size: 11.5px; padding: 6px 12px; border-radius: 7px; }
+.mt-tile { position: absolute; border-radius: 12px; background: #2a2e37; display: grid; place-items: center; }
+.mt-ring { position: absolute; inset: 0; border-radius: 12px; pointer-events: none; }
+.mt-face { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; font: 800 21px/1 var(--font-body); color: #fff; }
+.mt-name { position: absolute; left: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
+  font-weight: 600; padding: 3px 7px; border-radius: 6px; background: rgb(0 0 0 / 0.35); white-space: nowrap; }
+.mt-name svg { width: 11px; height: 11px; }
+.mt-tag { font: 800 9px/1 var(--font-body); background: var(--orange); color: var(--ink); padding: 3px 4px; border-radius: 4px; }
+.mt-bars { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: flex-end; gap: 2px; height: 16px; }
+.mt-bars i { display: block; width: 3px; border-radius: 2px; }
+.mt-state { position: absolute; top: 12px; left: 50%; display: inline-grid; font: 800 9.5px/1 var(--font-body); letter-spacing: 0.08em;
+  text-transform: uppercase; padding: 6px 10px; border-radius: 999px; white-space: nowrap; }
+.mt-state > span { grid-area: 1 / 1; text-align: center; }
+.mt-chat { position: absolute; background: #16181e; box-shadow: inset 1px 0 0 var(--room-3); }
+.mt-chat-head { height: 36px; display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: 12.5px; font-weight: 700;
+  border-bottom: 1px solid var(--room-3); }
+.mt-chat-head span { color: var(--room-quiet); font-weight: 600; }
+.mt-list { position: absolute; left: 0; right: 0; overflow: hidden; }
+.mt-msg { position: absolute; left: 12px; }
+.mt-from { display: flex; align-items: center; gap: 6px; height: 18px; margin: 0; font-size: 11px; font-weight: 700; color: var(--room-quiet); white-space: nowrap; }
+.mt-card { margin-top: 4px; background: #fff; color: var(--ink); border-radius: 12px; padding: 10px 12px 9px; font-size: 12.5px; line-height: 1.45; }
+.mt-card p { margin: 0; }
+.mt-card b { font-weight: 800; }
+.mt-asked { margin: 0 0 5px !important; font-size: 11.5px; font-style: italic; color: var(--ink-3); line-height: 1.4; }
+.mt-card .st-ai { margin-top: 6px !important; font-size: 10.5px; }
+.mt-card .cb-btn { padding: 5px 13px; font-size: 11.5px; }
+.mt-card-foot { margin-top: 9px; display: flex; }
+.mt-hl { border-radius: 3px; background-repeat: no-repeat; }
+.mt-tools { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 10px;
+  border-top: 1px solid var(--room-3); }
+.mt-tool { width: 34px; height: 34px; border-radius: 50%; background: #2a2e37; display: grid; place-items: center; color: var(--room-text); }
+.mt-tool svg { width: 15px; height: 15px; }
+.mt-tool.on { background: #3a3f4b; }
+.mt-tool.leave { width: 50px; border-radius: 17px; background: #c4314b; color: #fff; }
+.mt-sub { position: absolute; left: 50%; z-index: 19; margin: 0; height: 40px; display: flex; align-items: center; gap: 7px; padding: 0 16px;
+  border-radius: 12px; background: rgb(18 20 26 / 0.92); box-shadow: 0 10px 24px -12px rgb(0 0 0 / 0.6), inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  color: #fff; font: 600 17px/1 var(--font-body); white-space: nowrap; }
+.mt-sub b { color: var(--room-quiet); font-weight: 700; }
+.mt-sub b.is-max { color: var(--orange); }
+/* the "Computer-generated voice" label: every clip with a voice, top right, the whole clip, end card included (research 19) */
+.mt-cgv { position: absolute; z-index: 41; margin: 0; padding: 5px 10px; border-radius: 999px; background: rgb(20 22 27 / 0.6); color: #fff;
+  font: 600 10.5px/1 var(--font-body); letter-spacing: 0.01em; white-space: nowrap; }
+
+/* ---------------- corner chip: when this happens (time.jump, a clip device, not Teams UI), top left of the frame,
+   right of the rail (W3, E2) */
+.st-when { position: absolute; z-index: 21; left: 64px; top: 8px; margin: 0; padding: 6px 11px; border-radius: 999px;
+  background: rgb(20 22 27 / 0.72); color: #fff; font: 700 11.5px/1 var(--font-body); letter-spacing: 0.01em; white-space: nowrap;
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.5); }

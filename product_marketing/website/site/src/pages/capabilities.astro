@@ -1,0 +1,47 @@
+---
+// "Everything Max can do" (layout decided by Karthi, 11 Dec 2026; research/25-capabilities-compact-options.md):
+// hero → all 35 capabilities in 7 groups with one demo window (CapabilityIndex; hash links such as
+// /capabilities#memory or #work select and show that group) → closing call to action. The 7 long blocks per group
+// were removed (Karthi, 11 Dec 2026: they repeated the list). Content: components/capabilities/data.ts.
+import Layout from "../layouts/Layout.astro";
+import Footer from "../sections/Footer.astro";
+import CapabilityIndex from "../components/capabilities/CapabilityIndex.tsx";
+import { MaxCharacter, MAX_FREEZE_POSE } from "../components/MaxCharacter.tsx";
+import "../styles/capabilities.css";
+---
+<Layout
+  title="What Max can do · the AI teammate for Microsoft Teams"
+  description="Everything Max, the AI teammate for Microsoft Teams, can do: answers with sources, memory you control, plans, email and calendar, and meetings."
+>
+  <section class="cx-hero" aria-labelledby="cx-title">
+    <div class="cx-hero-inner">
+      <div class="cx-hero-copy">
+        <h1 id="cx-title">Everything <span class="accent">Max</span> can do.</h1>
+        <p class="cx-hero-sub">One teammate, seven parts of the job. Click any group to see it work.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cx-list" aria-labelledby="cx-list-title">
+    <div class="cx-list-inner">
+      <h2 id="cx-list-title" class="sr-only">All capabilities</h2>
+      <CapabilityIndex client:load />
+    </div>
+  </section>
+
+  <section class="cx-cta" aria-labelledby="cx-cta-title">
+    <div class="cx-cta-inner">
+      <div class="cx-cta-max" aria-hidden="true">
+        <MaxCharacter client:visible state="happy" freezeAt={MAX_FREEZE_POSE.happy} size={240} interactive={false} title="Max" />
+      </div>
+      <h2 id="cx-cta-title">Want Max on your team?</h2>
+      <p>Max works with your team in chats, channels and meetings. Leave your details and we’ll get in touch.</p>
+      <div class="cx-cta-actions">
+        <a class="btn btn-ink kit-btn" href="/#get-max">Get Max</a>
+        <a class="btn btn-outline kit-btn" href="/#how">How Max works</a>
+      </div>
+    </div>
+  </section>
+
+  <Footer slot="after" />
+</Layout>

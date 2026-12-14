@@ -1,0 +1,28 @@
+/* B1 only. Prefix: b1-. The clip's own brand ground (Max's orange, a soft light from above), Max's white tile (the end
+   card's icon, drawn big) and the small state label under it. The end lock-up reuses studio.css st-end-* classes. */
+
+/* the ground: Max's orange (site token --orange #f7630c), a little lighter where Max stands, a little deeper at the edges */
+.b1-bg { position: absolute; left: 0; top: 0; width: 960px; height: 540px;
+  background:
+    radial-gradient(ellipse 62% 74% at 50% 40%, rgb(255 140 66 / 0.55) 0%, rgb(255 140 66 / 0) 62%),
+    radial-gradient(ellipse 110% 120% at 50% 42%, #f7630c 55%, #e95a06 100%); }
+
+/* Max's tile: exactly the end card's icon (.st-end-icon), scaled by the clip */
+.b1-tile { position: absolute; left: 0; top: 0; z-index: 42; width: 100px; height: 100px; transform-origin: 50px 50px; }
+.b1-tile-face { position: absolute; inset: 0; border-radius: 28px; background: #fff; display: grid; place-items: center;
+  box-shadow: 0 18px 36px -18px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.2); }
+.b1-tile-face svg { margin-top: 2px; }
+/* "heard": one white ring leaves the tile */
+.b1-ring { position: absolute; inset: -2px; border-radius: 30px; border: 1.5px solid #fff; transform-origin: 50% 50%; }
+
+/* the state label under the tile (the call tile's words: Listening, Thinking, Speaking, Paused); big enough to read on a
+   phone (tenth review: the first label was too small) */
+.b1-state { position: absolute; left: 0; top: 0; z-index: 42; width: 212px; height: 42px; margin-left: -106px; border-radius: 999px;
+  background: rgb(255 255 255 / 0.96); color: var(--ink); box-shadow: 0 12px 24px -14px rgb(60 20 0 / 0.55);
+  display: grid; place-items: center; }
+.b1-state > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 10px; white-space: nowrap;
+  font: 800 17px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; }
+.b1-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+/* the end lock-up's empty slot, where the tile lands (measured once) */
+.b1-slot { width: 100px; height: 100px; flex: none; }

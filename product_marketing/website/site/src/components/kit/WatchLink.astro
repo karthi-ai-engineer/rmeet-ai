@@ -1,0 +1,67 @@
+---
+// A small "Watch it" link from a home-page section to its clip (or track group) on the Watch Max page.
+// It is drawn only when its target exists in src/data/videos.json (the list of rendered clips), so the home page
+// never points at a clip that is not there yet. The file is read at build time; a missing file means no links.
+// Styles: styles/watch-link.css. Tones: "light" (white or mist ground), "dark" (meetings band), "tile" (track tiles).
+import "../../styles/watch-link.css";
+
+type Clip = { id: string; title?: string; track?: string; [key: string]: unknown };
+
+interface Props {
+  /** A clip id ("M1") or a track id ("meetings"). */
+  to: string;
+  /** Visible words; keep them short. */
+  label?: string;
+  /** Words only screen readers hear after the label, when the label alone is not clear (e.g. on the tiles). */
+  context?: string;
+  /** Track colour of the play circle: meetings, answers, memory, follow, mail, control or leads. */
+  track?: string;
+  tone?: "light" | "dark" | "tile";
+  class?: string;
+}
+
+const { to, label = "Watch it", context, track = "meetings", tone = "light", class: extra } = Astro.props;
+
+// Tolerates a missing file (empty glob) and a few list shapes: [..] or { clips: [..] } or { videos: [..] }.
+const files = import.meta.glob("../../data/videos.json", { eager: true, import: "default" });
+const raw = Object.values(files)[0] as unknown;
+const list: Clip[] = Array.isArray(raw)
+  ? raw
+  : raw && typeof raw === "object"
+    ? (((raw as Record<string, unknown>).clips ?? (raw as Record<string, unknown>).videos ?? []) as Clip[])
+    : [];
+
+/** Seconds from a number (seconds) or a "m:ss" string; null when unknown. */
+function seconds(c: Clip): number | null {
+  const v = c.duration ?? c.durationSec ?? c.duration_s ?? c.seconds;
+  if (typeof v === "number" && v > 0) return Math.round(v);
+  if (typeof v === "string") {
+    const m = v.trim().match(/^(\d+):(\d{2})$/);
+    if (m) return Number(m[1]) * 60 + Number(m[2]);
+    const n = Number(v);
+    if (n > 0) return Math.round(n);
+  }
+  return null;
+}
+
+const clip = list.find((c) => c && c.id === to);
+const trackHas = list.some((c) => c && c.track === to);
+const show = Boolean(clip) || trackHas;
+// The time is shown for a single clip only; a track link opens a group, so it has no one length.
+const secs = clip ? seconds(clip) : null;
+const time = secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : null;
+---
+{show && (
+  <a
+    class:list={["watch-link", `watch-${tone}`, `watch-t-${track}`, extra]}
+    href={`/watch#${to}`}
+  >
+    <span class="watch-play" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="12" height="12"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.4-4.8a.6.6 0 0 0 0-1L5.9 2.7a.6.6 0 0 0-.9.5z" fill="currentColor" /></svg>
+    </span>
+    <span class="watch-label">{label}{context && <span class="sr-only">: {context}</span>}</span>
+    {time && (
+      <span class="watch-time"><span aria-hidden="true">{time}</span><span class="sr-only">, a {secs}-second video</span></span>
+    )}
+  </a>
+)}

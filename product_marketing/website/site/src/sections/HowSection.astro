@@ -1,0 +1,62 @@
+---
+// "How Max works": the flow island (ask in Teams → Max reads → answers, asks first, follows up), then setup in
+// three plain steps. Facts: research/01 (install once by IT = design rule; 6-screen setup = Step 10; meetings = Steps 12-14).
+import HowItWorks from "../components/HowItWorks.tsx";
+import "../styles/how-it-works.css";
+import "../styles/how-section.css";
+
+const steps = [
+  {
+    who: "IT admin",
+    tone: "leads",
+    title: "Add Max to Teams, once",
+    text: "One install for the whole company. No AI licence per person: one Max works for everyone in the channel.",
+  },
+  {
+    who: "Team lead",
+    tone: "leads",
+    title: "Choose where Max works",
+    text: "Six short setup screens: places, approvers, working hours and limits. Every change is logged.",
+  },
+  {
+    who: "Everyone",
+    tone: "orange",
+    title: "Ask",
+    text: "@Max in a channel post, chat with him 1:1 or in a group chat, or say his name in a meeting.",
+  },
+];
+---
+<section id="how" class="how" aria-labelledby="how-title">
+  <div class="how-inner">
+    <div class="hiw-head">
+      <h2 id="how-title">Ask in Teams.<br /><span class="accent">Max finds it, then follows through.</span></h2>
+      <p>No new app to learn. Max lives where your team already talks, reads what the team already shared, and
+        closes the loop.</p>
+    </div>
+
+    <HowItWorks client:visible />
+
+    <div class="how-setup">
+      <h3 class="how-setup-title">Setup in three steps</h3>
+      <ol class="how-steps">
+        {steps.map((s, i) => (
+          <li class="how-step">
+            <div class="how-step-top">
+              <b class="how-step-num" aria-hidden="true">{i + 1}</b>
+              <span class={"how-who how-who-" + s.tone}>{s.who}</span>
+            </div>
+            <h4>{s.title}</h4>
+            <p>{s.text}</p>
+            {s.coming && (
+              <p class="how-step-soon">{s.coming}: <span class="how-soon">Coming</span></p>
+            )}
+          </li>
+        ))}
+      </ol>
+      <p class="how-note">
+        Today Max runs in a simulated Teams built on Microsoft’s real Teams contracts. Installing in a real company’s
+        Teams comes next.
+      </p>
+    </div>
+  </div>
+</section>

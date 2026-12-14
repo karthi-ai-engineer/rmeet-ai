@@ -1,0 +1,14 @@
+/* W2 only: the reminder card (w2-reminder.tsx). Prefix: w2r-. Padding only (no margins): measured heights are the
+   space each part takes. */
+.w2r-in { padding: 12px 16px 14px; }
+.w2r-title { font-weight: 800; font-size: 15px; line-height: 1.42; }
+.w2r-small { padding-top: 4px; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.w2r-slot { position: relative; height: 0; }
+.w2r-abs { position: absolute; left: 0; right: 0; top: 0; }
+.w2r-act { display: flex; padding-top: 10px; }
+/* the inline sub-card of Action.ShowCard (top margin 12): a hairline, then its two buttons */
+.w2r-sub { position: relative; display: flex; gap: 8px; padding-top: 23px; }
+.w2r-sub::before { content: ""; position: absolute; left: 0; right: 0; top: 12px; height: 1px; background: var(--line); }
+.w2r-act .cb-btn, .w2r-sub .cb-btn { padding: 5px 13px; font-size: 12.5px; line-height: 18px; }
+.w2r-moved { padding-top: 6px; font-size: 12px; line-height: 1.45; color: var(--ink-3); white-space: nowrap; }
+.w2r-in p { margin: 0; }

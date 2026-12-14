@@ -1,0 +1,28 @@
+/* E4 parts (e4-mail.tsx). Prefixes: e4m- (the email's reading pane), e4p- (the email citation popover). */
+
+/* the reading pane: subject, sender row, body; white like a mail app's reading pane */
+.e4m { position: absolute; left: 0; top: 0; right: 0; padding: 16px 20px 0; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.e4m-subj { margin: 0; font: 800 18px/1.25 var(--font-display); letter-spacing: -0.015em; }
+.e4m-from { display: flex; align-items: center; gap: 10px; margin-top: 11px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.e4m-from b { display: block; font-size: 13.5px; line-height: 17px; font-weight: 700; }
+.e4m-from small { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.e4m-from time { margin-left: auto; align-self: flex-start; padding-top: 1px; font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
+.e4m-body p { margin: 9px 0 0; }
+.e4m-body p:first-child { margin-top: 12px; }
+
+/* the hidden line (our annotation): a dashed-looking red box, a scan line on the sweep's front, a tag on its top edge */
+.e4m-hidwrap { position: relative; margin-top: 16px; min-height: 50px; }
+.e4m-hid { position: relative; padding: 6px 10px; border-radius: 9px; font-weight: 600; text-wrap: balance; }
+.e4m-hidtxt { background-image: linear-gradient(rgb(180 35 63), rgb(180 35 63)); background-repeat: no-repeat;
+  background-position: 0 58%; -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+.e4m-scan { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; border-radius: 2px; background: rgb(196 49 75);
+  box-shadow: 0 0 10px 2px rgb(196 49 75 / 0.55); }
+.e4m-tag { position: absolute; left: 9px; top: -10px; padding: 4px 8px; border-radius: 999px; color: #fff;
+  font: 800 10.5px/1 var(--font-body); letter-spacing: 0.02em; white-space: nowrap; box-shadow: 0 4px 10px -4px rgb(20 22 27 / 0.45); }
+.e4m-tag-red { background: rgb(196 49 75); }
+.e4m-tag-ink { background: var(--ink); }
+
+/* the popover's chips: a marker sweeps in behind the first one */
+.e4p-chip { position: relative; overflow: hidden; }
+.e4p-hl { position: absolute; inset: 0; background: rgb(255 197 49 / 0.75); transform-origin: 0 50%; }
+.e4p-chip-t { position: relative; }

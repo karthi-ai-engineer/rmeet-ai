@@ -1,0 +1,67 @@
+/* The summary card after a call (m6-summary.tsx), look D, built for M6 and reused by M7 and E3. Every part is its own
+   block with padding only (no margins), so a part's measured height is exactly the room it takes; the live card places
+   each part with translateY (measured once) and nothing re-lays out while a frame is drawn. Prefix: m6s- */
+
+.m6s-card { position: relative; }
+.m6s-box { position: absolute; left: 0; top: 0; right: 0; background: #fff; border-radius: 16px;
+  box-shadow: 0 10px 26px -16px rgb(20 22 27 / 0.4), 0 1px 2px rgb(20 22 27 / 0.06); }
+.m6s-flow { position: relative; }
+.m6s-abs { position: absolute; left: 0; right: 0; top: 0; }
+.m6s-part { font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.m6s-part p { margin: 0; }
+
+/* the title bar: an Adaptive Card "accent" container that bleeds to the card's edges (a light blue band, as M9's pill),
+   bold subject + the "AI summary" tag (an "emphasis" box), the small day line under it */
+.m6s-head { padding: 12px 16px 11px; border-radius: 16px 16px 0 0; background: rgb(47 91 234 / 0.11); }
+.m6s-title { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.m6s-title b { font: 800 17px/1.2 var(--font-display); letter-spacing: -0.015em; }
+.m6s-tag { padding: 3px 7px; border-radius: 6px; background: #fff; font: 700 11px/1.2 var(--font-body); color: var(--ink-2);
+  box-shadow: 0 0 0 1px rgb(47 91 234 / 0.16); }
+.m6s-sub { padding-top: 3px; font-size: 12px; line-height: 1.4; color: var(--ink-2); white-space: nowrap; }
+
+.m6s-recap { padding: 11px 16px 0; color: var(--ink-2); }
+
+/* a section label ("✅  Decided") and its rows */
+.m6s-sec { padding: 13px 16px 0; font: 800 14.5px/1.3 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.m6s-sec .st-emoji { font-size: 13.5px; margin-right: 7px; }
+.m6s-row { padding: 5px 16px 0; }
+.m6s-line { display: flex; align-items: flex-start; gap: 12px; }
+.m6s-line > span:first-child { flex: 1; min-width: 0; }
+
+/* the Next steps table: What / Who / By (5 : 2 : 2) + the time toggle, a thin line above each row */
+.m6s-grid { display: grid; grid-template-columns: 5fr 2fr 2fr 58px; column-gap: 10px; align-items: start; }
+.m6s-cols { padding: 6px 16px 0; }
+.m6s-cols .m6s-grid { font-size: 11.5px; font-weight: 700; color: var(--ink-3); }
+.m6s-srow { padding: 5px 16px 0; }
+.m6s-srow .m6s-grid { padding-top: 6px; border-top: 1px solid var(--line); }
+.m6s-unclear { color: var(--orange-deep); }
+
+/* "14:03 ▸": the accent-coloured toggle at the end of an item */
+.m6s-tg { justify-self: end; display: inline-block; padding: 1px 5px; margin: 0 -5px 0 0; border-radius: 6px;
+  font-size: 12px; line-height: 1.5; font-weight: 600; color: var(--t-answers); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.m6s-tg i { font-style: normal; font-size: 10px; margin-left: 3px; }
+
+/* the opened lines: an "emphasis" container (a light grey box) inside the card, the cited line bold */
+.m6s-xrow { padding: 6px 16px 2px; }
+.m6s-ctx { padding: 7px 11px 8px; border-radius: 9px; background: var(--mist); }
+.m6s-ctx p { font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.m6s-ctx p + p { padding-top: 2px; }
+.m6s-ctx time { display: inline-block; min-width: 38px; font-variant-numeric: tabular-nums; }
+.m6s-ctx p.on { color: var(--ink); font-weight: 800; }
+
+.m6s-foot { padding: 10px 16px 0; font-size: 12px; line-height: 1.45; color: var(--ink-3); }
+.m6s-foot + .m6s-foot { padding-top: 0; }
+
+/* "✅ Saved by Rachitaa at 14:23 (1 decision)" */
+.m6s-saved { padding: 11px 16px 0; }
+.m6s-saved p { display: flex; align-items: center; gap: 7px; font-size: 12.5px; line-height: 1.4; color: var(--ink); white-space: nowrap; }
+
+/* the card's actions */
+.m6s-acts { padding: 13px 16px 15px; }
+.m6s-acts > div { display: flex; gap: 8px; }
+.m6s-acts .cb-btn { padding: 6px 14px; font-size: 12.5px; line-height: 18px; }
+.m6s-end { height: 14px; }
+.m6s-panel { padding: 0 16px 15px; }
+
+/* highlight.sweep behind words (the clip passes the colour) */
+.m6s-hl { border-radius: 3px; background-repeat: no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice; }

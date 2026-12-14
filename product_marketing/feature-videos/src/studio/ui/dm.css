@@ -1,0 +1,6 @@
+/* 1:1 chat parts (dm.tsx). Own message: right side, time only, tinted bubble. Typing dots. */
+.dm-own { display: flex; flex-direction: column; align-items: flex-end; }
+.dm-own .cb-who { text-align: right; }
+.dm-own-b { background: #e6ebfb; max-width: 300px; box-shadow: none; }
+.dm-dots { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 15px; }
+.dm-dots i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }

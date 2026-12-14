@@ -1,0 +1,17 @@
+/* W4 parts (w4-decisions.tsx): Max's note card in the meeting chat (an Adaptive Card: bold head, an emphasis box with
+   the heard line, small grey lines, the actions), the size of M1's meeting-chat cards. The white box (w4-box) is drawn
+   apart from the content (w4-note), so the clip can morph its height when the draft turns into "Decision logged".
+   Nothing animates on its own. */
+.w4-box { position: relative; margin-top: 4px; background: #fff; border-radius: 12px; overflow: hidden; }
+.w4-note { padding: 10px 12px 11px; color: var(--ink); font-size: 12.5px; line-height: 1.42; }
+.w4-note p { margin: 0; }
+.w4-note-head { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13px; white-space: nowrap; }
+.w4-note-head .st-emoji { font-size: 12px; }
+/* the emphasis container (Adaptive Card style "emphasis"): a light grey box */
+.w4-note-quote { margin-top: 7px !important; padding: 7px 10px; border-radius: 8px; background: var(--mist); color: var(--ink); }
+.w4-note-what { margin-top: 5px !important; }
+.w4-note-small { font-size: 11px; line-height: 1.4; color: var(--ink-3); }
+.w4-note-said { margin-top: 3px !important; }
+.w4-note-small + .w4-note-small { margin-top: 5px !important; }
+.w4-note-acts { display: flex; gap: 6px; margin-top: 9px; }
+.w4-note-acts .cb-btn { padding: 5px 12px; font-size: 11.5px; line-height: 1.2; }

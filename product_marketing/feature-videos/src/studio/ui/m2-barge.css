@@ -1,0 +1,9 @@
+/* M2 parts (m2-barge.tsx). Nothing animates on its own: every changing style is set from t by the clip. */
+
+/* the live subtitle: the mt-sub look, but placed by its left edge (never re-centred while it grows) and clipped to
+   the width the clip gives it, so the words already said never move */
+.m2-sub { box-sizing: border-box; overflow: hidden; transform: none; justify-content: flex-start; }
+.m2-sub-words { white-space: pre; }
+
+/* highlight.sweep in the meeting orange (as M1's mt-hl) over the first sentence of the chat answer */
+.m2-hl { border-radius: 3px; background-repeat: no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice; }

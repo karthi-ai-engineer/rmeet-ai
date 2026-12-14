@@ -1,0 +1,68 @@
+/* Home page: "How Max works" section (#how). Mist ground; the flow itself is styled in how-it-works.css. */
+
+.how { background: var(--mist); }
+.how-inner { max-width: 1440px; margin: 0 auto; padding: 132px 64px 136px; }
+
+.how .hiw-head { display: grid; gap: 22px; max-width: 1200px; }
+.how .hiw-head h2 { font-size: var(--h2); line-height: 0.96; }
+
+/* the flow sits on mist here: Max's disc and the status pill turn white */
+.how .hiw-disc { background: var(--paper); box-shadow: 0 0 0 10px rgb(255 255 255 / 0.55); }
+.how .hiw-status { background: var(--paper); }
+.how .hiw-wire-base { stroke: #cdd0d8; }
+
+/* ---------------------------------------------------------------- setup in three steps */
+
+.how-setup { margin-top: 112px; }
+.how-setup-title {
+  font: 800 clamp(30px, 3.2vw, 44px)/1.05 var(--font-display); letter-spacing: -0.03em; color: var(--ink);
+}
+.how-steps {
+  list-style: none; margin: 32px 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px;
+  counter-reset: none;
+}
+.how-step {
+  position: relative; display: grid; align-content: start; gap: 12px;
+  background: var(--paper); border-radius: var(--radius-l); padding: 26px 28px 30px;
+  box-shadow: 0 1px 0 rgb(20 22 27 / 0.04), 0 18px 36px -30px rgb(20 22 27 / 0.45);
+}
+/* a dashed agenda line joins the steps */
+.how-step:not(:last-child)::after {
+  content: ""; position: absolute; top: 49px; right: -21px; width: 22px;
+  border-top: 2px dashed #c4c7cf;
+}
+.how-step-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.how-step-num {
+  font: 800 56px/0.9 var(--font-display); letter-spacing: -0.04em; color: var(--ink);
+}
+.how-who {
+  font: 800 12.5px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 8px 11px; border-radius: var(--radius-s);
+}
+.how-who-leads { background: var(--t-leads); color: #fff; }
+.how-who-orange { background: var(--orange); color: var(--ink); }
+.how-step h4 { font: 700 clamp(21px, 1.8vw, 25px)/1.2 var(--font-display); letter-spacing: -0.015em; color: var(--ink); }
+.how-step p { font-size: 17px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty; }
+.how-step .how-step-soon { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-3); margin-top: 2px; }
+.how-soon {
+  font: 800 10.5px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--t-mail); color: var(--ink); padding: 5px 7px; border-radius: 5px;
+}
+.how-note { margin-top: 22px; font-size: 15px; line-height: 1.5; color: var(--ink-3); max-width: 60em; }
+
+@media (max-width: 960px) {
+  .how-inner { padding: 96px 28px 100px; }
+  .how-setup { margin-top: 80px; }
+  .how-steps { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .how-step:not(:last-child)::after { top: auto; bottom: -15px; right: auto; left: 52px; width: 0; height: 16px; border-top: 0; border-left: 2px dashed #c4c7cf; }
+  .how-step { padding: 22px 22px 24px; }
+  .how-step-num { font-size: 46px; }
+}
+@media (max-width: 600px) {
+  .how .hiw-head h2 { font-size: var(--h2-phone); }
+  .how .hiw-head p { font-size: 18px; }
+}
+
+/* mist ground: bright orange is 2.8:1 there, so the accent uses orange-deep */
+.how .hiw-head h2 .accent { color: var(--orange-deep); }

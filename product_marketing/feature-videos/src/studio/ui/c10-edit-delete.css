@@ -1,0 +1,21 @@
+/* C10 parts (c10-edit-delete.tsx). Prefix: c10- */
+
+/* hover bar over a post: reactions + "⋯" */
+.c10-bar { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 5px 0 10px; background: #fff;
+  border-radius: 10px; box-shadow: 0 0 0 1px var(--line), 0 6px 16px -8px rgb(20 22 27 / 0.35); font-size: 15px; white-space: nowrap; }
+.c10-bar-sep { display: block; width: 1px; height: 16px; margin: 0 2px; background: var(--line); }
+.c10-dots { display: grid; place-items: center; width: 26px; height: 22px; border-radius: 6px; color: var(--ink-2); }
+.c10-dots svg { display: block; }
+
+/* the "⋯" menu */
+.c10-menu { width: 150px; padding: 5px; background: #fff; border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line), 0 14px 30px -14px rgb(20 22 27 / 0.45); }
+.c10-item { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 7px;
+  font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.c10-item svg { display: block; flex: none; color: var(--ink-2); }
+
+/* ✕ / ✓ of a post being edited */
+.c10-acts { display: flex; align-items: center; gap: 5px; }
+.c10-act { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--ink-2); }
+.c10-act svg { display: block; }
+.c10-act-done { background: var(--t-answers); color: #fff; }

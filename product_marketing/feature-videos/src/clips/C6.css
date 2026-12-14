@@ -1,0 +1,17 @@
+/* C6 only. Prefix: c6- */
+
+/* Max's message bubble in a chat (white, as C14 draws it); the answer content sits inside */
+.c6-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+
+/* the composer while Rachitaa types: focus ring (opacity from t), typed text with our caret, the send arrow */
+.c6-compose { position: relative; gap: 8px; }
+.c6-ring { position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 0 0 2px var(--t-answers); pointer-events: none; }
+.c6-field { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; }
+.c6-field > span { position: absolute; left: 0; top: 50%; transform: translateY(-50%); white-space: pre; }
+.c6-send { position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; }
+.c6-send svg { display: block; }
+
+/* a short answer ("Praga owns it [1].") is narrower than its "AI generated 👍 👎" line: keep that line on one row,
+   so the measured bubble is as wide as the line */
+.c6-ans .st-ai > span { flex: none; white-space: nowrap; }

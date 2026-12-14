@@ -1,0 +1,25 @@
+---
+// Page not found: friendly, Max looks confused, two ways out. Styles: .kit-404 in styles/kit.css.
+import Layout from "../layouts/Layout.astro";
+import Footer from "../sections/Footer.astro";
+import { MaxCharacter } from "../components/MaxCharacter.tsx";
+---
+<Layout title="Page not found · Max" description="This page isn't here. Go to the home page, or see everything Max can do.">
+  <section class="kit-404 nf" aria-labelledby="nf-title">
+    <div class="kit-404-max">
+      <MaxCharacter client:load state="confused" size={200} title="Max, looking confused" />
+    </div>
+    <h1 id="nf-title">This page isn’t here</h1>
+    <p>The link may be old, or the page has moved. Try the home page, or see everything Max can do.</p>
+    <div class="kit-404-actions">
+      <a class="btn btn-primary kit-btn kit-shine" href="/">Home</a>
+      <a class="btn btn-outline kit-btn" href="/capabilities">What Max can do</a>
+    </div>
+  </section>
+  <Footer slot="after" />
+</Layout>
+
+<style>
+  /* the top bar is in the page flow here, so the block fills the rest of the first screen */
+  .nf { min-height: calc(100vh - 74px); min-height: calc(100dvh - 74px); }
+</style>

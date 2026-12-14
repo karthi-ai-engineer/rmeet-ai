@@ -1,0 +1,14 @@
+/* W5's weekly digest card (w5-digest.tsx), look D. Prefix: w5d-. Padding only (no margins), as plan-parts.css. */
+
+/* a section's head: "📌 **Decided**" (Adaptive Card spacing "Medium" above it) */
+.w5d-sec { padding-top: 10px; white-space: nowrap; }
+.w5d-sec b { font-weight: 800; }
+
+/* a line: "- …" in the card's markdown, drawn as Teams draws a markdown list item */
+.w5d-line { white-space: nowrap; }
+
+/* a markdown link ("[title](link)": the decision's message, the task's plan card), in the link colour */
+.w5d-link { color: var(--t-answers); font-weight: 600; }
+
+/* highlight.sweep (the track's green, as W1 / W3): a background strip whose width is set from t */
+.w5d-hl { border-radius: 3px; background-repeat: no-repeat; }

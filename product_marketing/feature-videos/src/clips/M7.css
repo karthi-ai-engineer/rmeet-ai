@@ -1,0 +1,9 @@
+/* M7 only. Prefix: m7- (the cards live in studio/ui/m7-summary.css). */
+
+/* the corner chip (st-when): the day and the time, "sped up" after the jump; top left, beside the logo */
+.m7-when { left: 90px; top: 11px; display: flex; align-items: center; gap: 8px; }
+.m7-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.m7-fast svg { display: block; }
+
+/* a probe wrapper that keeps its child's top margin inside (the panel's margin is part of the space it takes) */
+.m7-flow { display: flow-root; }

@@ -1,0 +1,82 @@
+/* Home page: "Tested before you trust it" (#proof). The test numbers as a conference scoreboard, one track colour
+   per tile. The counting itself is NumberTicker (ticker rules in how-it-works.css). */
+
+.proof { background: var(--paper); }
+.proof-inner { max-width: 1440px; margin: 0 auto; padding: 136px 64px 132px; }
+
+.proof-head { display: grid; gap: 22px; max-width: 940px; }
+.proof-head h2 {
+  font-family: var(--font-display); font-weight: 800; color: var(--ink);
+  font-size: var(--h2); line-height: 0.96; letter-spacing: -0.04em; text-wrap: balance;
+}
+.proof-head h2 .accent { color: var(--orange); }
+.proof-head p { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 36em; text-wrap: pretty; }
+
+/* ---------------------------------------------------------------- scoreboard */
+
+.proof-board {
+  list-style: none; margin: 56px 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(260px, auto); gap: 16px;
+}
+.proof-tile {
+  --fg: #fff; --rule: rgb(255 255 255 / 0.42); --soft: rgb(255 255 255 / 0.86);
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 28px;
+  padding: 28px 30px 30px; border-radius: var(--radius-l);
+  background: var(--acc); color: var(--fg); overflow: hidden;
+}
+.proof-tile.t-answers { --acc: var(--t-answers); }
+.proof-tile.t-memory { --acc: var(--t-memory); }
+.proof-tile.t-control { --acc: var(--t-control); }
+.proof-tile.t-follow { --acc: var(--t-follow); --fg: var(--ink); --rule: rgb(20 22 27 / 0.35); --soft: rgb(20 22 27 / 0.82); }
+.proof-tile.t-mail { --acc: var(--t-mail); --fg: var(--ink); --rule: rgb(20 22 27 / 0.35); --soft: rgb(20 22 27 / 0.8); }
+
+/* the headline tile spans two columns */
+.proof-tile.is-big { grid-column: span 2; padding: 32px 36px 34px; }
+
+.proof-num {
+  font-family: var(--font-display); font-weight: 800; color: var(--fg);
+  font-size: clamp(54px, 4.8vw, 72px); line-height: 0.9; letter-spacing: -0.04em;
+}
+.proof-tile.is-big .proof-num { font-size: clamp(72px, 9vw, 96px); }
+
+/* the headline tile: a scoreboard bar, filled to the number */
+.proof-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px 36px; }
+.proof-meter {
+  flex: 1 1 200px; height: 14px; margin-bottom: 12px; border-radius: 999px; overflow: hidden;
+  background: rgb(255 255 255 / 0.22);
+}
+.proof-meter i { display: block; width: var(--v); height: 100%; border-radius: inherit; background: #fff; }
+
+/* label under a perforated "ticket" rule */
+.proof-text {
+  display: grid; gap: 6px; padding-top: 18px;
+  background-image: linear-gradient(to right, var(--rule) 55%, transparent 0);
+  background-size: 10px 2px; background-repeat: repeat-x; background-position: top left;
+}
+.proof-label { font: 700 clamp(20px, 1.7vw, 24px)/1.15 var(--font-display); letter-spacing: -0.015em; }
+.proof-tile.is-big .proof-label { font-size: clamp(26px, 2.4vw, 34px); }
+.proof-detail { font-size: 16px; line-height: 1.45; color: var(--soft); text-wrap: pretty; }
+.proof-tile.is-big .proof-detail { font-size: 18px; max-width: 30em; }
+
+.proof-caveat {
+  margin-top: 28px; font-size: 15.5px; line-height: 1.5; color: var(--ink-3); max-width: 62em;
+}
+
+@media (max-width: 1100px) {
+  .proof-board { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: minmax(230px, auto); }
+  .proof-tile.is-big { grid-column: 1 / -1; }
+}
+@media (max-width: 960px) {
+  .proof-inner { padding: 96px 28px 100px; }
+}
+@media (max-width: 600px) {
+  .proof-head h2 { font-size: var(--h2-phone); }
+  .proof-head p { font-size: 18px; }
+  .proof-board { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 12px; margin-top: 40px; }
+  .proof-tile, .proof-tile.is-big { min-height: 0; padding: 24px 24px 26px; gap: 22px; }
+  .proof-num { font-size: 56px; }
+  .proof-tile.is-big .proof-num { font-size: 76px; }
+  .proof-meter { margin-bottom: 0; }
+  .proof-detail, .proof-tile.is-big .proof-detail { font-size: 15.5px; }
+}

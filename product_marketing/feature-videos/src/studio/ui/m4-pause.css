@@ -1,0 +1,17 @@
+/* M4 parts (m4-pause.tsx): Max's listening notice and its paused view in the meeting chat (an Adaptive Card the size
+   of M1's meeting-chat cards: .mt-card's box and type), and his short plain-text notes (a dark Teams bubble). The white
+   box (m4-box) is drawn apart from the content (m4-in), so the clip can morph its height when the card changes in
+   place. Nothing animates on its own. */
+.m4-box { position: relative; margin-top: 4px; background: #fff; border-radius: 12px; overflow: hidden; }
+.m4-in { position: absolute; left: 0; top: 0; right: 0; padding: 10px 12px 9px; color: var(--ink); font-size: 12.5px; line-height: 1.45; }
+.m4-in p { margin: 0; }
+.m4-bold { font-weight: 800; }
+/* Adaptive Card text "isSubtle, size Small" */
+.m4-small { margin-top: 4px !important; font-size: 11px; line-height: 1.4; color: var(--ink-3); }
+.m4-foot { margin-top: 9px; display: flex; }
+.m4-foot .cb-btn { padding: 5px 13px; font-size: 11.5px; }
+/* a plain message from Max (no card): the meeting chat's dark bubble */
+.m4-note { margin-top: 4px; width: fit-content; max-width: 100%; padding: 7px 11px; border-radius: 10px; background: #2a2e37;
+  color: var(--room-text); font-size: 12px; line-height: 1.4; }
+/* measuring probe: the content in normal flow (its height = the box height for that view) */
+.m4-flow .m4-in { position: relative; }

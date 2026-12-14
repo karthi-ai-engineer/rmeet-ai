@@ -1,0 +1,89 @@
+---
+import Layout from "../layouts/Layout.astro";
+import HeroStage from "../components/HeroStage.tsx";
+import HeroPhoneBadge from "../components/HeroPhoneBadge.tsx";
+import DayAgenda from "../components/DayAgenda.tsx";
+import MeetingStory from "../components/MeetingStory.tsx";
+import ChatSection from "../sections/ChatSection.astro";
+import HowSection from "../sections/HowSection.astro";
+import FamiliesSection from "../sections/FamiliesSection.astro";
+import ControlSection from "../sections/ControlSection.astro";
+import MeetMaxSection from "../sections/MeetMaxSection.astro";
+import ProofSection from "../sections/ProofSection.astro";
+import FaqSection from "../sections/FaqSection.astro";
+import GetMaxSection from "../sections/GetMaxSection.astro";
+import Footer from "../sections/Footer.astro";
+import WatchLink from "../components/kit/WatchLink.astro";
+import "../styles/hero.css";
+import "../styles/day-agenda.css";
+import "../styles/meeting.css";
+---
+<Layout
+  home
+  title="Max · the AI teammate for Microsoft Teams"
+  description="Max answers from your team's chats, files and meetings with sources, keeps every promise moving, and asks before anything leaves the room."
+>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Ask once.<br />Max does the <span class="accent">follow&#8209;up.</span></h1>
+      <HeroPhoneBadge client:load />
+      <p class="hero-sub hero-sub-wide">
+        The AI teammate inside Microsoft Teams. Max answers from your team's chats, files and meetings with sources,
+        keeps every promise moving, and asks before anything leaves the room.
+      </p>
+      {/* Phones: the same line with "AI teammate" highlighted (hero.css). A separate copy, so wider screens keep their
+          exact text untouched; only one of the two is ever shown. */}
+      <p class="hero-sub hero-sub-phone">
+        The <span class="hero-mark">AI teammate</span> inside Microsoft Teams. Max answers from your team's chats, files and
+        meetings with sources, keeps every promise moving, and asks before anything leaves the room.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#get-max">Get Max</a>
+        <a class="btn btn-outline" href="/capabilities">See everything Max can do</a>
+      </div>
+      <WatchLink to="M1" label="Watch Max in a meeting" track="meetings" class="hero-watch" />
+      <ul class="tracks" aria-label="What Max does">
+        <li><a class="track track-meetings" href="/capabilities#meetings">Meetings</a></li>
+        <li><a class="track track-answers" href="/capabilities#answers">Answers</a></li>
+        <li><a class="track track-memory" href="/capabilities#memory">Memory</a></li>
+        <li><a class="track track-follow" href="/capabilities#work">Follow-through</a></li>
+        <li><a class="track track-mail" href="/capabilities#email">Email &amp; calendar</a></li>
+        <li><a class="track track-control" href="/capabilities#control">You stay in control</a></li>
+      </ul>
+    </div>
+    <HeroStage client:load />
+  </section>
+
+  <section class="day" aria-label="A day with Max">
+    <DayAgenda client:visible />
+  </section>
+
+  <section class="meet" id="meetings" aria-labelledby="meet-title">
+    <div class="meet-inner">
+      <div class="meet-head">
+        <h2 id="meet-title">Max joins your <span class="accent">meetings.</span></h2>
+        <p class="meet-sub">
+          Call him by name in any Teams meeting. <b>He answers out loud in two sentences</b>, puts the full answer with
+          sources in the meeting chat, and keeps what the team decided.
+        </p>
+        <WatchLink to="M1" label="Watch it happen" track="meetings" tone="dark" />
+      </div>
+      <MeetingStory client:visible />
+      <ul class="meet-rules">
+        <li><strong>Only when called</strong><span>Max never speaks up on his own. Say his name, or follow up on his last answer.</span></li>
+        <li><strong>Only what the room may see</strong><span>A meeting is shared, so Max answers only from what everyone in it is allowed to open.</span></li>
+        <li><strong>Late? Ask quietly</strong><span>“What did I miss?” goes to your own chat with Max. The meeting is not interrupted.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <ChatSection />
+  <HowSection />
+  <FamiliesSection />
+  <ControlSection />
+  <MeetMaxSection />
+  <ProofSection />
+  <GetMaxSection />
+  <FaqSection />
+  <Footer slot="after" />
+</Layout>

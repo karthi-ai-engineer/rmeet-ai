@@ -1,0 +1,314 @@
+/* Home page, Part 1: top bar, hero, badge, meeting room screen, agenda strip. */
+
+.site-top {
+  position: absolute; inset: 0 0 auto 0; z-index: 5;
+  max-width: 1440px; margin: 0 auto; padding: 26px 64px;
+  display: flex; align-items: center; gap: 40px;
+}
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 800 27px/1 var(--font-display); letter-spacing: -0.03em; }
+.top-links { display: flex; gap: 30px; font-weight: 600; font-size: 16px; color: var(--ink-2); }
+.top-links a { text-decoration: none; padding: 6px 0; }
+.top-links a:hover { color: var(--ink); text-decoration: underline; }
+.site-top .btn { margin-left: auto; padding: 14px 22px; font-size: 16px; }
+
+.hero {
+  position: relative; max-width: 1440px; margin: 0 auto;
+  min-height: 800px; padding: 0 64px;
+}
+.hero-copy { position: relative; z-index: 2; padding-top: 104px; max-width: 600px; }
+.hero h1 {
+  font-family: var(--font-display); font-weight: 800;
+  font-size: clamp(52px, 5.9vw, 88px); line-height: 0.95; letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+.hero h1 .accent { color: var(--orange); }
+.hero-sub { margin-top: 28px; font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 31em; text-wrap: pretty; }
+.hero-actions { margin-top: 34px; display: flex; flex-wrap: wrap; gap: 14px; }
+.hero-watch { margin-top: 18px; }   /* secondary to the two buttons above */
+
+.tracks { margin-top: 38px; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
+.track {
+  display: inline-block; text-decoration: none;
+  font: 800 13.5px/1 var(--font-body); letter-spacing: 0.07em; text-transform: uppercase;
+  padding: 10px 13px; border-radius: var(--radius-s);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
+}
+.track:hover { transform: translateY(-2px); box-shadow: 0 8px 16px -10px rgb(20 22 27 / 0.6); }
+.track-meetings { background: var(--t-meetings); color: var(--ink); }
+.track-answers { background: var(--t-answers); color: #fff; }
+.track-memory { background: var(--t-memory); color: #fff; }
+.track-follow { background: var(--t-follow); color: var(--ink); }
+.track-mail { background: var(--t-mail); color: var(--ink); }
+.track-control { background: var(--t-control); color: #fff; }
+.hero-note { margin-top: 18px; font-size: 15px; color: var(--ink-3); }
+.hero-sub-phone { display: none; }   /* phones swap in this copy with "AI teammate" highlighted (see the phone block) */
+.hero-note b { color: var(--ink-2); }
+
+/* ---- stage (badge + room), drawn at 720 x 760 and scaled down on small screens */
+.stage-wrap { position: absolute; z-index: 1; top: 0; right: 24px; width: min(720px, calc(100% - 690px)); }
+.stage { position: absolute; top: 0; left: 0; width: 720px; height: 760px; transform-origin: top left; }
+
+.lanyard { position: absolute; left: 0; top: 0; width: 300px; height: 720px; z-index: 2; }
+.lanyard-sway { position: absolute; inset: 0; }
+.straps { position: absolute; left: 0; top: 0; overflow: visible; }
+.strap-print { font: 800 8.5px var(--font-body); letter-spacing: 0.22em; fill: rgb(255 255 255 / 0.85); }
+
+.badge {
+  position: absolute; left: 15px; top: 212px; width: 270px; height: 404px;
+  background: var(--paper); border-radius: var(--radius-l);
+  box-shadow: var(--shadow-lift); border: 1px solid var(--line);
+}
+.badge-slot {
+  position: absolute; z-index: 3; left: 50%; top: 13px; width: 58px; height: 11px; margin-left: -29px;
+  border-radius: 6px; background: #c24d09; box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.35);
+}
+.badge-head {
+  height: 128px; border-radius: var(--radius-l) var(--radius-l) 0 0; background: var(--orange);
+  padding: 40px 22px 0; color: #fff;
+}
+.badge-head > span { font: 800 13px/1 var(--font-body); letter-spacing: 0.24em; text-transform: uppercase; }
+.badge-photo {
+  position: absolute; left: 22px; top: 70px; width: 118px; height: 118px; border-radius: 18px;
+  background: var(--mist); border: 5px solid var(--paper); box-shadow: 0 8px 18px -10px rgb(20 22 27 / 0.45);
+  display: grid; place-items: end center; overflow: hidden;
+}
+.badge-photo > * { margin-bottom: -6px; }
+.badge-id { position: absolute; right: 22px; top: 92px; text-align: right; color: #fff; display: grid; gap: 4px; }
+.badge-id b { font: 800 11px/1 var(--font-body); letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.9; }
+.badge-id span { font: 700 15px/1 var(--font-body); }
+.badge-name {
+  position: absolute; left: 22px; top: 196px;
+  font: 800 88px/0.9 var(--font-display); letter-spacing: -0.055em;
+}
+.badge-role { position: absolute; left: 24px; top: 280px; display: grid; gap: 3px; }
+.badge-role strong { font: 700 20px/1.2 var(--font-body); }
+.badge-role span { font-size: 14px; color: var(--ink-3); }
+.badge-access {
+  position: absolute; left: 22px; right: 22px; top: 340px; padding-top: 12px;
+  border-top: 2px dashed var(--line); display: flex; align-items: center; gap: 6px;
+}
+.badge-access-label { font: 800 11px/1 var(--font-body); letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-3); margin-right: 4px; }
+.badge-chip { font: 700 12px/1 var(--font-body); padding: 6px 8px; border-radius: 6px; background: var(--mist); color: var(--ink-2); }
+.badge-stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; display: flex; border-radius: 0 0 var(--radius-l) var(--radius-l); overflow: hidden; }
+.badge-stripe i { flex: 1; }
+
+.ribbons { position: absolute; left: 38px; top: 610px; width: 224px; display: grid; gap: 3px; z-index: -1; }
+.ribbon {
+  height: 30px; display: grid; place-items: center;
+  font: 800 11.5px/1 var(--font-body); letter-spacing: 0.16em; text-transform: uppercase;
+  clip-path: polygon(0 0, 100% 0, 95% 50%, 100% 100%, 0 100%, 5% 50%);
+}
+
+/* ---- the meeting room screen */
+.stage-badge { position: relative; overflow: visible; }
+.stage-room { position: relative; }
+.room.room-compact { position: relative; left: 0; top: 0; width: 420px; padding: 18px 18px 18px; }
+.room {
+  position: absolute; left: 226px; top: 232px; width: 490px; z-index: 1;
+  background: var(--room); color: var(--room-text); border-radius: 20px;
+  padding: 18px 20px 20px 106px;
+  box-shadow: 0 40px 70px -34px rgb(20 22 27 / 0.7);
+}
+.room-head { display: flex; align-items: center; gap: 10px; }
+.room-where { font: 800 12px/1 var(--font-body); letter-spacing: 0.18em; text-transform: uppercase; color: var(--room-quiet); }
+/* stays 14px on screen whatever the stage's scale (--s is set in HeroStage.tsx) */
+.room-soon {
+  margin-left: auto; font: 800 calc(14px / var(--s, 1))/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  white-space: nowrap; background: var(--t-mail); color: var(--ink); padding: 0.5em 0.7em; border-radius: 0.5em;
+}
+.room-play {
+  width: 28px; height: 28px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--room-3); color: var(--room-text); display: grid; place-items: center;
+}
+/* the 28 px disc stays as drawn; unpainted padding makes the button 44 px on screen whatever the stage's scale
+   (--s), and the negative margin keeps the layout exactly where it was */
+.room-play {
+  --hit: max(8px, calc((44px / var(--s, 1) - 28px) / 2));
+  box-sizing: content-box; padding: var(--hit); margin: calc(var(--hit) * -1); background-clip: content-box;
+  position: relative; z-index: 1;
+}
+.room-play:focus-visible { outline-offset: calc(3px - var(--hit)); border-radius: 50%; }
+@media (hover: hover) { .room-play:hover { background: #3b404c; } }
+.room-title { margin-top: 12px; display: grid; gap: 2px; }
+.room-title strong { font: 700 25px/1.1 var(--font-display); letter-spacing: -0.02em; }
+.room-title span { font-size: 13px; color: var(--room-quiet); }
+
+.tiles { margin-top: 22px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 8px; }
+.tile {
+  position: relative; height: 84px; border-radius: 12px; background: var(--room-2);
+  display: grid; place-items: center; transition: box-shadow 0.3s var(--ease-out);
+}
+.tile.is-speaking { box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.55); }
+.tile-face {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  font: 800 15px/1 var(--font-body); margin-top: -12px;
+}
+.tile-name { position: absolute; left: 9px; bottom: 7px; font-size: 12px; font-weight: 600; color: var(--room-text); }
+.bars { position: absolute; right: 9px; bottom: 9px; display: flex; align-items: flex-end; gap: 2px; height: 16px; }
+.bars i { display: block; width: 3px; height: 4px; border-radius: 2px; }
+.tile-more span { font: 700 18px/1 var(--font-body); color: var(--room-quiet); }
+
+.tile-max { overflow: visible; z-index: 2; }
+.tile-max.is-called { box-shadow: inset 0 0 0 3px var(--orange), 0 0 0 4px rgb(247 99 12 / 0.18); }
+.tile-max-char { margin-top: -10px; }
+.tile-edge {
+  position: absolute; left: 50%; top: -9px; transform: translateX(-50%); white-space: nowrap;
+  font: 800 10.5px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--orange); color: var(--ink); padding: 5px 8px; border-radius: 999px;
+}
+
+.caption {
+  margin-top: 12px; min-height: 58px; padding: 11px 14px; border-radius: 12px; background: var(--room-2);
+  font-size: 15px; line-height: 1.4; display: flex; align-items: center;
+}
+.caption b { color: var(--room-quiet); margin-right: 4px; }
+.caption b.is-max { color: var(--orange); }
+
+.chat-slot { margin-top: 10px; height: 116px; position: relative; }
+.chat-empty {
+  position: absolute; inset: 0; border: 2px dashed var(--room-3); border-radius: 12px;
+  display: grid; place-items: center; text-align: center; padding: 0 30px;
+  font-size: 14px; color: var(--room-quiet);
+}
+.answer {
+  position: absolute; inset: 0; background: var(--paper); color: var(--ink); border-radius: 12px;
+  padding: 12px 14px; display: grid; align-content: start; gap: 6px;
+}
+.answer-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
+.answer p { font-size: 15px; line-height: 1.4; }
+.answer-sources { display: flex; gap: 6px; flex-wrap: wrap; }
+.answer-sources span {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600;
+  background: var(--mist); border-radius: 6px; padding: 4px 8px 4px 4px;
+}
+.answer-sources i {
+  font-style: normal; width: 18px; height: 18px; border-radius: 4px; display: grid; place-items: center;
+  background: var(--t-answers); color: #fff; font-size: 11px; font-weight: 800;
+}
+
+/* ---- agenda strip: where the page continues */
+.agenda { max-width: 1440px; margin: 0 auto; }
+.agenda ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); border-top: 2px solid var(--ink); }
+.agenda li { padding: 18px 22px 22px; display: grid; gap: 8px; align-content: start; border-right: 2px solid var(--ink); }
+.agenda li:last-child { border-right: 0; }
+.agenda time { font: 800 13px/1 var(--font-body); letter-spacing: 0.14em; }
+.agenda strong { font: 700 24px/1.1 var(--font-display); letter-spacing: -0.02em; }
+.agenda .soon { font: 800 10.5px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; background: var(--t-mail); color: var(--ink); padding: 4px 6px; border-radius: 5px; margin-left: 6px; vertical-align: 3px; }
+.slot-meetings { background: var(--t-meetings); color: var(--ink); }
+.slot-room { background: var(--paper); }
+.slot-room time { color: var(--orange-deep); }
+.slot-answers { background: var(--t-answers); color: #fff; }
+.slot-mail { background: var(--t-mail); color: var(--ink); }
+.slot-follow { background: var(--t-follow); color: var(--ink); }
+
+/* ---- the clickable day agenda right under the hero (component styles: day-agenda.css) */
+.day { max-width: 1440px; margin: 0 auto; padding: 8px 64px 128px; }
+@media (max-width: 960px) { .day { padding: 8px 16px 88px; } }
+
+/* ---- smaller screens: stage goes under the copy and scales down */
+@media (max-width: 1180px) {
+  .hero { min-height: 0; padding: 0 28px 40px; }
+  .site-top { padding: 20px 28px; }
+  .top-links { display: none; }
+  .hero-copy { padding-top: 56px; max-width: 680px; }
+  .stage-wrap { position: relative; right: auto; width: 100%; max-width: 720px; margin: 8px auto 0; }
+  .agenda ol { grid-template-columns: repeat(2, 1fr); }
+  .agenda li { border-bottom: 2px solid var(--ink); }
+}
+/* tablets: the stage sits right above the day agenda, so give the badge and screen room to breathe */
+@media (min-width: 561px) and (max-width: 1180px) {
+  .hero { padding-bottom: 96px; }
+}
+/* touch sizes: the colour chips are full 44 px tap targets (same colours and type) */
+@media (max-width: 1023px) {
+  .track { display: inline-flex; align-items: center; min-height: 44px; }
+}
+/* phones (agreed 14 Dec 2026, research/26-hero-phone-options.md, option A). Everything here is phones only; wider
+   screens are untouched. Max's small badge (HeroPhoneBadge.tsx) hangs from the top bar in the top-right corner, in
+   front of the headline (HeroStage leaves its big badge out here). Order: headline, text, buttons, meeting scene, watch
+   link, chips as one swipe row; Get Max and the badge land inside the first screen. */
+@media (max-width: 560px) {
+  .hero { display: flex; flex-direction: column; padding-top: 32px; overflow-x: clip; }
+  .hero-copy { display: contents; }   /* its children and the stage share one column, so the scene can follow the buttons */
+  .hero h1 { order: 1; }
+  .hero-sub { order: 2; margin-top: 24px; font-size: 18px; }
+  .hero-sub-wide { display: none; }
+  .hero-sub-phone { display: block; }
+  /* the badge's lower edge reaches the first lines of this text: they wrap short of it instead of hiding under it */
+  .hero-sub-phone::before { content: ""; float: right; width: 112px; height: 54px; margin-left: 6px; }
+  .hero-actions { order: 3; margin-top: 28px; }
+  .hero-actions .btn { width: 100%; justify-content: center; }
+  .stage-wrap { order: 4; margin-top: 20px; }
+  .hero-watch { order: 5; }
+  .tracks { order: 6; }
+  .agenda ol { grid-template-columns: 1fr; }
+  .agenda li { border-right: 0; }
+
+  /* "AI teammate" in the text: bold ink on a soft yellow marker stroke (ink on yellow about 12:1) */
+  .hero-mark {
+    font-weight: 750; color: var(--ink); padding: 0 0.12em; margin: 0 -0.04em; border-radius: 0.2em;
+    background: linear-gradient(transparent 52%, color-mix(in srgb, var(--t-mail) 70%, transparent) 52%, color-mix(in srgb, var(--t-mail) 70%, transparent) 92%, transparent 92%);
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }
+
+  /* the six chips: one swipe row to the screen edges, smaller pills (32 px) with a 44 px tap area, fading out on the
+     right so it reads as "more this way" */
+  .tracks {
+    margin: 16px -28px 0; padding: 6px 28px; gap: 6px; flex-wrap: nowrap;
+    overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: 28px;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 56px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 56px), transparent 100%);
+  }
+  .tracks::-webkit-scrollbar { display: none; }
+  .tracks li { flex: none; scroll-snap-align: start; }
+  .tracks li:last-child { padding-right: 28px; }   /* the last chip can scroll fully out of the fade */
+  .track { position: relative; min-height: 32px; padding: 0 11px; font-size: 12px; white-space: nowrap; }
+  .track::after { content: ""; position: absolute; inset: -6px 0; }   /* 44 px tap area */
+
+  /* ---- phone badge (HeroPhoneBadge.tsx): card 118 x 182 on a 78 px lanyard */
+  .pb {
+    position: absolute; z-index: 3; top: 0; right: 18px; display: block; padding: 0; border: 0; background: none;
+    width: 118px; height: calc(78px + 182px); cursor: pointer;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  .pb:focus-visible { outline: none; }
+  .pb:focus-visible .pb-card { outline: 3px solid var(--t-answers); outline-offset: 3px; }
+  .pb-drop, .pb-lift, .pb-sway { position: absolute; inset: 0; display: block; transform-origin: 59px 0; }
+  .pb-lift { transition: opacity 0.3s ease; }
+  .pb-lift.is-faded { opacity: 0.15; }   /* reduced motion: tap fades the card instead of lifting it */
+  .pb-straps { position: absolute; left: 0; top: 0; overflow: visible; }
+  .pb-print { font: 800 6.5px var(--font-body); letter-spacing: 0.2em; fill: rgb(255 255 255 / 0.88); }
+  .pb-card {
+    position: absolute; left: 0; top: 78px; width: 118px; height: 182px; display: block; overflow: hidden;
+    background: var(--paper); border-radius: 15px; border: 1px solid var(--line); color: var(--ink); text-align: center;
+    /* hanging in front of the page: a soft, wide shadow falls on the words behind */
+    box-shadow: 0 30px 44px -20px rgb(20 22 27 / 0.42), 0 10px 18px -10px rgb(20 22 27 / 0.22), 0 2px 4px rgb(20 22 27 / 0.06);
+  }
+  .pb-slot {
+    position: absolute; z-index: 2; left: 50%; top: 7px; width: 26px; height: 6px; margin-left: -13px;
+    border-radius: 3px; background: #c24d09; box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  }
+  .pb-head {
+    display: block; height: 52px; padding-top: 20px; background: var(--orange); color: #fff;
+    font: 800 12px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+  }
+  .pb-photo {
+    position: absolute; left: 50%; top: 36px; width: 70px; height: 70px; margin-left: -35px; border-radius: 13px;
+    background: var(--mist); border: 3px solid var(--paper); box-shadow: 0 6px 14px -8px rgb(20 22 27 / 0.45);
+    display: grid; place-items: end center; overflow: hidden;
+  }
+  .pb-photo > * { margin-bottom: -5px; }
+  .pb-name, .pb-role, .pb-where { position: absolute; left: 0; right: 0; display: block; white-space: nowrap; }
+  .pb-name { top: 106px; font: 800 30px/1 var(--font-display); letter-spacing: -0.05em; }
+  .pb-role { top: 137px; font: 700 14px/1.15 var(--font-body); }
+  .pb-where { top: 155px; font: 500 13px/1.15 var(--font-body); color: var(--ink-3); }
+  .pb-stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; display: flex; }
+  .pb-stripe i { flex: 1; }
+}
+/* narrow phones (e.g. 360 px): the badge at 86 %, with 14 px lines, so every badge line stays 12 px or more on screen */
+@media (max-width: 374px) {
+  .pb { right: 10px; transform: scale(0.86); transform-origin: top right; }
+  .pb-where, .pb-head { font-size: 14px; }
+  .hero-sub-phone::before { width: 86px; height: 24px; }
+}

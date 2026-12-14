@@ -1,0 +1,49 @@
+---
+import "@fontsource-variable/bricolage-grotesque/standard.css";
+import "@fontsource-variable/hanken-grotesk";
+import "../styles/global.css";
+import "../styles/kit.css";
+import TopBar from "../components/kit/TopBar.tsx";
+import BackToTop from "../components/kit/BackToTop.tsx";
+import videos from "../data/videos.json";
+
+interface Props {
+  title: string;
+  description: string;
+  /** true on the home page: top-bar links jump within the page; elsewhere they go back to the home page. */
+  home?: boolean;
+}
+const { title, description, home = false } = Astro.props;
+const pre = home ? "" : "/";
+const links = [
+  { label: "In meetings", href: `${pre}#meetings` },
+  { label: "In chat", href: `${pre}#chat` },
+  { label: "What Max can do", href: "/capabilities" },
+];
+// The line under "Watch Max" in the phone menu, from the rendered clips (built in here, so the JSON stays out of the island).
+const clips = videos.clips;
+const mins = Math.max(1, Math.round(clips.reduce((s, c) => s + c.seconds, 0) / 60));
+const watchMeta = clips.length ? `${clips.length} clips · about ${mins} min` : undefined;
+---
+<!doctype html>
+<html lang="en" id="top">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f7630c" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{title}</title>
+    {/* Vercel Web Analytics (decided 14 Dec 2026): cookieless page counts, no banner; only on the built site. */}
+    {import.meta.env.PROD && <script is:inline defer src="/_vercel/insights/script.js"></script>}
+  </head>
+  <body>
+    <a class="kit-skip" href="#main">Skip to content</a>
+    <TopBar client:idle links={links} ctaHref={`${pre}#get-max`} watchMeta={watchMeta} />
+    <main id="main" tabindex="-1">
+      <slot />
+    </main>
+    <slot name="after" />
+    <BackToTop client:idle />
+  </body>
+</html>

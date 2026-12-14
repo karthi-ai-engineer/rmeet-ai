@@ -1,0 +1,17 @@
+/* E3 only. Prefix: e3- (the cards' and the inbox's own styles live in studio/ui/e3-email.css and e3-inbox.css). */
+
+/* the floating card's box: the approval-card kit's card, drawn by the clip (its height changes between views) */
+.e3-float { overflow: hidden; }
+
+/* Prince's mail app: white, no composer; the reading pane right of the list */
+.e3-mail .st-feed { background: #fff; }
+.e3-mail .st-compose { display: none; }
+.e3-pane { position: absolute; top: 0; bottom: 0; background: #fff; overflow: hidden; }
+
+/* whose inbox: a name tag above the window (an annotation outside the app, as E4), ink on the mail track */
+.e3-who { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0;
+  color: var(--ink); font: 700 16px/1 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.e3-who .cb-av { box-shadow: 0 0 0 2px #fff; }
+
+/* the corner chip (today), right of the logo */
+.e3-when { left: 108px; top: 21px; }

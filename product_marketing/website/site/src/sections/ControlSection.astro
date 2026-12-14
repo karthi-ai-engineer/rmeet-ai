@@ -1,0 +1,66 @@
+---
+// "You stay in control" (#trust): Max's house rules on an ink board, next to an approval card the visitor can use.
+// Every rule is a built, tested behaviour (research/01: "You stay in control", "Memory you control", "Keeps work moving").
+import ControlScene from "../components/ControlScene.tsx";
+import WatchLink from "../components/kit/WatchLink.astro";
+import "../styles/control-section.css";
+
+const rules = [
+  {
+    title: "Asks before anything leaves the chat",
+    text: "Emails, meetings and plans wait on an approval card. It shows exactly what will happen, the first click wins, and it expires after 24 hours.",
+  },
+  {
+    title: "Answers only from what everyone here may see",
+    text: "In a shared chat, Max leaves out anything one person in it could not open. That holds for people who joined late, too.",
+  },
+  {
+    title: "Stop works at any moment",
+    text: "A running task shows its live steps and a Stop button. A big task asks “Continue?” instead of stopping silently.",
+  },
+  {
+    title: "Nudges stay private",
+    text: "A kind reminder about a late task goes only to the person it is for. “Stop these” ends them.",
+  },
+  {
+    title: "You see what Max knows about you",
+    text: "Ask “What do you know about me?”, then correct or delete it. A deleted message is gone from Max everywhere.",
+  },
+  {
+    title: "Every limit is a setting",
+    text: "The team lead sets approvers, working hours, message limits and a daily cost cap. Every run is logged.",
+  },
+];
+---
+<section id="trust" class="trust" aria-labelledby="trust-title">
+  <div class="trust-inner">
+    <div class="trust-head">
+      <h2 id="trust-title">You stay in <span class="accent">control.</span></h2>
+      <div class="trust-intro">
+        <p>
+          Max reads and answers on its own. Anything that leaves the conversation, or can’t be undone, waits for a
+          person to approve it.
+        </p>
+        <WatchLink to="C2" label="Watch who sees what" track="control" />
+      </div>
+    </div>
+
+    <div class="trust-board">
+      <div class="trust-rules-wrap">
+        <h3 class="trust-board-title">Max’s house rules</h3>
+        <ol class="trust-rules">
+          {rules.map((r, i) => (
+            <li>
+              <span class="trust-num" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+              <strong>{r.title}</strong>
+              <span class="trust-text">{r.text}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div class="trust-try">
+        <ControlScene client:visible />
+      </div>
+    </div>
+  </div>
+</section>

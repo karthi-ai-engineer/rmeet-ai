@@ -1,0 +1,71 @@
+---
+// FAQ (#faq): plain <details name="faq">, one answer open at a time, no script. Uses the kit FAQ styles (kit.css).
+// Compact (Karthi, 11 Dec 2026: "too big"): last section before the footer, a one-line heading, the questions in two
+// columns, all closed until clicked. faq.css. Answers only from PRODUCT.md and research/01; undecided things say so.
+import "../styles/faq.css";
+
+const faq = [
+  {
+    q: "What is Max?",
+    a: "An AI teammate inside Microsoft Teams. Max answers from your team’s own chats and files with sources, remembers decisions, keeps plans and promises moving, and writes emails and books meetings in your name after you approve. One Max works for the whole channel.",
+  },
+  {
+    q: "Does Max work in our Teams?",
+    a: "Max is built on Microsoft’s real Teams contracts and works in channels, group chats, 1:1 chats and meetings. Today it runs and is tested in a simulated Teams; installing in a real company’s Teams comes next. That includes meetings.",
+  },
+  {
+    q: "What can Max see?",
+    a: "Only what your team already posts and shares in the places where Max is added: messages, and files such as Word, PDF, Excel, PowerPoint and scans. In a shared chat Max answers only from what everyone in it may open, so private messages never leak into a shared answer. When he is not sure, he says so.",
+  },
+  {
+    q: "Does Max send anything without asking?",
+    a: "No. Max reads and answers on his own, but anything that leaves the conversation, like an email in your name or a meeting booking, waits for your Approve, Edit or Deny. Emails stay inside the company. You can stop any task, and every run is logged.",
+  },
+  {
+    q: "What about meetings?",
+    a: "Call Max by name in a Teams meeting: he answers out loud in two sentences, puts the full answer with sources in the meeting chat, and keeps what the team decided. Only text is kept, never the audio.",
+  },
+  {
+    q: "Which AI model does Max use?",
+    a: "The AI model can be swapped without changing how Max works, so you are not tied to one provider. Cost per question depends on the model; a daily cost cap and a usage dashboard keep it visible, and every limit is a setting.",
+  },
+  {
+    q: "What does IT need to do?",
+    a: "Add Max to Teams once, for the whole company. After that, a team lead sets Max up in six short screens: where Max works, who approves, working hours and limits. Every change is logged.",
+  },
+  {
+    q: "Is our data kept?",
+    a: "Max keeps work memory only: facts and decisions, each with its date and source. Anyone can ask “What do you know about me?” and correct or delete it. A deleted message is gone from Max everywhere, and people who leave are forgotten after 30 days. Where Max is hosted is not decided yet; ask us.",
+  },
+  {
+    q: "How do we get Max, and what does it cost?",
+    a: "Leave your details under Get Max and we will be in touch. Pricing is not decided yet. There is no AI licence per person: one Max works for everyone in the channel.",
+  },
+];
+---
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="faq-inner">
+    <div class="faq-head">
+      <h2 id="faq-title">Questions, <span class="accent">answered.</span></h2>
+      <p>Something missing? <a href="#get-max">Ask us directly.</a></p>
+    </div>
+
+    <div class="faq-cols">
+      {[faq.slice(0, 5), faq.slice(5)].map((col) => (
+        <div class="kit-faq faq-list">
+          {col.map((item) => (
+            <details name="faq" class="kit-faq-item">
+              <summary>
+                <h3>{item.q}</h3>
+                <span class="kit-faq-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14" /><path class="kit-faq-v" d="M12 5v14" /></svg>
+                </span>
+              </summary>
+              <div class="kit-faq-body"><p>{item.a}</p></div>
+            </details>
+          ))}
+        </div>
+      ))}
+    </div>
+  </div>
+</section>

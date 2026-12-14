@@ -1,0 +1,150 @@
+/* Home: "Everything Max can do, in seven colours" (#families). A board of full-colour track tiles. */
+
+.fam { background: var(--paper); scroll-margin-top: 80px; }
+.fam-inner { max-width: 1440px; margin: 0 auto; padding: 136px 64px 132px; }
+
+.fam-head {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px 64px; align-items: end;
+}
+.fam-head h2 {
+  font: 800 var(--h2)/0.96 var(--font-display); letter-spacing: -0.04em; text-wrap: balance;
+}
+.fam-seven { color: var(--orange); } /* white ground, same accent as the hero */
+.fam-head p { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 30em; text-wrap: pretty; }
+
+/* ---- the board: tiles of different sizes, read in track order A → G */
+.fam-board {
+  list-style: none; margin: 64px 0 0; padding: 0;
+  display: grid; gap: 16px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-areas:
+    "a a a a b b b b b c c c"
+    "d d d d b b b b b e e e"
+    "f f f f f f f g g g g g";
+}
+.fam-board > :nth-child(1) { grid-area: a; }
+.fam-board > :nth-child(2) { grid-area: b; }
+.fam-board > :nth-child(3) { grid-area: c; }
+.fam-board > :nth-child(4) { grid-area: d; }
+.fam-board > :nth-child(5) { grid-area: e; }
+.fam-board > :nth-child(6) { grid-area: f; }
+.fam-board > :nth-child(7) { grid-area: g; }
+
+/* the tiles are as tall as their content; the answers tile spans two rows */
+.fam-tile {
+  --fg: #fff; --soft: #fff; --chip-bg: #fff; --chip-fg: var(--ink); --letter: rgb(255 255 255 / 0.16);
+  position: relative; overflow: hidden; isolation: isolate;
+  display: flex; flex-direction: column; gap: 18px;
+  min-height: 250px; padding: 28px 30px 26px;
+  border-radius: var(--radius-l); color: var(--fg);
+  transition: transform 0.3s var(--ease-out), box-shadow 0.3s var(--ease-out),
+    opacity 0.52s var(--ease-out), translate 0.52s var(--ease-out);
+}
+.fam-meetings { background: var(--t-meetings); --fg: var(--ink); --soft: var(--ink); --chip-bg: var(--ink); --chip-fg: #fff; --letter: rgb(20 22 27 / 0.12); }
+.fam-answers { background: var(--t-answers); }
+.fam-memory { background: var(--t-memory); }
+.fam-follow { background: var(--t-follow); --fg: var(--ink); --soft: var(--ink); --letter: rgb(20 22 27 / 0.12); }
+.fam-mail { background: var(--t-mail); --fg: var(--ink); --soft: rgb(20 22 27 / 0.78); --letter: rgb(20 22 27 / 0.1); }
+.fam-control { background: var(--t-control); --soft: rgb(255 255 255 / 0.8); --letter: rgb(255 255 255 / 0.12); }
+.fam-leads { background: var(--t-leads); }
+
+/* the big track letter, like a room sign; decoration only */
+.fam-letter {
+  position: absolute; z-index: -1; right: 18px; bottom: -14px;
+  font: 800 96px/1 var(--font-display); letter-spacing: -0.04em; color: var(--letter);
+  pointer-events: none; user-select: none;
+}
+
+.fam-tile h3 { font: 800 clamp(28px, 2.5vw, 38px)/1.02 var(--font-display); letter-spacing: -0.03em; max-width: 12em; text-wrap: balance; }
+.fam-answers h3 { font-size: clamp(34px, 3.4vw, 52px); }
+.fam-tile h3 a { color: inherit; text-decoration: none; }
+.fam-tile h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: 1; }
+.fam-tile h3 a:focus-visible { outline: none; }
+.fam-tile:has(h3 a:focus-visible) { outline: 3px solid var(--ink); outline-offset: 4px; }
+
+.fam-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 17px; font-weight: 600; line-height: 1.35; color: var(--soft); }
+.fam-items.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 24px; }
+.fam-items li { display: flex; gap: 10px; align-items: baseline; }
+.fam-items li::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; transform: translateY(-3px); }
+
+.fam-foot { margin-top: auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fam-watch { margin-left: 4px; }   /* "Watch it" sits right after "Track X", clear of the big track letter */
+.fam-count { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 700; color: var(--soft); }
+.fam-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: 800 12.5px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 7px 10px; border-radius: 999px; background: var(--chip-bg); color: var(--chip-fg);
+}
+.fam-chip svg { color: var(--t-follow); }
+.fam-follow .fam-chip svg { color: var(--ink); }
+.fam-arrow { transition: transform 0.3s var(--ease-out); }
+
+@media (hover: hover) {
+  .fam-tile:hover { transform: translateY(-6px); box-shadow: var(--shadow-lift); }
+  .fam-tile:hover .fam-arrow { transform: translateX(4px); }
+}
+.fam-tile:active { transform: translateY(-2px) scale(0.995); }
+
+/* ---- Answers tile: a tiny answer with its source */
+.fam-answer {
+  display: grid; gap: 12px; max-width: 480px;
+  padding: 18px 20px; border-radius: var(--radius-m); background: var(--paper); color: var(--ink);
+  box-shadow: 0 18px 30px -20px rgb(10 20 70 / 0.7);
+}
+.fam-q { font-size: 15.5px; color: var(--ink-2); }
+.fam-q b { color: var(--ink); margin-right: 6px; }
+.fam-a { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; }
+.fam-a p { font-size: 18px; font-weight: 600; line-height: 1.35; }
+.fam-ref {
+  display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 6px;
+  font: 800 11.5px/1 var(--font-body); background: var(--t-answers); color: #fff; vertical-align: 2px;
+}
+.fam-srcs { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.fam-src {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px 5px 5px; border-radius: 999px; background: #e8edfd; color: #1f3fb0;
+  font-size: 13.5px; font-weight: 700;
+}
+
+/* ---- call to action */
+.fam-cta { margin-top: 48px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.fam-cta .btn svg { transition: transform 0.2s var(--ease-out); }
+.fam-cta .btn:hover svg { transform: translateX(3px); }
+.fam-cta p { font-size: 16px; font-weight: 600; color: var(--ink-3); }
+
+/* ---- signature motion: tiles rise in a stagger the first time the board is in view (set up by the inline script) */
+.fam-board.is-armed .fam-tile { opacity: 0; translate: 0 44px; }
+.fam-board.is-armed.is-in .fam-tile { opacity: 1; translate: 0 0; transition-delay: 0s, 0s, calc(var(--i) * 70ms), calc(var(--i) * 70ms); }
+@media (prefers-reduced-motion: reduce) {
+  .fam-board.is-armed .fam-tile { opacity: 1; translate: none; }
+  .fam-tile:hover, .fam-tile:active { transform: none; }
+}
+
+/* ---- smaller screens */
+@media (max-width: 1180px) {
+  .fam-board {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-areas:
+      "a a a b b b"
+      "c c c b b b"
+      "d d d e e e"
+      "f f f g g g";
+  }
+}
+@media (max-width: 960px) {
+  .fam-inner { padding: 96px 28px; }
+  .fam-head { grid-template-columns: 1fr; }
+  .fam-head p { font-size: 18px; }
+  .fam-board { margin-top: 44px; }
+}
+@media (max-width: 680px) {
+  .fam-board { grid-template-columns: 1fr; grid-template-areas: none; gap: 12px; }
+  .fam-board > :nth-child(n) { grid-area: auto; }
+  .fam-tile { min-height: 0; padding: 24px 22px 22px; }
+  .fam-tile h3 { font-size: 30px; }
+  .fam-answers h3 { font-size: 36px; }
+  .fam-items { font-size: 16px; }
+  .fam-items.is-two { grid-template-columns: 1fr; }
+  .fam-cta { flex-direction: column; align-items: stretch; text-align: center; }
+  .fam-cta .btn { justify-content: center; }
+}

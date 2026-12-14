@@ -1,0 +1,9 @@
+/* C2 only (scoped to .c2). The split windows have no rail (win.rail = 0); the dark-track look (pill, window edge,
+   no shadows) is shared: studio.css "dark tracks". */
+
+/* who owns each chat: a name tag above the window (an annotation outside the app) */
+.c2-who { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; height: 30px; margin: 0;
+  color: #fff; font: 700 16px/1 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; }
+
+/* the popover's place chip lights up while the caption names it (--c2-hl 0..1, set from t) */
+.c2-pop .st-pop-foot .st-chip:first-child { box-shadow: inset 0 0 0 999px rgb(47 91 234 / calc(0.16 * var(--c2-hl, 0))); }

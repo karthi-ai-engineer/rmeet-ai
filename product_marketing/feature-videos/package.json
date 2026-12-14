@@ -1,0 +1,26 @@
+{
+  "name": "max-feature-videos",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Max feature clips: a player where every frame is a pure function of time t, rendered frame by frame to MP4 / WebM / GIF",
+  "scripts": {
+    "dev": "astro dev --port 4600",
+    "build": "astro build",
+    "preview": "astro preview --port 4600"
+  },
+  "dependencies": {
+    "@astrojs/react": "7.1.9",
+    "@fontsource-variable/bricolage-grotesque": "5.3.1",
+    "@fontsource-variable/hanken-grotesk": "5.3.1",
+    "astro": "7.4.14",
+    "motion": "15.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

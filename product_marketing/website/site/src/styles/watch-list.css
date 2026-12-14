@@ -1,0 +1,185 @@
+/* /watch playlist (prefix wl-): the player with the playlist beside it. The player itself lives in watch.css. */
+
+.wl {
+  max-width: 1440px; margin: 0 auto; padding: 0 64px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 32px; align-items: stretch;
+}
+.wl-stage { min-width: 0; }
+
+/* ---------------------------------------------------------------- the playlist box */
+.wl-list { position: relative; min-width: 0; min-height: 0; }
+.wl-list-inner {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  border-radius: 18px; background: var(--paper); overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), 0 24px 48px -36px rgb(20 22 27 / 0.35);
+  timeline-scope: --wl-scroll;
+}
+.wl-list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px 18px; }
+.wl-list-head h2 { font: 800 18px/1.2 var(--font-display); letter-spacing: -0.015em; display: flex; align-items: baseline; gap: 8px; }
+.wl-count { font: 500 13.5px/1 var(--font-body); color: var(--ink-3); letter-spacing: 0; }
+
+/* Autoplay switch */
+.wl-auto {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 2px 0 8px; border: 0;
+  border-radius: 999px; background: none; cursor: pointer; color: var(--ink-2); font: 600 14px/1 var(--font-body);
+}
+.wl-auto-track {
+  position: relative; width: 36px; height: 20px; border-radius: 999px; background: var(--line);
+  transition: background-color var(--wt-short) var(--wt-ease-std);
+}
+.wl-auto[aria-checked="true"] .wl-auto-track { background: var(--ink); }
+.wl-auto-thumb {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgb(20 22 27 / 0.3);
+}
+.wl-auto:focus-visible { outline-offset: 2px; border-radius: 999px; }
+
+/* topic chips */
+.wl-jump { padding: 0 14px 12px; border-bottom: 1px solid var(--line); }
+.wl-jump-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.wl-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 11px 0 9px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); cursor: pointer;
+  font: 600 13px/1 var(--font-body); white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: color var(--wt-short) var(--wt-ease-std), background-color var(--wt-fast) var(--wt-ease-std);
+}
+.wl-chip i { position: relative; z-index: 1; width: 8px; height: 8px; border-radius: 3px; background: var(--tone); flex: none; }
+.wl-chip-text { position: relative; z-index: 1; }
+.wl-chip-pill { position: absolute; inset: 0; border-radius: 999px; background: var(--ink); z-index: 0; }
+.wl-chip[data-on="true"] { color: #fff; }
+.wl-chip[data-on="true"] i { box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.9); }
+@media (hover: hover) and (pointer: fine) { .wl-chip[data-on="false"]:hover { background: var(--mist); color: var(--ink); } }
+.wl-chip:active { transform: scale(0.97); }
+.wl-chip:focus-visible { outline-offset: 2px; border-radius: 999px; }
+
+/* the scroll box */
+.wl-scroll {
+  position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+  scroll-timeline: --wl-scroll y;
+}
+.wl-scroll::-webkit-scrollbar { width: 10px; }
+.wl-scroll::-webkit-scrollbar-track { background: transparent; }
+.wl-scroll::-webkit-scrollbar-thumb { background: var(--line); border: 3px solid var(--paper); }
+/* a soft fade at the bottom edge that leaves once the end is reached (scroll-driven where supported) */
+.wl-list-inner::after {
+  content: ""; position: absolute; left: 0; right: 10px; bottom: 0; height: 36px; pointer-events: none; z-index: 3;
+  background: linear-gradient(to top, var(--paper), rgb(255 255 255 / 0));
+}
+@supports (animation-timeline: scroll()) {
+  .wl-list-inner::after { animation: wl-edge linear both; animation-timeline: --wl-scroll; }
+}
+@keyframes wl-edge { 0%, 92% { opacity: 1; } 100% { opacity: 0; } }
+
+/* groups */
+.wl-group-head {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 9px; padding: 11px 16px 8px 18px;
+  background: rgb(255 255 255 / 0.94); -webkit-backdrop-filter: saturate(1.4) blur(8px); backdrop-filter: saturate(1.4) blur(8px);
+  font: 700 14px/1.2 var(--font-body); color: var(--ink);
+}
+.wl-group-head i { width: 10px; height: 10px; border-radius: 3px; background: var(--tone); flex: none; }
+.wl-group-count { margin-left: auto; font: 500 13px/1 var(--font-body); color: var(--ink-3); }
+.wl-rows { list-style: none; margin: 0; padding: 0 0 6px; }
+
+/* rows */
+.wl-row {
+  position: relative; display: grid; grid-template-columns: 20px 112px minmax(0, 1fr); gap: 12px; align-items: center;
+  width: 100%; min-height: 64px; padding: 7px 14px 7px 12px; margin: 0; border: 0; background: transparent;
+  color: var(--ink); text-align: left; cursor: pointer; font: inherit;
+  transition: background-color var(--wt-fast) var(--wt-ease-std), transform var(--wt-fast) var(--wt-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .wl-row:hover::before { opacity: 1; }
+  .wl-row:hover .wl-thumb img { transform: scale(1.04); }
+}
+.wl-row:active { transform: scale(0.985); }
+/* hover tint, same rounded inset shape as the active-row indicator */
+.wl-row::before {
+  content: ""; position: absolute; inset: 2px 6px; border-radius: 12px; background: var(--mist);
+  opacity: 0; transition: opacity var(--wt-fast) var(--wt-ease-std); pointer-events: none;
+}
+.wl-row:focus-visible { outline-offset: -3px; border-radius: 10px; }
+.wl-row > :not(.wl-now) { position: relative; z-index: 1; }
+.wl-row[data-active="true"]::before { display: none; }
+
+/* the active-row indicator: one rounded tint in the track colour that slides between rows */
+.wl-now {
+  position: absolute; inset: 2px 6px; z-index: 0; pointer-events: none; border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+
+.wl-num { display: grid; place-items: center; font: 600 13px/1 var(--font-body); color: var(--ink-3); }
+.wl-thumb {
+  display: block; width: 112px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--tone);
+  box-shadow: 0 0 0 1px rgb(20 22 27 / 0.06);
+}
+.wl-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform var(--wt-base) var(--wt-ease-out); }
+.wl-time {
+  position: absolute; right: 4px; bottom: 4px; padding: 3px 5px; border-radius: 5px;
+  background: rgb(20 22 27 / 0.82); color: #fff; font: 700 11px/1 var(--font-body);
+}
+.wl-text { display: grid; gap: 2px; min-width: 0; }
+.wl-row-title {
+  font: 600 15px/1.3 var(--font-body); text-wrap: pretty;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.wl-row[data-active="true"] .wl-row-title { font-weight: 700; }
+.wl-row-desc {
+  font: 360 14px/1.4 var(--font-body); color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* now playing: three bars while playing, frozen when paused; a still triangle under reduced motion */
+.wl-np { display: grid; place-items: center; width: 16px; height: 16px; color: var(--ink); }
+.wl-eq { display: flex; align-items: flex-end; gap: 2px; height: 12px; }
+.wl-eq i {
+  width: 3px; height: 12px; border-radius: 1px; background: var(--ink); transform-origin: bottom; transform: scaleY(0.35);
+  animation: wl-eq 1.1s cubic-bezier(0.37, 0, 0.63, 1) infinite; animation-play-state: paused;
+}
+.wl-eq i:nth-child(2) { animation-delay: -0.16s; }
+.wl-eq i:nth-child(3) { animation-delay: -0.32s; }
+.wl-np[data-playing="true"] .wl-eq i { animation-play-state: running; }
+@keyframes wl-eq { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+.wl-np-still { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .wl-eq { display: none; }
+  .wl-np-still { display: grid; }
+}
+
+/* ---------------------------------------------------------------- small laptops and tablets: a narrower list */
+@media (max-width: 1100px) {
+  .wl { grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; padding: 0 40px; }
+  .wl-list { min-height: 440px; }
+  .wl-row { grid-template-columns: 18px 96px minmax(0, 1fr); gap: 10px; padding-right: 10px; }
+  .wl-thumb { width: 96px; }
+  .wl-row-title { font-size: 14.5px; }
+}
+
+/* ---------------------------------------------------------------- phones: the list in the page flow */
+@media (max-width: 900px) {
+  .wl { grid-template-columns: minmax(0, 1fr); padding: 0 16px; gap: 28px; }
+  .wl-list { height: auto; min-height: 0; }
+  .wl-list-inner { position: static; border-radius: 0; overflow: visible; box-shadow: none; background: none; }
+  .wl-list-inner::after { display: none; }
+  .wl-list-head { padding: 0 0 10px; }
+  .wl-list-head h2 { font-size: 22px; }
+  .wl-jump { padding: 0 0 12px; margin: 0 -16px; border-bottom: 0; }
+  .wl-jump-row {
+    flex-wrap: nowrap; overflow-x: auto; padding: 2px 16px; scrollbar-width: none; scroll-padding-inline: 16px;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 24px), transparent);
+  }
+  .wl-jump-row::-webkit-scrollbar { display: none; }
+  .wl-chip { min-height: 44px; padding: 0 14px 0 12px; font-size: 14px; }
+  .wl-scroll { overflow: visible; flex: none; scrollbar-gutter: auto; }
+  /* sticky under the site's top bar while it shows; at the very top once it slides away */
+  .wl-group-head { top: 0; padding: 12px 4px 8px; margin: 0 -4px; }
+  body:has(.kit-top[data-shown="true"]) .wl-group-head { top: var(--wl-sticky-top, 65px); }
+  .wl-row { grid-template-columns: 18px 104px minmax(0, 1fr); gap: 10px; padding: 8px 6px 8px 4px; min-height: 72px; border-radius: 10px; }
+  .wl-now, .wl-row::before { inset: 0 -6px; border-radius: 12px; }
+  .wl-thumb { width: 104px; }
+  .wl-row-desc { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+}

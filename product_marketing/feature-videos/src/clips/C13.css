@@ -1,0 +1,13 @@
+/* C13 only. Prefix: c13-  (the parts' own styles are in studio/ui/c13-parts.css)
+   The three screens (chat, the opened deck, Max app › Knowledge) fade through on one window shell, so the Teams
+   windows' own shadows are off (as L2); the deck and the Max app have no composer. */
+.c13-shell { position: absolute; border-radius: 20px; background: #fff; }
+.c13-ns .st-win-shadow { display: none; }
+.c13-nocomp .st-compose { display: none; }
+
+/* Max's message bubble in a 1:1 chat (white, as C14 draws it); the answer content sits inside */
+.c13-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+
+/* a rail slot drawn over the window's own rail (look D .cb-rail-i) */
+.c13-railtile { position: absolute; z-index: 3; width: 24px; height: 24px; border-radius: 8px; }

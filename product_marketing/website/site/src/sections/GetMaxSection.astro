@@ -1,0 +1,49 @@
+---
+// Get Max: the closing call to action. An orange band with Max's name badge and the waitlist form.
+// The form's backend is not decided yet (see sendWaitlist in kit/WaitlistForm.tsx).
+import WaitlistForm from "../components/kit/WaitlistForm.tsx";
+import { MaxCharacter, MAX_FREEZE_POSE } from "../components/MaxCharacter.tsx";
+import "../styles/getmax.css";
+
+const tracks = [
+  "var(--t-meetings)", "var(--t-answers)", "var(--t-memory)", "var(--t-follow)",
+  "var(--t-mail)", "var(--t-control)", "var(--t-leads)",
+];
+---
+<section id="get-max" class="gm" aria-labelledby="gm-title">
+  <div class="gm-inner">
+    <div class="gm-copy">
+      <h2 id="gm-title">Your team’s next <span class="gm-tag">teammate.</span></h2>
+      <p class="gm-sub">
+        Max works with your team in chats, channels and meetings.
+        Leave your details and we’ll get in touch.
+      </p>
+
+      <div class="gm-badge-wrap" aria-hidden="true">
+        <div class="gm-clip"></div>
+        <div class="gm-badge">
+          <div class="gm-badge-head">
+            <b>Hello</b>
+            <span>my name is</span>
+          </div>
+          <div class="gm-badge-body">
+            <p class="gm-badge-name">Max</p>
+            <p class="gm-badge-role">Teammate · Microsoft Teams</p>
+            <ul class="gm-badge-chips">
+              <li>Answers</li><li>Memory</li><li>Plans</li><li>Email</li><li>Calendar</li>
+              <li>Meetings</li>
+            </ul>
+          </div>
+          <div class="gm-badge-max">
+            <MaxCharacter client:visible state="happy" freezeAt={MAX_FREEZE_POSE.happy} size={128} interactive={false} title="Max" />
+          </div>
+          <div class="gm-badge-stripe">{tracks.map((c) => <i style={`background:${c}`} />)}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="gm-form">
+      <WaitlistForm client:visible />
+    </div>
+  </div>
+</section>

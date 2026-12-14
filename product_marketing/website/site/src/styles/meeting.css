@@ -1,0 +1,238 @@
+/* Home page, Part 2: "Max joins your meetings", the dark showpiece band with the pinned call window. */
+
+/* clip, not hidden: no scroll box, so the sticky call window still pins */
+.meet { background: #101216; color: var(--room-text); overflow-x: clip; }
+.meet-inner { max-width: 1440px; margin: 0 auto; padding: 136px 64px 120px; }
+
+.meet-head { display: grid; gap: 26px; max-width: 980px; }
+.meet-head h2 {
+  font-family: var(--font-display); font-weight: 800; color: #fff;
+  font-size: clamp(48px, 7vw, 96px); line-height: 0.95; letter-spacing: -0.04em; text-wrap: balance;
+}
+.meet-head h2 .accent { color: var(--orange); }
+.meet-soon {
+  display: inline-block; vertical-align: 0.5em; margin-left: 14px;
+  font: 800 14px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase;
+  background: var(--t-mail); color: var(--ink); padding: 9px 11px; border-radius: 8px;
+}
+.meet-sub { font-size: 21px; line-height: 1.5; color: var(--room-quiet); max-width: 36em; text-wrap: pretty; }
+.meet-sub b { color: var(--room-text); font-weight: 600; }
+
+/* ---- steps on the left, call window pinned on the right */
+.mstory { margin-top: 64px; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 48px; align-items: start; }
+.msteps { list-style: none; margin: 0; padding: 0; }
+/* Steps not in focus step back by colour, not opacity, so their text stays readable (5:1 or more). */
+.mstep {
+  min-height: 68vh; display: flex; flex-direction: column; justify-content: center; gap: 12px;
+}
+.mstep:first-child { min-height: 52vh; justify-content: flex-start; padding-top: 40px; }
+.mstep:last-child { min-height: 80vh; }
+.mstep-num {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  font: 800 16px/1 var(--font-body); border: 2px solid var(--room-3); color: #868b97;
+  transition: background 0.3s, border-color 0.3s, color 0.3s;
+}
+.mstep.is-active .mstep-num { background: var(--orange); border-color: var(--orange); color: var(--ink); }
+.mstep h3 { font: 700 30px/1.1 var(--font-display); letter-spacing: -0.02em; color: var(--room-quiet); transition: color 0.4s var(--ease-out); }
+.mstep p { font-size: 17px; line-height: 1.55; color: #868b97; transition: color 0.4s var(--ease-out); }
+.mstep.is-active h3 { color: #fff; }
+.mstep.is-active p { color: var(--room-quiet); }
+
+.mframe-sticky { position: sticky; top: max(88px, calc(50vh - 320px)); }
+.mframe-fit { position: relative; width: 100%; }
+.mwin { position: absolute; top: 0; left: 0; transform-origin: top left; }
+/* Before the frame is measured (server HTML, hydration): keep its final size, hide and clip the window.
+   The drawing is 400 x 560 when the frame is under 640px wide (phones, and 961-1115px screens), else 980 x 610. */
+.mframe-fit:not(.is-ready) { aspect-ratio: 980 / 610; max-height: 610px; overflow: clip; }
+.mframe-fit:not(.is-ready) .mwin { visibility: hidden; width: 980px; height: 610px; }
+@media (max-width: 695px), (min-width: 961px) and (max-width: 1115px) {
+  .mframe-fit:not(.is-ready) { aspect-ratio: 400 / 560; max-height: 560px; }
+}
+.mframe-fit.is-ready .mwin { animation: mwin-in 0.4s var(--ease-out); }
+@keyframes mwin-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mframe-fit.is-ready .mwin { animation: none; } }
+.mprogress { margin-top: 16px; display: flex; justify-content: center; gap: 6px; }
+.mprogress i { width: 30px; height: 4px; border-radius: 2px; background: var(--room-3); transition: background 0.3s; }
+.mprogress i.on { background: var(--orange); }
+
+/* ---- the call window (drawn at 980 x 610, or 400 x 560 on phones, then scaled) */
+.call {
+  width: 100%; height: 100%; display: grid; grid-template-rows: 50px minmax(0, 1fr) 66px;
+  background: #1b1e25; border: 1px solid var(--room-3); border-radius: 22px; overflow: hidden;
+  box-shadow: 0 60px 120px -40px rgb(0 0 0 / 0.85);
+}
+.call-bar { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--room-3); font-size: 14px; }
+.call-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--orange); }
+.call-bar strong { font-weight: 700; font-size: 15px; }
+.call-time { color: var(--room-quiet); font-variant-numeric: tabular-nums; }
+/* "Coming soon" stays 14px on screen whatever the window's scale (--s is set in MeetingStory.tsx) */
+.call-soon {
+  font: 800 calc(14px / var(--s, 1))/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+  background: var(--t-mail); color: var(--ink); padding: 0.5em 0.7em; border-radius: 0.5em;
+}
+.call-notice {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700;
+  padding: 5px 10px; border-radius: 999px; background: rgb(255 255 255 / 0.07); color: var(--room-text);
+}
+.call-notice i { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; animation: rec-pulse 1.6s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+.call-people { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--room-quiet); font-weight: 600; }
+.call-leave { background: #c4314b; color: #fff; font-weight: 700; font-size: 13px; padding: 7px 14px; border-radius: 8px; }
+
+.call-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; min-height: 0; }
+.call-stage { padding: 14px; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; min-height: 0; }
+.call-grid { position: relative; display: grid; grid-template-columns: 1fr 1fr 1.2fr; grid-template-rows: 1fr 1fr; gap: 10px; min-height: 0; }
+
+.ctile {
+  position: relative; border-radius: 14px; background: #2a2e37; display: grid; place-items: center;
+  transition: box-shadow 0.3s var(--ease-out), opacity 0.5s var(--ease-out);
+}
+.ctile.is-speaking { box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.75); }
+.ctile-face { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font: 800 22px/1 var(--font-body); }
+.ctile-name {
+  position: absolute; left: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px;
+  font-size: 13px; font-weight: 600; padding: 4px 8px; border-radius: 6px; background: rgb(0 0 0 / 0.35);
+}
+.cbars { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: flex-end; gap: 2px; height: 20px; }
+.cbars i { display: block; width: 3px; border-radius: 2px; transition: height 0.12s linear; }
+
+.ctile-max { grid-column: 3; grid-row: 1 / 3; overflow: visible; }
+.ctile-max.is-called { box-shadow: inset 0 0 0 3px var(--orange), 0 0 0 6px rgb(247 99 12 / 0.16); }
+.ctile-max-char { margin-top: -18px; }
+.chime-ring { position: absolute; inset: -4px; border-radius: 18px; border: 3px solid var(--orange); pointer-events: none; }
+.max-tag { font: 800 10px/1 var(--font-body); background: var(--orange); color: var(--ink); padding: 3px 5px; border-radius: 4px; }
+.ctile-edge {
+  position: absolute; top: 14px; left: 0; right: 0; margin: 0 auto; width: max-content;
+  font: 800 11.5px/1 var(--font-body); letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--room-3); color: var(--room-text); padding: 7px 11px; border-radius: 999px;
+}
+.ctile-edge.is-lit { background: var(--orange); color: var(--ink); }
+
+.call-grid.is-ended .ctile:not(.ctile-max) { opacity: 0.28; }
+.call-ended {
+  position: absolute; left: 0; top: 0; bottom: 0; right: 36%; display: grid; place-items: center;
+  font: 700 26px/1 var(--font-display); letter-spacing: -0.02em; color: #fff;
+}
+
+.call-caption { background: #23262e; border-radius: 12px; padding: 11px 16px 13px; min-height: 70px; }
+.cc-label { display: block; margin-bottom: 5px; font: 800 11px/1 var(--font-body); letter-spacing: 0.14em; text-transform: uppercase; color: var(--room-quiet); }
+.call-caption p { font-size: 17px; line-height: 1.4; }
+.call-caption b { color: var(--room-quiet); margin-right: 7px; }
+.call-caption b.is-max { color: var(--orange); }
+.call-caption .cc-quiet { color: var(--room-quiet); }
+
+.call-chat { border-left: 1px solid var(--room-3); background: #16181e; display: grid; grid-template-rows: 46px minmax(0, 1fr); min-height: 0; }
+.chat-head { display: flex; align-items: center; padding: 0 16px; font-size: 14px; font-weight: 700; border-bottom: 1px solid var(--room-3); }
+.chat-list { padding: 12px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; overflow: hidden; }
+.chat-card { flex: none; background: var(--paper); color: var(--ink); border-radius: 12px; padding: 11px 13px; display: grid; gap: 7px; transition: opacity 0.4s; }
+.chat-card.is-dim { opacity: 0.72; }
+.chat-from { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.chat-card p { font-size: 14px; line-height: 1.4; }
+.chat-src { display: flex; flex-wrap: wrap; gap: 5px; }
+.chat-src span { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; background: var(--mist); border-radius: 6px; padding: 3px 7px 3px 3px; }
+.chat-src i { font-style: normal; width: 17px; height: 17px; border-radius: 4px; display: grid; place-items: center; background: var(--t-answers); color: #fff; font-size: 10.5px; font-weight: 800; }
+.chat-summary dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; align-items: baseline; }
+.chat-summary dt { font: 800 10.5px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+.chat-summary dd { margin: 0; font-size: 13.5px; font-weight: 600; }
+.chat-summary dd + dd { grid-column: 2; }
+.chat-btn { justify-self: start; background: var(--orange); color: var(--ink); font: 800 13px/1 var(--font-body); padding: 9px 12px; border-radius: 8px; }
+
+.call-tools { display: flex; align-items: center; justify-content: center; gap: 12px; border-top: 1px solid var(--room-3); }
+.tool { position: relative; width: 44px; height: 44px; border-radius: 50%; background: #2a2e37; display: grid; place-items: center; color: var(--room-text); }
+.tool.is-on { background: #3a3f4b; }
+.tool-badge { position: absolute; top: -3px; right: -3px; width: 18px; height: 18px; border-radius: 50%; background: var(--orange); color: var(--ink); font: 800 11px/18px var(--font-body); font-style: normal; text-align: center; }
+.tool-leave { width: 64px; border-radius: 22px; background: #c4314b; color: #fff; }
+
+/* phone drawing: one column, chat under the people */
+.mwin.is-compact .call { grid-template-rows: 44px minmax(0, 1fr) 54px; }
+/* phone header: the "Coming soon" chip and the listening notice matter most */
+.mwin.is-compact .call-bar strong, .mwin.is-compact .call-time, .mwin.is-compact .call-people, .mwin.is-compact .call-leave { display: none; }
+.mwin.is-compact .call-bar { padding: 0 12px 0 16px; }
+.mwin.is-compact .call-notice { margin-left: auto; }
+.mwin.is-compact .call-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+.mwin.is-compact .call-stage { padding: 10px; gap: 8px; grid-template-rows: 188px auto; }
+.mwin.is-compact .ctile-face { width: 40px; height: 40px; font-size: 15px; margin-top: -14px; }
+.mwin.is-compact .ctile-name { font-size: 11px; left: 6px; bottom: 6px; padding: 3px 6px; }
+.mwin.is-compact .cbars { display: none; }
+.mwin.is-compact .ctile-edge { top: 8px; font-size: 10px; padding: 5px 8px; }
+.mwin.is-compact .call-ended { font-size: 18px; }
+.mwin.is-compact .call-caption { min-height: 0; padding: 9px 12px; }
+.mwin.is-compact .cc-label { display: none; }
+.mwin.is-compact .call-caption p { font-size: 14.5px; }
+.mwin.is-compact .call-chat { border-left: 0; border-top: 1px solid var(--room-3); grid-template-rows: minmax(0, 1fr); }
+.mwin.is-compact .chat-head { display: none; }
+.mwin.is-compact .chat-list { padding: 10px; }
+.mwin.is-compact .tool { width: 38px; height: 38px; }
+
+/* ---- three plain rules under the story */
+.meet-rules { margin-top: 40px; list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.meet-rules li { border-top: 2px solid var(--room-3); padding-top: 18px; display: grid; gap: 6px; }
+.meet-rules strong { font: 700 21px/1.2 var(--font-display); color: #fff; letter-spacing: -0.01em; }
+.meet-rules span { font-size: 16px; line-height: 1.5; color: var(--room-quiet); }
+
+@media (max-width: 960px) {
+  .meet-inner { padding: 96px 28px 88px; }
+  .meet-rules { grid-template-columns: 1fr; }
+}
+
+/* ---- the caption pinned with the window: upright phones and tablets only */
+.mcap { display: none; }
+
+/* ---- upright phones and tablets: the window and the active step's caption are pinned together,
+   the steps underneath are empty scroll spacers (their text stays for screen readers).
+   The window fits 50svh as well as the width (MeetingStory.tsx reads this frame's size). Keep the queries in step
+   with STACK_Q / SHORT_Q in MeetingStory.tsx. */
+@media (max-width: 960px) and (orientation: portrait), (max-width: 960px) and (min-height: 561px) {
+  .mstory { grid-template-columns: 1fr; gap: 0; margin-top: 48px; }
+  /* centred on the screen once pinned; --mstick-h is the block's measured height */
+  .mframe-sticky {
+    order: -1; z-index: 2; background: #101216; padding-top: 12px;
+    top: max(0px, calc((100svh - var(--mstick-h, 100svh)) / 2));
+  }
+  /* --mcap-h is the caption's measured height: on very small screens the window shrinks so the caption still fits */
+  .mframe-sticky .mframe-fit { max-height: min(610px, 50svh, calc(100svh - var(--mcap-h, 0px) - 80px)); }
+  .mprogress { margin-top: 12px; }
+
+  .mstep, .mstep:first-child, .mstep:last-child { position: relative; min-height: 0; height: 40svh; padding: 0; }
+  .mstep > * {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+
+  /* all five captions share one cell, so the block keeps the height of the longest and never jumps */
+  .mcap { display: grid; margin-top: 18px; padding-bottom: 20px; }
+  .mcap-item {
+    grid-area: 1 / 1; display: grid; gap: 8px; align-content: start;
+    opacity: 0; transform: translateY(8px); visibility: hidden;
+    transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out), visibility 0s linear 0.22s;
+  }
+  .mcap-item.is-past { transform: translateY(-8px); }
+  .mcap-item.is-active { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+  .mcap-title {
+    display: flex; align-items: flex-start; gap: 10px;
+    font: 700 22px/1.2 var(--font-display); letter-spacing: -0.02em; color: #fff; text-wrap: balance;
+  }
+  .mcap-num {
+    flex: none; width: 28px; height: 28px; margin-top: -1px; border-radius: 50%; display: grid; place-items: center;
+    font: 800 14px/1 var(--font-body); letter-spacing: 0; background: var(--orange); color: var(--ink);
+  }
+  .mcap-body { font-size: 16px; line-height: 1.5; color: var(--room-quiet); text-wrap: pretty; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mcap-item, .mcap-item.is-past { transform: none; transition: none; }
+}
+
+/* ---- phones turned sideways (and any short window): side by side like desktop, the window fits the height */
+@media (orientation: landscape) and (max-height: 560px) {
+  .mframe-sticky { top: max(8px, calc((100svh - var(--mstick-h, 100svh)) / 2)); }
+  .mframe-sticky .mframe-fit { max-height: min(610px, calc(100svh - 40px)); }
+  .mframe-sticky .mframe-fit:not(.is-ready) { aspect-ratio: 980 / 610; }
+  .mprogress { margin-top: 10px; }
+}
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 960px) {
+  .mstory { margin-top: 40px; grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr); gap: 32px; }
+  .mstep, .mstep:first-child { min-height: 80svh; justify-content: center; padding: 0; }
+  .mstep:last-child { min-height: 90svh; }
+  .mstep h3 { font-size: 23px; }
+  .mstep p { font-size: 16px; }
+}

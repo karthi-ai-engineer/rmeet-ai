@@ -1,0 +1,9 @@
+/* M6 only. Prefix: m6x- (the summary card lives in studio/ui/m6-summary.css, the owner's card in m6-tasks.tsx). */
+
+/* Max's listening card from the start of the call, updated when it ended (call_cards.py notice: "The call ended.",
+   subtle) */
+.m6x-ended { margin-top: 4px; width: fit-content; padding: 9px 13px; border-radius: 14px; background: #fff;
+  font-size: 13.5px; line-height: 1.45; color: var(--ink-3); box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); }
+
+/* the corner chip (st-when): when this is, top left beside the logo (top right is the voice label's) */
+.m6x-when { left: 90px; top: 11px; }

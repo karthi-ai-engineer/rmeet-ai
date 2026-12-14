@@ -1,0 +1,9 @@
+/* M9 only. Prefix: m9- (the brief card's content lives in studio/ui/m9-brief.css). */
+
+/* the brief sits in the chat like Max's other cards (the approval-card box), with the name line above it */
+.m9-card { margin-top: 4px; }
+
+/* the corner chip (st-when): the day and the time, "sped up" after the jump; top left, beside the logo */
+.m9-when { left: 90px; top: 11px; display: flex; align-items: center; gap: 8px; }
+.m9-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.m9-fast svg { display: block; }

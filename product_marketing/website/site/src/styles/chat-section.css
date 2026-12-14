@@ -1,0 +1,64 @@
+/* Home page: "Max in your Teams chats" (#chat), the ready-today story on a white ground. */
+
+.chat { background: var(--paper); scroll-margin-top: 0; }
+.chat-inner {
+  max-width: 1440px; margin: 0 auto; padding: 128px 64px 132px;
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 72px; align-items: center;
+}
+
+.chat-copy { display: grid; gap: 26px; align-content: start; }
+.chat-copy h2 {
+  font-family: var(--font-display); font-weight: 800;
+  font-size: var(--h2); line-height: 0.98; letter-spacing: -0.04em; text-wrap: balance;
+}
+.chat-copy h2 .accent { color: var(--t-answers); }
+.chat-ready {
+  display: flex; width: max-content; align-items: center; gap: 8px; margin-top: 24px;
+  font: 800 14px/1 var(--font-body); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  background: var(--t-follow); color: var(--ink); padding: 9px 11px; border-radius: 8px;
+}
+.chat-ready i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+.chat-sub { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 30em; text-wrap: pretty; }
+
+.chat-points { list-style: none; margin: 6px 0 0; padding: 0; display: grid; }
+.chat-points li {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: start;
+  padding: 18px 0; border-top: 2px solid var(--ink);
+}
+.chat-points li:last-child { padding-bottom: 0; }
+.chat-points div { display: grid; gap: 4px; }
+.chat-points strong { font: 700 21px/1.2 var(--font-display); letter-spacing: -0.015em; }
+.chat-points span:not(.chat-icon) { font-size: 16.5px; line-height: 1.5; color: var(--ink-2); text-wrap: pretty; }
+.chat-icon {
+  width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #fff;
+}
+.chat-icon-answers { background: var(--t-answers); }
+.chat-icon-memory { background: var(--t-memory); }
+.chat-icon-control { background: var(--t-control); }
+
+/* the Ask Max chat as the hero object: sized so window + chips fit one 900 px screen */
+.chat-demo { min-width: 0; }
+.chat-demo .am { margin: 0 auto; max-width: 820px; }
+.chat-demo .am-log { height: clamp(320px, calc(100svh - 500px), 460px); }
+.chat-demo .am-note { margin-top: 12px; }
+
+@media (max-width: 1100px) {
+  .chat-inner { grid-template-columns: 1fr; gap: 56px; padding: 104px 28px 104px; }
+  .chat-copy { max-width: 720px; }
+}
+@media (max-width: 640px) {
+  .chat-inner { padding: 88px 16px 88px; gap: 40px; }
+  .chat-copy { gap: 20px; padding: 0 6px; }
+  .chat-copy h2 { font-size: var(--h2-phone); }
+  .chat-ready { font-size: 12.5px; padding: 8px 9px; margin-top: 18px; }
+  .chat-sub { font-size: 18px; }
+  .chat-points li { grid-template-columns: 40px minmax(0, 1fr); gap: 14px; padding: 16px 0; }
+  .chat-icon { width: 40px; height: 40px; border-radius: 11px; }
+  .chat-points strong { font-size: 19px; }
+  .chat-points span:not(.chat-icon) { font-size: 16px; }
+  .chat-demo .am-log { height: clamp(300px, calc(100svh - 430px), 420px); }
+}
+/* phone turned sideways: the log leaves room above and below it for the page to scroll */
+@media (orientation: landscape) and (max-height: 560px) {
+  .chat-demo .am-log { height: clamp(220px, 60svh, 320px); }
+}

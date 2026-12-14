@@ -1,0 +1,50 @@
+---
+// "Tested before you trust it": the Step 11 final real-AI round (research/01-what-max-can-do.md) as a scoreboard.
+// Every number is shown only with its caveat (simulated Teams, marked by AI, cost depends on the model).
+import NumberTicker from "../components/NumberTicker.tsx";
+import "../styles/how-it-works.css";
+import "../styles/proof.css";
+
+const tiles = [
+  { value: 97.2, decimals: 1, suffix: "%", label: "answers right", detail: "Out of 255 questions about a 45-day team history.", track: "answers", big: true },
+  { value: 100, suffix: "%", label: "numbers exact", detail: "Worked out by code, never guessed.", track: "follow" },
+  { value: 0, label: "private-data leaks", detail: "In every test set.", track: "memory" },
+  { value: 100, suffix: "%", label: "quiet when not asked", detail: "In a 60-message test of people talking to each other.", track: "control" },
+  { value: 0.0037, decimals: 4, prefix: "~$", label: "AI cost per question", detail: "Depends on the AI model used.", track: "mail" },
+];
+---
+<section id="proof" class="proof" aria-labelledby="proof-title">
+  <div class="proof-inner">
+    <div class="proof-head">
+      <h2 id="proof-title">Tested before <span class="accent">you trust it.</span></h2>
+      <p>Max’s last full test round: 255 questions about a 45-day team history of about 1,280 messages and 40 files.</p>
+    </div>
+
+    <ul class="proof-board">
+      {tiles.map((t) => (
+        <li class={"proof-tile t-" + t.track + (t.big ? " is-big" : "")} data-ticker-tile>
+          <span class="proof-top">
+            <NumberTicker
+              client:visible={{ rootMargin: "300px" }}
+              value={t.value}
+              decimals={t.decimals}
+              prefix={t.prefix}
+              suffix={t.suffix}
+              className="proof-num"
+            />
+            {t.big && <span class="proof-meter" style={`--v: ${t.value}%`} aria-hidden="true"><i></i></span>}
+          </span>
+          <span class="proof-text">
+            <strong class="proof-label">{t.label}</strong>
+            <span class="proof-detail">{t.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+
+    <p class="proof-caveat">
+      Tested in a simulated Teams, not yet in a real company’s Teams. Answers were marked and checked by AI, not by
+      people. Cost depends on the AI model used, and the model can be swapped.
+    </p>
+  </div>
+</section>

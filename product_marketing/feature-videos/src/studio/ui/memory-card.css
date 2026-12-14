@@ -1,0 +1,21 @@
+/* "What I know about you" card (memory-card.tsx), look D. Padding only (no margins): a row's height is the space it
+   leaves. Prefix: mc- */
+.mc-card { position: relative; }
+.mc-box { position: absolute; left: 0; right: 0; top: 0; background: #fff; border-radius: 16px;
+  box-shadow: 0 10px 26px -16px rgb(20 22 27 / 0.4), 0 1px 2px rgb(20 22 27 / 0.06); }
+.mc-in { position: relative; padding: 13px 16px 15px; font-size: 13.5px; line-height: 1.42; color: var(--ink); }
+.mc-in p { margin: 0; }
+.mc-title { font: 800 15.5px/1.3 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.mc-sub { padding-top: 2px; font-size: 11.5px; line-height: 1.42; color: var(--ink-3); }
+.mc-row { display: flex; align-items: center; gap: 14px; padding-top: 11px; }
+.mc-txt { flex: 1; min-width: 0; }
+.mc-fact { white-space: nowrap; }
+.mc-src { padding-top: 1px; font-size: 11.5px; line-height: 1.4; color: var(--ink-3); white-space: nowrap; }
+.mc-hl { background-repeat: no-repeat; border-radius: 3px; padding: 1px 3px; margin: 0 -3px; }
+.mc-btns { display: flex; gap: 6px; flex: none; }
+.mc-learn { padding-top: 14px; font-size: 12.5px; }
+.mc-learn b { font-weight: 800; }
+.mc-note { padding-top: 3px; font-size: 12px; line-height: 1.42; color: var(--ink-3); white-space: nowrap; }
+.mc-note-over { position: absolute; left: 0; bottom: 100%; padding-bottom: 0; }
+.mc-acts { position: relative; display: flex; gap: 7px; padding-top: 11px; }
+.mc-btns .cb-btn, .mc-acts .cb-btn { padding: 4px 12px; font-size: 12px; line-height: 18px; }

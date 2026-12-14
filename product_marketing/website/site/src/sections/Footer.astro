@@ -1,0 +1,51 @@
+---
+// Site footer, on every page (pages render it with <Footer slot="after" />). Links always point at full paths
+// (/#chat), so they work from /capabilities and the 404 page too.
+import { MaxCharacter } from "../components/MaxCharacter.tsx";
+import "../styles/footer.css";
+
+const links = [
+  { label: "In meetings", href: "/#meetings" },
+  { label: "In chat", href: "/#chat" },
+  { label: "What Max can do", href: "/capabilities" },
+  { label: "Watch Max", href: "/watch" },
+  { label: "Trust", href: "/#trust" },
+  { label: "FAQ", href: "/#faq" },
+  { label: "Get Max", href: "/#get-max" },
+];
+const tracks = [
+  ["var(--t-meetings)", "Meetings"], ["var(--t-answers)", "Answers"], ["var(--t-memory)", "Memory"],
+  ["var(--t-follow)", "Follow-through"], ["var(--t-mail)", "Email & calendar"], ["var(--t-control)", "Control"],
+  ["var(--t-leads)", "Team leads & IT"],
+];
+---
+<footer class="ft">
+  <div class="ft-stripe" aria-hidden="true">
+    {tracks.map(([c]) => <i style={`background:${c}`} />)}
+  </div>
+  <div class="ft-inner">
+    <div class="ft-brand">
+      <a class="ft-logo" href="/" aria-label="Max home">
+        <span class="ft-logo-face" aria-hidden="true"><MaxCharacter client:visible size={48} still interactive={false} /></span>
+        <span aria-hidden="true">Max</span>
+      </a>
+      <p class="ft-line">
+        The AI teammate inside Microsoft Teams. Answers with sources, keeps work moving, and asks before anything
+        leaves the room.
+      </p>
+    </div>
+
+    <nav class="ft-nav" aria-label="Footer">
+      <ul>
+        {links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}
+      </ul>
+    </nav>
+
+    <div class="ft-base">
+      <p>© 2026 Max</p>
+      <ul class="ft-tracks" aria-label="What Max does">
+        {tracks.map(([c, name]) => <li><i style={`background:${c}`} aria-hidden="true" />{name}</li>)}
+      </ul>
+    </div>
+  </div>
+</footer>

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.astro/
+
+# Watch Max clips: copied in by "npm run sync-videos". The MP4s, posters and src/data/videos.json ARE in git, so a
+# Vercel build from GitHub has the videos (14 Dec 2026; 31 files, each under 10 MB). WebM is not used by the site.
+public/videos/**/*.webm
+.vercel/
+
+.vercel
+.env*

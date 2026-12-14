@@ -1,0 +1,30 @@
+---
+// The bare frame at full size, for the renderer (render.py). Nothing else on the page.
+import "@fontsource-variable/bricolage-grotesque/standard.css";
+import "@fontsource-variable/hanken-grotesk";
+import "../../../../website/site/src/styles/global.css";
+import "../../studio/studio.css";
+import { ClipPage } from "../../studio/host";
+import { CLIPS } from "../../clips";
+
+export function getStaticPaths() {
+  return Object.keys(CLIPS).map((id) => ({ params: { id } }));
+}
+const { id } = Astro.params;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{id} · clip</title>
+    <style is:global>
+      html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+      ::-webkit-scrollbar { display: none; }
+    </style>
+  </head>
+  <body>
+    <ClipPage client:only="react" id={id!} />
+  </body>
+</html>

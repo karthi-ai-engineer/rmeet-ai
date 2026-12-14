@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+# render output (videos, GIFs, posters, contact sheets, review packs, temp): rebuild with render.py. The website keeps
+# its own copies of the MP4s and posters (website/site/public/videos, in git). 14 Dec 2026.
+out/
+__pycache__/

@@ -1,0 +1,22 @@
+/* M5 parts (m5-catchup.tsx). Nothing animates on its own: the clip sets every changing value from t. */
+
+/* your own message in the dark meeting chat: time on the right, a blue-grey bubble (Teams' own-message tint) */
+.m5-own { display: flex; flex-direction: column; align-items: flex-end; }
+.m5-own p { margin: 0; }
+.m5-own-time { height: 18px; display: flex; align-items: center; font-size: 11px; font-weight: 700; color: var(--room-quiet); white-space: nowrap; }
+.m5-own-b { margin-top: 4px !important; width: fit-content; max-width: 100%; padding: 7px 11px; border-radius: 10px; background: #343a52;
+  color: var(--room-text); font-size: 12.5px; line-height: 1.4; white-space: nowrap; }
+/* the mention on the dark bubble: Teams' light accent instead of the light theme's blue */
+.m5-mention .st-mention { color: #aab8ff; }
+
+/* Max's plain catch-up message in the 1:1 chat (white bubble, the 1:1 type size) */
+.m5-cu { position: relative; margin-top: 4px; background: #fff; border-radius: 14px; padding: 9px 14px 10px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); font-size: 14px; line-height: 1.45; color: var(--ink); }
+.m5-cu p { margin: 0; }
+.m5-cu ul { margin: 4px 0 0; padding: 0 0 0 18px; }
+.m5-cu li { padding-left: 2px; }
+.m5-cu li + li { margin-top: 2px; }
+.m5-cu li::marker { color: var(--ink-3); }
+/* the highlight over "HH:MM Name": a background strip whose width is set from t */
+.m5-hl { border-radius: 3px; background-repeat: no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice;
+  font-variant-numeric: tabular-nums; }

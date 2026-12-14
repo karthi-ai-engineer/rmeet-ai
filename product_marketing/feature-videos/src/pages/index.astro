@@ -1,0 +1,34 @@
+---
+// List of clips with links to their preview and bare frame pages.
+import "@fontsource-variable/bricolage-grotesque/standard.css";
+import "@fontsource-variable/hanken-grotesk";
+import "../../../website/site/src/styles/global.css";
+import { CLIPS } from "../clips";
+const clips = Object.values(CLIPS);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>Max feature videos</title>
+    <style>
+      main { max-width: 760px; margin: 0 auto; padding: 48px 28px; }
+      h1 { font: 800 36px/1.1 var(--font-display); letter-spacing: -0.02em; margin: 0 0 20px; }
+      li { margin: 10px 0; font-size: 17px; }
+      a { color: var(--t-answers); font-weight: 700; }
+      small { color: var(--ink-3); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Max feature videos</h1>
+      <ul>
+        {clips.map((c) => (
+          <li><a href={`/preview/${c.id}`}>{c.id} · {c.title}</a> <small>({(c.duration / 1000).toFixed(1)} s · <a href={`/clip/${c.id}`}>bare frame</a>)</small></li>
+        ))}
+      </ul>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,2 @@
+/* W3 only. The two screens (1:1 chat, channel) are drawn over one shared window shell, so their own shadows are off. */
+.w3-ns .st-win-shadow { display: none; }

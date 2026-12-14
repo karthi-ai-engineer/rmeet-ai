@@ -1,0 +1,206 @@
+/* "How it works" flow (Teams → Max → results) and the counting-number ticker. Section layout: how-section.css. */
+
+.hiw-head { display: grid; gap: 20px; max-width: 900px; }
+.hiw-head h2 {
+  font-family: var(--font-display); font-weight: 800; color: var(--ink);
+  font-size: clamp(40px, 5.6vw, 80px); line-height: 0.98; letter-spacing: -0.04em; text-wrap: balance;
+}
+.hiw-head h2 .accent { color: var(--orange); }
+.hiw-head p { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 36em; text-wrap: pretty; }
+
+/* ------------------------------------------------------------------ flow */
+
+.hiw { margin-top: 48px; }
+.hiw-tools { display: flex; justify-content: flex-end; margin-bottom: 20px; }
+.hiw-play {
+  display: inline-flex; align-items: center; gap: 9px; cursor: pointer;
+  font: 700 14px/1 var(--font-body); color: var(--ink); background: var(--paper);
+  padding: 10px 15px; border-radius: 999px; border: 0; box-shadow: inset 0 0 0 1.5px var(--line);
+  transition: box-shadow 0.2s var(--ease-out), background-color 0.2s var(--ease-out);
+}
+@media (hover: hover) { .hiw-play:hover { box-shadow: inset 0 0 0 1.5px var(--ink); } }
+/* phones and tablets: a 44 px tap target (desktop keeps its look) */
+@media (max-width: 1023px), (pointer: coarse) {
+  .hiw-play { min-height: 44px; min-width: 44px; justify-content: center; }
+}
+.hiw-play:active { transform: scale(0.97); }
+
+.hiw-flow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(210px, 270px) minmax(280px, 1fr) minmax(230px, 300px);
+  align-items: center;
+  row-gap: 40px;
+  padding-top: 44px;    /* room for the chips above Max */
+}
+.hiw-col { position: relative; z-index: 1; margin: 0; padding: 0; list-style: none; }
+
+/* wires */
+.hiw-wires { position: absolute; inset: 0; overflow: visible; pointer-events: none; z-index: 0; }
+.hiw-wire-base { fill: none; stroke: #d3d5dc; stroke-width: 2; stroke-linecap: round; transition: stroke 0.4s var(--ease-out); }
+.hiw-wire.is-lit .hiw-wire-base { stroke: #f3b38c; }
+.hiw-wire.is-quiet .hiw-wire-base { stroke-dasharray: 2 7; stroke: #c4c7cf; }
+.hiw-pulse path { fill: none; stroke: var(--orange); stroke-linecap: round; }
+.hiw-pulse-head { stroke-width: 3.5; }
+.hiw-pulse-tail { stroke-width: 3.5; opacity: 0.3; }
+
+/* left: where people ask */
+.hiw-in { display: grid; gap: 14px; }
+.hiw-node {
+  display: flex; align-items: center; gap: 13px; padding: 13px 15px;
+  background: var(--paper); border-radius: var(--radius-m); box-shadow: inset 0 0 0 1.5px var(--line);
+  transition: box-shadow 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+}
+.hiw-node.is-active {
+  transform: translateX(4px);
+  box-shadow: inset 0 0 0 2px var(--orange), 0 18px 30px -20px rgb(200 74 5 / 0.55);
+}
+.hiw-ico {
+  flex: none; width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--mist); color: var(--ink);
+}
+.hiw-node.is-active .hiw-ico { background: var(--orange); color: var(--ink); }
+.hiw-node-text { display: grid; gap: 2px; min-width: 0; }
+.hiw-node-text strong { font: 700 17px/1.2 var(--font-display); letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+.hiw-node-text > span { font-size: 14px; line-height: 1.35; color: var(--ink-3); }
+.hiw-node.is-coming .hiw-ico { color: var(--ink-3); }
+.hiw-soon {
+  font: 800 10.5px/1 var(--font-body); font-style: normal; letter-spacing: 0.08em; text-transform: uppercase;
+  background: var(--t-mail); color: var(--ink); padding: 4px 6px; border-radius: 5px;
+}
+
+/* centre: Max and what he reads */
+.hiw-hub {
+  display: grid; justify-items: center; align-content: center; row-gap: 14px;
+  grid-template-areas: "disc" "status";
+}
+.hiw-disc {
+  grid-area: disc; position: relative; z-index: 1;
+  width: 176px; height: 176px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--mist); box-shadow: 0 0 0 10px rgb(243 244 247 / 0.55);
+  transition: box-shadow 0.6s var(--ease-out);
+}
+.hiw:not(.is-reduced) .hiw-reads.is-reading ~ .hiw-disc { box-shadow: 0 0 0 10px rgb(247 99 12 / 0.12); }
+.hiw-disc svg { transform: translateY(-4px); }
+
+/* chips sit above and below the disc (side by side flow) and fan in toward Max while he reads */
+.hiw-reads {
+  grid-area: disc; list-style: none; padding: 0;
+  display: grid; grid-template-columns: auto auto; justify-content: center; align-content: space-between;
+  column-gap: 64px; height: calc(176px + 2 * 58px); width: auto; margin: -58px 0;
+}
+.hiw-chip {
+  display: inline-flex; align-items: center; gap: 7px; justify-self: center;
+  font: 700 13.5px/1 var(--font-body); color: var(--ink-2);
+  padding: 8px 12px 8px 10px; border-radius: 999px; background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--line), 0 8px 18px -14px rgb(20 22 27 / 0.4);
+  transform: translate(var(--fx, 0), var(--fy, 0));
+  transition: transform 0.6s var(--ease-out), box-shadow 0.4s var(--ease-out), color 0.4s var(--ease-out);
+  transition-delay: calc(var(--i) * 110ms);
+}
+.hiw-chip:nth-child(1) { --ox: -14px; --oy: -6px; }
+.hiw-chip:nth-child(2) { --ox: 14px; --oy: -6px; }
+.hiw-chip:nth-child(3) { --ox: -14px; --oy: 6px; }
+.hiw-chip:nth-child(4) { --ox: 14px; --oy: 6px; }
+.hiw-chip { --fx: var(--ox); --fy: var(--oy); }
+.hiw-reads.is-reading .hiw-chip {
+  --fx: calc(var(--ox) * -0.6); --fy: calc(var(--oy) * -1.2);
+  color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink), 0 10px 20px -14px rgb(20 22 27 / 0.5);
+}
+.hiw-chip svg { color: var(--orange-deep); }
+
+.hiw-status {
+  grid-area: status; margin-top: 64px;
+  display: inline-flex; align-items: center; gap: 9px; min-height: 34px;
+  font-size: 14.5px; font-weight: 600; color: var(--ink-2);
+  padding: 7px 14px; border-radius: 999px; background: var(--mist);
+}
+.hiw-status span { animation: hiw-fade 0.4s var(--ease-out); }
+@keyframes hiw-fade { from { opacity: 0; transform: translateY(3px); } }
+.hiw-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); transition: background 0.3s; }
+.hiw-status-dot.is-in, .hiw-status-dot.is-read, .hiw-status-dot.is-out { background: var(--orange); }
+.hiw-status-dot.is-done { background: var(--t-follow); }
+
+/* right: what Max does, in its track colours */
+.hiw-out { display: grid; gap: 14px; }
+.hiw-result {
+  display: flex; align-items: center; gap: 13px; padding: 14px 16px; border-radius: var(--radius-m);
+  transition: transform 0.4s var(--ease-out), box-shadow 0.4s var(--ease-out);
+}
+.hiw-result .hiw-ico { background: rgb(255 255 255 / 0.16); color: currentColor; }
+.hiw-result .hiw-node-text > span { color: inherit; }
+.hiw-result.t-answers { background: var(--t-answers); color: #fff; }
+.hiw-result.t-control { background: var(--t-control); color: #fff; }
+.hiw-result.t-follow { background: var(--t-follow); color: var(--ink); }
+.hiw-result.t-follow .hiw-ico { background: rgb(20 22 27 / 0.1); }
+.hiw-result.is-active {
+  transform: translateX(-4px) scale(1.025);
+  box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--orange), 0 22px 34px -20px rgb(20 22 27 / 0.6);
+}
+
+/* captions under each column */
+.hiw-caps {
+  grid-column: 1 / -1; display: grid; grid-template-columns: subgrid;
+  list-style: none; margin: 8px 0 0; padding: 0;
+}
+.hiw-caps li { display: flex; gap: 12px; align-items: baseline; font-size: 16px; line-height: 1.45; color: var(--ink-2); padding-right: 16px; }
+.hiw-caps li:nth-child(2) { justify-content: center; text-align: left; padding: 0 24px; }
+.hiw-caps strong { color: var(--ink); font-weight: 700; }
+.hiw-num {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; display: inline-grid; place-items: center;
+  font: 800 13px/1 var(--font-body); background: var(--ink); color: #fff; transform: translateY(-1px);
+}
+
+/* tablet: tighter columns */
+@media (max-width: 1100px) {
+  .hiw-flow { grid-template-columns: minmax(190px, 230px) minmax(250px, 1fr) minmax(210px, 250px); }
+  .hiw-reads { column-gap: 30px; }
+  .hiw-result .hiw-node-text > span, .hiw-node-text > span { font-size: 13.5px; }
+}
+
+/* phones: one column; the flow runs top to bottom */
+@media (max-width: 600px) {
+  .hiw-head p { font-size: 18px; }
+  .hiw { margin-top: 32px; }
+  .hiw-flow { grid-template-columns: minmax(0, 1fr); row-gap: 56px; padding-top: 0; }
+  .hiw-in { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .hiw-node { flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 12px 6px; }
+  .hiw-node.is-active { transform: translateY(2px); }
+  .hiw-node .hiw-node-text strong { flex-direction: column; gap: 5px; font-size: 15px; }
+  .hiw-node .hiw-node-text > span { display: none; }
+  .hiw-ico { width: 38px; height: 38px; }
+
+  /* chips move beside the disc, out of the way of the vertical wires */
+  .hiw-reads {
+    grid-template-columns: auto auto; grid-template-rows: auto auto; grid-auto-flow: column;
+    justify-content: space-between; align-content: center; row-gap: 12px; column-gap: 0;
+    height: auto; width: 100%; margin: 0;
+  }
+  .hiw-chip:nth-child(1), .hiw-chip:nth-child(2) { justify-self: start; }
+  .hiw-chip:nth-child(3), .hiw-chip:nth-child(4) { justify-self: end; }
+  .hiw-chip:nth-child(1) { --ox: -6px; --oy: 0px; }
+  .hiw-chip:nth-child(2) { --ox: -6px; --oy: 0px; }
+  .hiw-chip:nth-child(3) { --ox: 6px; --oy: 0px; }
+  .hiw-chip:nth-child(4) { --ox: 6px; --oy: 0px; }
+  .hiw-reads.is-reading .hiw-chip { --fx: calc(var(--ox) * -1.4); --fy: 0px; }
+  .hiw-chip { font-size: 13px; padding: 7px 10px 7px 8px; }
+  .hiw-disc { width: 150px; height: 150px; }
+  .hiw-status { margin-top: 0; }
+
+  .hiw-out { padding-left: 34px; gap: 12px; }
+  .hiw-result.is-active { transform: scale(1.02); }
+  .hiw-caps { grid-template-columns: minmax(0, 1fr); row-gap: 12px; margin-top: 0; }
+  .hiw-caps li, .hiw-caps li:nth-child(2) { padding: 0; justify-content: flex-start; }
+}
+/* no text under 12 px off desktop */
+@media (max-width: 1023px) {
+  .hiw-soon { font-size: 12px; }
+}
+
+/* ------------------------------------------------------------------ number ticker */
+
+/* the ticker keeps its final width while counting */
+.ticker { display: inline-block; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ticker-stack { display: inline-grid; }
+.ticker-ghost, .ticker-live { grid-area: 1 / 1; }
+.ticker-ghost { visibility: hidden; }

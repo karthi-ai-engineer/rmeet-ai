@@ -1,0 +1,27 @@
+/* W2 only. Prefix: w2- (the reminder card lives in studio/ui/w2-reminder.css). */
+
+/* the two screens (channel, 1:1 chat) are drawn over one shared window shell, so their own shadows are off */
+.w2-ns .st-win-shadow { display: none; }
+
+/* Max's message bubble (white, as C6 / C14 draw it); the answer content sits inside */
+.w2-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+.w2-ans .st-ai > span { flex: none; white-space: nowrap; }
+
+/* highlight.sweep in the track's green (as W1 / W3): a background strip whose width is set from t */
+.w2-hl { border-radius: 3px; background-repeat: no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+
+/* her weekly request in the 1:1 chat: a little wider than look D's own bubble, so it takes two even lines */
+.w2-chat .dm-own-b { max-width: 330px; }
+
+/* the corner chip (st-when): the day and the time, "sped up" after a jump; top left, beside the logo */
+.w2-when { left: 90px; top: 11px; display: flex; align-items: center; gap: 8px; }
+.w2-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.w2-fast svg { display: block; }
+
+/* the jump to Monday, said big: a dark pill mid-frame, the day and time over "sped up" */
+.w2-day { position: absolute; z-index: 23; left: 50%; top: 46%; display: flex; flex-direction: column; align-items: center;
+  gap: 10px; padding: 22px 40px 18px; border-radius: 26px; background: rgb(20 22 27 / 0.94); color: #fff;
+  box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.6); white-space: nowrap; }
+.w2-day b { font: 800 40px/1 var(--font-display); letter-spacing: -0.015em; }
+.w2-day .w2-fast { font: 700 18px/1 var(--font-body); gap: 7px; }

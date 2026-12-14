@@ -1,0 +1,12 @@
+/* C4 only. Prefix: c4- (the cards' own styles live in studio/ui/c4-big-job.css). */
+
+/* the corner chip (st-when) on the ink track: one step lighter, with a hairline, like the dark caption pill */
+.st-frame[data-dark] .c4-when { display: flex; align-items: center; gap: 7px; background: #2a2e37;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09), 0 8px 18px -10px rgb(0 0 0 / 0.6); }
+.c4-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.c4-fast svg { display: block; }
+
+/* Max's answer: one line per promise (a list in the answer's look) */
+.c4-ans ul { margin: 1px 0 0; padding-left: 19px; list-style: disc; }
+.c4-ans li { line-height: 1.5; }
+.c4-ans li::marker { color: var(--ink-3); }

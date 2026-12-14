@@ -1,0 +1,57 @@
+---
+// "Max in your Teams chats": the ready-today story, right after the dark meetings band.
+// Left: the promise and three plain points. Right: the Ask Max chat, the hero object of the section.
+import AskMax from "../components/AskMax.tsx";
+import WatchLink from "../components/kit/WatchLink.astro";
+import "../styles/ask-max.css";
+import "../styles/chat-section.css";
+---
+<section id="chat" class="chat" aria-labelledby="chat-title">
+  <div class="chat-inner">
+    <div class="chat-copy">
+      <h2 id="chat-title">
+        Ask in any chat. Get the answer, and <span class="accent">where it came&nbsp;from.</span>
+        <span class="chat-ready"><i aria-hidden="true"></i>Built and tested</span>
+      </h2>
+      <p class="chat-sub">
+        Ask @Max in a channel, a group chat or a 1:1 chat. The answer comes first, in plain words. Numbered
+        sources open the exact message, row or slide.
+      </p>
+      <WatchLink to="C1" label="Watch it in a chat" track="answers" />
+
+      <ul class="chat-points">
+        <li>
+          <span class="chat-icon chat-icon-answers" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.4A8 8 0 1 1 21 12z" /><path d="M9 10.5h6M9 13.5h3.5" /></svg>
+          </span>
+          <div>
+            <strong>Answer first, then sources</strong>
+            <span>Numbers are worked out by code, never guessed. When the answer is not in the team’s posts or files, Max says so.</span>
+          </div>
+        </li>
+        <li>
+          <span class="chat-icon chat-icon-memory" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h10a1 1 0 0 1 1 1V21l-6-4-6 4V4.5a1 1 0 0 1 1-1z" /><path d="M9.5 9.5l2 2 3.5-3.5" /></svg>
+          </span>
+          <div>
+            <strong>Remembers what the team decided</strong>
+            <span>Decisions are logged with the date and the message they came from. Ask “what did we decide?” any time.</span>
+          </div>
+        </li>
+        <li>
+          <span class="chat-icon chat-icon-control" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M8 12.5l2.6 2.6L16 9.7" /></svg>
+          </span>
+          <div>
+            <strong>Asks before anything is created or sent</strong>
+            <span>Plans, emails and meetings wait on a card until you approve. Emails go in your name, inside the company.</span>
+          </div>
+        </li>
+      </ul>
+    </div>
+
+    <div class="chat-demo">
+      <AskMax client:visible />
+    </div>
+  </div>
+</section>

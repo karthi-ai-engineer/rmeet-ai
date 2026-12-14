@@ -1,0 +1,20 @@
+/* C11's cards (c11-share.tsx): the "Post this in …?" approval card in the approval-card kit's look, its three-line
+   "Posted" state, and the post in the other channel. Nothing here animates on its own. Prefix: c11- */
+.c11-ask .ac-head { font-size: 16.5px; }
+.c11-ask .ac-hl, .c11-post .ac-hl { padding: 1px 3px; margin: 0 -3px; }
+/* the post in a grey box (Adaptive Card Container, style "emphasis") */
+.c11-box { margin-top: 9px; padding: 8px 11px 9px; background: var(--mist); border-radius: 8px; font-size: 13px; line-height: 1.45;
+  color: var(--ink); }
+.c11-box p { margin: 0; }
+.c11-ask .ac-foot { margin-top: 9px !important; }
+/* the file, as the post's link */
+.c11-link { color: var(--t-answers); font-weight: 600; }
+/* after Approve: the text (subtle), the "Approved by" line (small, subtle) */
+.c11-done .ac-head { font-size: 15px; }
+.c11-done-txt { margin-top: 5px !important; font-size: 12.5px; line-height: 1.42; color: var(--ink-3); }
+.c11-done .ac-foot { margin-top: 5px !important; }
+/* the post in Sales > General: Max's white bubble, the footer as its own italic paragraph */
+.c11-post { margin-top: 4px; width: fit-content; max-width: 404px; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); }
+.c11-by { margin-top: 7px !important; color: var(--ink-2); }
+.c11-post .st-ai { margin-top: 8px !important; }

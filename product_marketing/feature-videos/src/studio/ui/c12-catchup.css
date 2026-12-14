@@ -1,0 +1,26 @@
+/* C12 parts (c12-catchup.tsx). Prefix: c12-. The window is look D's (studio.css .cb-*), split into a still shell and
+   screens that can fade through. */
+
+/* shell: the rail's lit icon is an orange layer whose opacity is set from t; the bars' backgrounds stay put */
+.c12-rail-i { position: relative; }
+.c12-rail-i i { position: absolute; inset: 0; border-radius: 8px; background: var(--orange); }
+.c12-feed-bg { position: absolute; left: 0; right: 0; background: var(--mist); }
+.c12-top-bg { position: absolute; left: 0; right: 0; top: 0; background: #fff; border-bottom: 1px solid var(--line); }
+.c12-compose-box { position: absolute; background: #fff; border-radius: 12px; box-shadow: inset 0 0 0 1.5px var(--line); }
+
+/* a screen: the top bar's words, the feed and the placeholder, on transparent backgrounds */
+.c12-screen { position: absolute; inset: 0; }
+.c12-feed { background: transparent; }
+.c12-top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: flex-end; gap: 26px; padding: 0 22px; z-index: 2; }
+.c12-top b { font: 800 18px/1 var(--font-display); letter-spacing: -0.015em; padding-bottom: 15px; white-space: nowrap; }
+.c12-top b small { font: 700 13px/1 var(--font-body); color: var(--ink-3); margin-right: 6px; letter-spacing: 0; }
+.c12-top nav { display: flex; gap: 20px; font-size: 14px; color: var(--ink-3); font-weight: 600; }
+.c12-top nav span { padding-bottom: 14px; }
+.c12-top nav .on { color: var(--ink); box-shadow: inset 0 -3px var(--orange); }
+.c12-ph { position: absolute; z-index: 2; margin: 0; display: flex; align-items: center; font-size: 14px; color: var(--ink-3); }
+
+/* the catch-up answer: a bullet per point (the answer's own look, as C4 draws a list) */
+.c12-ans ul { margin: 0; padding-left: 18px; list-style: disc; }
+.c12-ans li { line-height: 1.45; }
+.c12-ans li + li { margin-top: 4px; }
+.c12-ans li::marker { color: var(--ink-3); }

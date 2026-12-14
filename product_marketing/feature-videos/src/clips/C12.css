@@ -1,0 +1,21 @@
+/* C12 only. Prefix: c12- (the window, posts, answer and popover parts live in studio/ui/c12-catchup.css). */
+
+/* the channel's week: one column laid out once, pinned to the feed's bottom; only its transform moves (the flick) */
+.c12-week-pin { position: absolute; left: 0; right: 0; }
+.c12-week { display: flex; flex-direction: column; gap: 12px; }
+
+/* Max's message box: typing bubble → Working card → answer (one white box whose size is set from t) */
+.c12-box { position: relative; margin-top: 4px; background: #fff; overflow: hidden; }
+
+/* the marker behind the popover title's key words (as C14's): a background strip whose width sweeps left to right */
+.c12-mark { background-image: linear-gradient(rgb(47 91 234 / 0.16), rgb(47 91 234 / 0.16)); background-repeat: no-repeat;
+  background-position: 0 50%; border-radius: 4px; padding: 1px 3px; margin: 0 -3px; -webkit-box-decoration-break: slice;
+  box-decoration-break: slice; white-space: nowrap; }
+
+/* the corner chip (st-when): today and the time, then "sped up"; top left, beside the logo */
+.c12-when { left: 102px; top: 8px; display: flex; align-items: center; gap: 8px; }
+.c12-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.c12-fast svg { display: block; }
+
+/* her request on one line (look D's own-message bubble is 300 wide; this sentence needs a little more) */
+.c12-chat .dm-own-b { max-width: 360px; }

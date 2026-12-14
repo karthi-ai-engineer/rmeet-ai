@@ -1,0 +1,11 @@
+/* M5 only. Prefix: m5x- (the question, the reply and the catch-up live in studio/ui/m5-catchup.css; the call look is
+   studio.css mt-*). */
+
+/* Max's face in his tile (a little smaller than M1's: M5's call window is lower) */
+.m5x-face { position: relative; margin-top: -22px; }
+
+/* the small tiles (Karthi, Rachitaa) are shorter than M1's: a smaller face, lifted clear of the name label */
+.m5x-col .mt-face { width: 44px; height: 44px; font-size: 17px; transform: translateY(-10px); }
+
+/* the meeting chat scrolls under its head: the top few units fade, so a half-hidden line never shows as a hard sliver */
+.m5x-list { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px); mask-image: linear-gradient(to bottom, transparent 0, #000 16px); }

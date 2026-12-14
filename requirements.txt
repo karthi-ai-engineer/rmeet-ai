@@ -1,0 +1,55 @@
+# Exact versions: these libraries change fast. Upgrade on purpose, then run `python run.py test`.
+# Add new libraries only when a step needs them (see docs/decisions.md).
+
+# Gemini (official SDK) + its HTTP libraries
+google-genai==3.6.1
+httpx==0.28.1
+httpx2==2.16.2
+
+# Max's agent loop (Step 5): Pydantic AI, used only in max/agent/runner.py (swappable)
+pydantic-ai-slim==2.74.0
+
+# Settings from .env
+pydantic==2.14.4
+pydantic-settings==2.16.3
+
+# Web server (usage dashboard, the simulated Teams, Max)
+fastapi==0.165.0
+uvicorn==0.54.0
+
+# Microsoft Teams SDK for Python (Max's bot side; same code for the simulator and real Teams)
+microsoft-teams-apps==2.2.1
+
+# The simulated world (world/): fact sheet + real files made by code (Step 3)
+PyYAML==6.0.4
+tzdata==2026.6          # Tokyo time zone on Windows
+python-dateutil==4.0.0  # job repeats in local time (Step 8: max/agent/jobs.py)
+openpyxl==3.1.5
+python-pptx==1.0.2
+python-docx==1.2.0
+matplotlib==3.11.2
+pillow==13.0.0
+reportlab==5.1.2
+pypdf==7.2.0
+
+# Max reads files (Step 4): Docling (Word, PDF, tables, OCR), RapidOCR, models run on the CPU.
+# The models themselves are downloaded once with `python run.py models` (data/models/, not in git).
+docling==2.154.0
+rapidocr==3.10.0
+onnxruntime==1.32.0
+numpy==2.5.5
+
+# Max in calls (Step 12): the local voice (Kokoro, voice/server.py), the voice detector (Silero ONNX, run by
+# onnxruntime above), the call socket, resampling 24 -> 16 kHz. Model files: `python run.py models` (not in git).
+kokoro-onnx==0.6.1
+phonemizer==3.6.0
+espeakng-loader==0.2.4
+scipy==1.18.1
+websockets==17.4
+python-multipart==0.0.34         # tests: the fake AI's /audio/transcriptions (form upload)
+
+# Tests (Playwright drives the Edge already on the PC: no browser download)
+pytest==9.2.0
+pytest-xdist==3.8.0              # run.py test: 4 test processes (-n 4 --dist loadfile)
+execnet==2.1.2
+playwright==1.58.0

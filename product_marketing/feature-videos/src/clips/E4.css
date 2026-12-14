@@ -1,0 +1,25 @@
+/* E4 only. Prefix: e4- */
+
+/* her mail app: a reading pane (white), no composer */
+.e4-mail .st-feed { background: #fff; }
+.e4-mail .st-compose { display: none; }
+
+/* whose window: a name tag above each (an annotation outside the apps, as C15), ink on the mail track */
+.e4-who { position: absolute; display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0;
+  color: var(--ink); font: 700 16px/1 var(--font-display); letter-spacing: -0.01em; white-space: nowrap; }
+.e4-who .cb-av { box-shadow: 0 0 0 2px #fff; }
+
+/* Max's message bubble in the private chat (white, as C15 draws it); the answer content sits inside */
+.e4-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+.e4-ans .st-ai > span { flex: none; white-space: nowrap; }
+
+/* "Nothing sent" (our annotation): an ink pill over the chat's composer */
+.e4-note { position: absolute; left: 0; top: 0; z-index: 6; margin: 0; display: flex; align-items: center; gap: 7px; height: 30px;
+  padding: 0 14px 0 10px; border-radius: 999px; background: var(--ink); color: #fff; font: 700 13px/1 var(--font-body);
+  white-space: nowrap; box-shadow: 0 10px 22px -10px rgb(20 22 27 / 0.6); }
+.e4-note svg { display: block; flex: none; }
+
+/* the corner chip (st-when): "sped up" while Max reads her mail; top left, beside the logo */
+.e4-when { left: 112px; top: 20px; display: flex; align-items: center; gap: 5px; color: #ffc531; }
+.e4-when svg { display: block; }

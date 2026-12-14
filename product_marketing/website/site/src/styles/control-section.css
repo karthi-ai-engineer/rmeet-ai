@@ -1,0 +1,169 @@
+/* Home page: "You stay in control" (#trust). Mist ground, an ink house-rules board, one orange accent. */
+
+.trust { background: var(--mist); }
+.trust-inner { max-width: 1440px; margin: 0 auto; padding: 132px 64px 136px; }
+
+.trust-head {
+  display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px 72px; align-items: end;
+}
+.trust-head h2 {
+  font-family: var(--font-display); font-weight: 800;
+  font-size: var(--h2); line-height: 0.95; letter-spacing: -0.04em; text-wrap: balance;
+}
+.trust-head h2 .accent { color: var(--orange-deep); }
+.trust-intro { display: grid; gap: 20px; padding-bottom: 8px; }
+.trust-head .trust-intro p { padding-bottom: 0; }
+.trust-head p { font-size: 20px; line-height: 1.5; color: var(--ink-2); max-width: 30em; text-wrap: pretty; padding-bottom: 8px; }
+
+/* ---- the board: rules on the left, the approval card on the right */
+.trust-board {
+  margin-top: 56px; background: var(--ink); color: #fff; border-radius: 28px;
+  padding: 48px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); gap: 56px;
+  align-items: start;
+}
+.trust-board-title {
+  display: flex; align-items: center; gap: 14px;
+  font: 800 30px/1 var(--font-display); letter-spacing: -0.025em; color: #fff;
+  padding-bottom: 22px; border-bottom: 2px dashed #3a3e48;
+}
+.trust-rules {
+  list-style: none; margin: 0; padding: 0; counter-reset: none;
+  display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px;
+}
+.trust-rules li {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 12px; row-gap: 6px; align-content: start;
+  padding: 26px 0 4px;
+}
+.trust-num {
+  grid-row: span 2; font: 800 24px/1 var(--font-display); letter-spacing: -0.02em; color: var(--orange);
+  padding-top: 2px; font-variant-numeric: tabular-nums;
+}
+.trust-rules strong { font: 700 20px/1.22 var(--font-display); letter-spacing: -0.015em; color: #fff; text-wrap: balance; }
+.trust-text { font-size: 16px; line-height: 1.5; color: var(--room-quiet); }
+
+/* ---- the island: Max's message + the approval card */
+.trust-try { min-width: 0; }
+.cs { display: grid; gap: 14px; }
+.cs-msg { display: flex; gap: 10px; align-items: flex-start; }
+.cs-avatar {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; background: #fff4ec;
+  display: grid; place-items: center;
+}
+.cs-msg-body { display: grid; gap: 5px; min-width: 0; }
+.cs-who { font-size: 13px; font-weight: 700; color: var(--room-quiet); }
+.cs-bubble {
+  background: var(--room-2); color: var(--room-text); border-radius: 4px 16px 16px 16px;
+  padding: 11px 14px 12px; font-size: 15.5px; line-height: 1.5;
+}
+
+.cs-card {
+  position: relative; background: var(--paper); color: var(--ink); border-radius: 18px;
+  padding: 20px 20px 18px; box-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.7);
+}
+.cs-card-head { display: flex; gap: 12px; align-items: center; }
+.cs-card-icon {
+  flex: none; width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center;
+  background: var(--mist); color: var(--ink);
+}
+.cs-card-head h3 { font: 700 20px/1.2 var(--font-display); letter-spacing: -0.015em; }
+.cs-card-head p { margin-top: 2px; font-size: 14px; color: var(--ink-3); }
+
+.cs-meta { margin: 16px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; gap: 5px; font-size: 15px; }
+.cs-meta div { display: flex; gap: 12px; }
+.cs-meta dt { width: 56px; flex: none; color: var(--ink-3); }
+.cs-meta dd { margin: 0; font-weight: 600; }
+
+.cs-times { margin: 14px 0 0; padding: 0; border: 0; min-width: 0; }
+.cs-times legend { padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.cs-time-list { display: grid; gap: 6px; }
+.cs-time {
+  position: relative; display: flex; align-items: center; gap: 10px; cursor: pointer;
+  padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff;
+  font-size: 15.5px; font-weight: 600;
+  transition: border-color 0.2s var(--ease-out), background-color 0.2s var(--ease-out);
+}
+.cs-time:hover { border-color: var(--ink-3); }
+.cs-time.is-on { border-color: var(--ink); background: #fff4ec; }
+.cs-time input {
+  appearance: none; margin: 0; flex: none; width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--ink-3); background: #fff; display: grid; place-items: center; cursor: pointer;
+}
+.cs-time input::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--orange-deep);
+  transform: scale(0); transition: transform 0.2s var(--ease-out);
+}
+.cs-time input:checked { border-color: var(--orange-deep); }
+.cs-time input:checked::after { transform: scale(1); }
+.cs-time input:focus-visible { outline: 3px solid var(--t-answers); outline-offset: 2px; }
+
+.cs-actions { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+.cs-btn {
+  min-height: 44px; font: 700 15.5px/1 var(--font-body); padding: 12px 18px; border-radius: 999px; cursor: pointer;
+  border: 0; transition: background-color 0.2s var(--ease-out), transform 0.15s var(--ease-out);
+}
+.cs-btn:active { transform: scale(0.97); }
+.cs-btn-go { background: var(--orange); color: var(--ink); }
+.cs-btn-go:hover { background: #ff7a29; }
+.cs-btn-line { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.cs-btn-line:hover { background: var(--mist); }
+.cs-foot { margin-top: 12px; display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--ink-3); }
+.cs-foot svg { flex: none; }
+
+.cs-outcome { margin-top: 16px; display: grid; gap: 6px; justify-items: start; }
+.cs-outcome:focus { outline: none; }
+.cs-outcome:focus-visible { outline: 3px solid var(--t-answers); outline-offset: 4px; border-radius: 8px; }
+.cs-stamp {
+  position: absolute; top: 18px; right: 18px;
+  font: 800 15px/1 var(--font-body); letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--orange-deep); border: 3px solid currentColor; border-radius: 8px; padding: 7px 10px 6px;
+  transform: rotate(-8deg); background: rgb(255 255 255 / 0.92);
+  animation: cs-stamp 0.34s var(--ease-out) both;
+}
+.cs-stamp.is-denied { color: var(--ink); }
+@keyframes cs-stamp {
+  from { opacity: 0; transform: rotate(-8deg) scale(1.7); }
+  to { opacity: 1; transform: rotate(-8deg) scale(1); }
+}
+.cs-result { font-size: 16px; line-height: 1.45; font-weight: 600; }
+.cs-result b { font-weight: 800; }
+.cs-result-note { font-size: 14px; color: var(--ink-3); }
+.cs-again {
+  margin-top: 8px; display: inline-flex; align-items: center; gap: 7px; min-height: 40px;
+  font: 700 14px/1 var(--font-body); color: var(--ink); padding: 10px 14px; border-radius: 999px; border: 0;
+  background: var(--mist); cursor: pointer; transition: background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
+}
+.cs-again:hover { background: var(--ink); color: #fff; }
+.cs-card.is-denied .cs-meta { opacity: 0.6; }
+.cs-card:not(.is-pending) .cs-card-head { padding-right: 132px; }
+
+.cs-note { font-size: 13.5px; color: var(--room-quiet); }
+
+/* ---- smaller screens */
+@media (max-width: 1180px) {
+  .trust-board { grid-template-columns: 1fr; gap: 40px; }
+  .trust-try { order: -1; max-width: 520px; }
+}
+@media (max-width: 960px) {
+  .trust-inner { padding: 104px 28px 108px; }
+  .trust-head { grid-template-columns: 1fr; }
+  .trust-board { padding: 36px 28px; }
+}
+@media (max-width: 640px) {
+  .trust-inner { padding: 88px 16px 92px; }
+  .trust-head { padding: 0 6px; gap: 20px; }
+  .trust-head h2 { font-size: var(--h2-phone); }
+  .trust-head p { font-size: 18px; }
+  .trust-board { margin-top: 40px; padding: 24px 16px 28px; border-radius: 22px; }
+  .trust-rules { grid-template-columns: 1fr; }
+  .trust-rules li { grid-template-columns: 36px minmax(0, 1fr); padding-top: 22px; }
+  .trust-num { font-size: 20px; }
+  .trust-rules strong { font-size: 18.5px; }
+  .trust-board-title { font-size: 25px; padding-bottom: 18px; }
+  .cs-card { padding: 18px 16px 16px; }
+  .cs-card-head h3 { font-size: 18.5px; padding-right: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-stamp { animation: none; }
+  .cs-time input::after { transition: none; }
+}

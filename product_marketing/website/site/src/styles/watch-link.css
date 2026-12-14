@@ -1,0 +1,67 @@
+/* "Watch it" links (components/kit/WatchLink.astro): a quiet pill with a play circle in the track colour,
+   from a home-page section to its clip on the Watch Max page. Secondary to every main button. */
+
+.watch-link {
+  --wl: var(--t-meetings);
+  --wl-glyph: var(--ink);
+  --wl-tint: color-mix(in srgb, var(--wl) 10%, transparent);
+  --wl-tint-hover: color-mix(in srgb, var(--wl) 18%, transparent);
+  display: inline-flex; align-items: center; gap: 10px;
+  justify-self: start; align-self: start; width: max-content; max-width: 100%;
+  min-height: 40px; padding: 4px 16px 4px 4px; border-radius: 999px;
+  background: var(--wl-tint); color: var(--ink); text-decoration: none;
+  font: 700 16px/1.15 var(--font-body);
+  transition: background-color 0.2s var(--ease-out), transform 0.2s var(--ease-out);
+}
+.watch-play {
+  flex: none; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--wl); color: var(--wl-glyph);
+  transition: transform 0.25s var(--ease-out);
+}
+.watch-play svg { margin-left: 2px; } /* the triangle's weight sits left of centre; nudge it to look centred */
+.watch-time { font-size: 14px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.watch-link:focus-visible { border-radius: 999px; }
+.watch-link:active { transform: scale(0.97); }
+
+@media (hover: hover) {
+  .watch-link:hover { background: var(--wl-tint-hover); }
+  .watch-link:hover .watch-play { transform: scale(1.08); }
+  .watch-link:hover .watch-label { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+}
+
+/* track colours: the glyph is ink on the light tracks, white on the deep ones */
+.watch-t-meetings { --wl: var(--t-meetings); --wl-glyph: var(--ink); }
+.watch-t-answers { --wl: var(--t-answers); --wl-glyph: #fff; }
+.watch-t-memory { --wl: var(--t-memory); --wl-glyph: #fff; }
+.watch-t-follow { --wl: var(--t-follow); --wl-glyph: var(--ink); }
+.watch-t-mail { --wl: var(--t-mail); --wl-glyph: var(--ink); --wl-tint: color-mix(in srgb, var(--wl) 22%, transparent); --wl-tint-hover: color-mix(in srgb, var(--wl) 34%, transparent); }
+.watch-t-control { --wl: var(--t-control); --wl-glyph: #fff; --wl-tint: color-mix(in srgb, var(--wl) 7%, transparent); --wl-tint-hover: color-mix(in srgb, var(--wl) 13%, transparent); }
+.watch-t-leads { --wl: var(--t-leads); --wl-glyph: #fff; }
+
+/* dark ground (the meetings band) */
+.watch-dark { color: var(--room-text); --wl-tint: rgb(255 255 255 / 0.07); --wl-tint-hover: rgb(255 255 255 / 0.13); }
+.watch-dark .watch-time { color: var(--room-quiet); }
+.watch-dark:focus-visible { outline-color: #fff; }
+
+/* on a full-colour track tile: the pill takes the tile's own text colour, the circle is cut out of it */
+.watch-tile {
+  position: relative; z-index: 2;          /* above the tile's stretched link */
+  color: var(--fg, currentColor);
+  --wl-tint: color-mix(in srgb, currentColor 13%, transparent);
+  --wl-tint-hover: color-mix(in srgb, currentColor 22%, transparent);
+}
+.watch-tile .watch-play { background: var(--fg, #fff); }
+.watch-tile .watch-play svg { color: var(--wl); }  /* the glyph is the tile's own colour */
+.watch-tile .watch-time { color: inherit; opacity: 0.8; }
+.watch-tile:focus-visible { outline-color: currentColor; }
+
+/* touch sizes: a full 44 px tap target */
+@media (max-width: 1023px), (pointer: coarse) {
+  .watch-link { min-height: 44px; padding: 5px 18px 5px 5px; }
+  .watch-play { width: 34px; height: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watch-link:active, .watch-link:hover .watch-play { transform: none; }
+}

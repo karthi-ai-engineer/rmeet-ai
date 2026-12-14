@@ -1,0 +1,108 @@
+/* Max app › Setup, all six steps (l1-setup.tsx). Prefix l1s-. Fills the Teams window's feed (look D), stage units.
+   The wizard look is setup-limits.css (L2, imported with it: .sl-card, .sl-steps, .sl-step, .sl-bub, .sl-h2, the
+   Limits boxes); everything here is copied in the same style. Brand parts in the leads colour, as L2. */
+.l1s { position: absolute; left: 0; top: 0; right: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 12px;
+  align-items: start; padding: 16px 18px; font-family: var(--font-body); color: var(--ink); }
+.l1s-slot { position: relative; }
+
+/* ---- the steps list: highlight, bubble and weight are set from t (no CSS states) */
+.l1s-step { position: relative; }
+.l1s-step > :not(.l1s-step-bg) { position: relative; }
+.l1s-step-bg { position: absolute; inset: 0; border-radius: 8px; background: var(--mist); }
+.l1s-bub { width: 19px; height: 19px; flex: none; }
+.l1s-bub > .sl-bub { position: absolute; left: 0; top: 0; }
+.l1s-bub > .sl-bub.now { background: #fff; }
+.l1s-name { white-space: nowrap; }
+.l1s-unsaved { margin-left: auto; font-size: 9px; font-weight: 400; color: #9a6700; white-space: nowrap; }
+
+/* ---- a step's content card (stacked in the slot; the clip fades them through) */
+.l1s-card { position: absolute; left: 0; top: 0; width: 100%; padding: 16px 18px 14px; }
+.l1s-sub { display: block; margin-bottom: 12px; font-size: 11px; line-height: 1.38; color: var(--ink-3); }
+.l1s-muted { color: var(--ink-3); }
+
+/* ---- tables (Places, Approvals) */
+.l1s-table { display: flex; flex-direction: column; }
+.l1s-tr { display: grid; align-items: center; border-bottom: 1px solid var(--line); }
+.l1s-th { padding: 0 0 6px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
+.l1s-places .l1s-tr { grid-template-columns: minmax(0, 1fr) 88px 84px 64px; }
+.l1s-places .l1s-tr:not(.l1s-th) { padding: 4px 0; font-size: 11.5px; }
+.l1s-place { display: inline-flex; align-items: center; white-space: nowrap; }
+.l1s-place-cell { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.l1s-will { display: block; overflow: hidden; font-size: 9.5px; line-height: 13px; color: #9a6700; white-space: nowrap; }
+.l1s-appr .l1s-tr { grid-template-columns: 136px minmax(0, 1fr); }
+.l1s-appr .l1s-tr:not(.l1s-th) { padding: 7px 0; }
+.l1s-action { padding-right: 10px; font-size: 11px; line-height: 1.3; }
+.l1s-radios { display: flex; gap: 10px; white-space: nowrap; }
+.l1s-radio { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; }
+.l1s-ring { width: 12px; height: 12px; flex: none; display: grid; place-items: center; box-sizing: border-box; border-radius: 50%;
+  border: 1.2px solid #8a8d96; background: #fff; }
+.l1s-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t-leads); }
+.l1s-fixed { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; font-size: 10.5px; line-height: 1.3; }
+.l1s-fixed .l1s-lock { margin: 0; color: var(--ink-2); }
+
+/* ---- small controls */
+.l1s-lock { width: 11px; height: 11px; flex: none; margin-left: 4px; color: var(--ink-3); }
+.l1s-chev { width: 9px; height: 6px; flex: none; color: var(--ink-3); }
+.l1s-clock { width: 11px; height: 11px; flex: none; color: var(--ink-3); }
+.l1s-select { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; height: 22px; padding: 0 7px;
+  border-radius: 5px; background: #fff; box-shadow: inset 0 0 0 1px #d1d3da, inset 0 -1.5px 0 #8a8d96; font-size: 10.5px; color: var(--ink);
+  white-space: nowrap; box-sizing: border-box; }
+.l1s-time { justify-content: flex-start; width: 92px; }
+.l1s-switch { position: relative; display: inline-block; flex: none; width: 26px; height: 14px; border-radius: 999px; background: var(--t-leads); }
+.l1s-switch > span { position: absolute; right: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+.l1s-check { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; }
+.l1s-box { width: 12px; height: 12px; flex: none; display: grid; place-items: center; border-radius: 3px; box-shadow: inset 0 0 0 1.2px #8a8d96;
+  color: #fff; }
+.l1s-box.on { background: var(--t-leads); box-shadow: none; }
+.l1s-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 8px 10px; border-radius: 9px; background: var(--mist);
+  font-size: 10px; line-height: 1.4; color: var(--ink-2); }
+.l1s-info-i { width: 13px; height: 13px; flex: none; margin-top: 0.5px; color: var(--ink-2); }
+
+/* ---- footer: Step n of 6 · Back · Save and continue */
+.l1s-foot { display: flex; align-items: center; gap: 6px; margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--line); }
+.l1s-stepn { font-size: 10px; color: var(--ink-3); }
+.l1s-btn { height: 24px; display: inline-flex; align-items: center; justify-content: center; padding: 0 11px; border-radius: 6px; background: #fff;
+  box-shadow: inset 0 0 0 1px #d1d3da; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.l1s-btn-p { min-width: 120px; box-shadow: none; color: #fff; background: var(--t-leads); }
+.l1s-saving { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ---- 3 Working hours: the "Saved." bar, the form */
+.l1s-saved-wrap { overflow: hidden; }
+.l1s-saved { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 6px; background: #f1faf1;
+  box-shadow: inset 0 0 0 1px #9fd89f; font-size: 11px; }
+.l1s-saved svg { width: 13px; height: 13px; flex: none; }
+.l1s-saved.l1s-saved-note { height: auto; min-height: 26px; padding: 5px 10px; line-height: 1.35; margin-bottom: 8px; }
+.l1s-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.l1s-field { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: -4px -6px; padding: 4px 6px; border-radius: 8px;
+  font-size: 11px; }
+.l1s-field > span:first-child { font-weight: 600; }
+.l1s-field > .l1s-select:not(.l1s-time) { width: 100%; }
+.l1s-field small { font-size: 9.5px; line-height: 1.35; color: var(--ink-3); }
+.l1s-days { display: flex; flex-wrap: wrap; gap: 3px 8px; }
+.l1s-digest { display: flex; align-items: center; gap: 6px; }
+
+/* ---- 5 Style */
+.l1s-emoji { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.l1s-em { font-size: 9.5px; letter-spacing: 0.02em; }
+
+/* ---- 6 Review: one row per screen (tick · name · summary · Change), then "Recent changes" (copied from C15's) */
+.l1s-rows { display: flex; flex-direction: column; }
+.l1s-rrow { position: relative; display: grid; grid-template-columns: 14px 82px minmax(0, 1fr) auto; column-gap: 8px; align-items: start;
+  padding: 5px 0; border-top: 1px solid var(--line); font-size: 10.5px; line-height: 1.38; }
+.l1s-rrow:first-child { border-top: 0; }
+.l1s-rrow > :not(.l1s-hl) { position: relative; }
+.l1s-ok { display: grid; place-items: center; height: 14.5px; color: var(--t-follow); }
+.l1s-rname { font-weight: 700; }
+.l1s-sum { color: var(--ink-2); }
+.l1s-link { color: var(--t-leads); font-weight: 700; }
+.l1s-changes { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.l1s-ch-title { display: block; font-size: 12px; font-weight: 700; }
+.l1s-changes ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.l1s-change { position: relative; display: flex; align-items: baseline; gap: 12px; margin: 0 -8px; padding: 5px 8px; font-size: 12px;
+  line-height: 1.35; white-space: nowrap; }
+.l1s-change b { font-weight: 700; }
+.l1s-ch-txt, .l1s-when { position: relative; }
+.l1s-when { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+/* the marker behind a line (a clip device): sweeps in from the left, scaleX from t */
+.l1s-hl { position: absolute; inset: 0 -6px; border-radius: 7px; transform-origin: 0 50%; background: rgb(106 79 224 / 0.14); }
+.l1s-change .l1s-hl { inset: 0; }

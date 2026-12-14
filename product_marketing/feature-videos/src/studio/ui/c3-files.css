@@ -1,0 +1,50 @@
+/* C3's file parts (c3-files.tsx): the file popover (the real citation card for a file) and the file peek beside the
+   app (the file Max read, with the spot his answer came from). Nothing here animates on its own. Prefix: c3- */
+
+/* the popover: the sim puts Open on its own row under the chips (teams_sim ui.tsx CitationCard); long chips wrap */
+.c3-pop .st-pop-foot { flex-wrap: wrap; row-gap: 8px; }
+.c3-pop .st-pop-ico svg { display: block; }
+.c3-pop .st-pop-head b { overflow-wrap: anywhere; }
+
+/* the file peek: a white card, file icon + name, then the file itself */
+.c3-peek { position: absolute; left: 0; top: 0; background: #fff; border-radius: 16px; overflow: hidden;
+  box-shadow: 0 18px 40px -18px rgb(20 22 27 / 0.45), 0 2px 6px rgb(20 22 27 / 0.08); }
+.c3-peek-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.c3-peek-head b { font: 700 13px/1 var(--font-body); color: var(--ink); white-space: nowrap; letter-spacing: -0.005em; }
+.c3-peek-head small { margin-left: auto; font: 600 11.5px/1 var(--font-body); color: var(--ink-3); white-space: nowrap; }
+.c3-peek-ico { flex: none; width: 24px; height: 24px; border-radius: 7px; background: var(--mist); display: grid; place-items: center; }
+.c3-peek-ico svg { display: block; }
+.c3-peek-body { position: relative; overflow: hidden; }
+
+/* the highlight on the spot (KIT.highlight colour), swept in from t */
+.c3-band { position: absolute; border-radius: 6px; background: rgb(47 91 234 / 0.16); box-shadow: inset 0 0 0 1.5px rgb(47 91 234 / 0.6);
+  transform-origin: 0 50%; }
+
+/* the whiteboard photo (world/make/files.py whiteboard_image: light from the top left, marker colours) */
+.c3-wb { position: absolute; inset: 0; background:
+    radial-gradient(120% 90% at 12% 8%, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0) 60%),
+    linear-gradient(160deg, #eef0f3 0%, #e2e5ea 55%, #d4d8df 100%);
+  box-shadow: inset 0 0 0 6px #b9bfc8, inset 0 0 0 7px #a3a9b3; }
+.c3-wb-tray { position: absolute; left: 22%; right: 22%; bottom: 0; height: 7px; border-radius: 3px 3px 0 0; background: #a9afb8; }
+.c3-wb-line { position: absolute; left: 0; margin: 0; white-space: nowrap; font: italic 700 15px/1 "Segoe Print", "Comic Sans MS", var(--font-body);
+  letter-spacing: 0; }
+.c3-wb-line.is-head { font-size: 17.5px; }
+
+/* the slide (Launch plan.pptx, slide 3: "First batch by week", a bar chart picture) */
+.c3-slide-bg { position: absolute; inset: 0; background: var(--mist); }
+.c3-slide { position: absolute; background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgb(20 22 27 / 0.14), 0 0 0 1px rgb(20 22 27 / 0.05); }
+.c3-slide-title { position: absolute; left: 14px; top: 11px; margin: 0; font: 800 13px/1 var(--font-display); color: var(--ink); letter-spacing: -0.01em; white-space: nowrap; }
+.c3-slide-no { position: absolute; right: 9px; bottom: 7px; margin: 0; font: 600 8.5px/1 var(--font-body); color: var(--ink-3); }
+.c3-slide svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.c3-slide text { font-family: var(--font-body); }
+
+/* the sheet (Stock plan.xlsx, sheet Stock) */
+.c3-sheet { position: absolute; inset: 0; background: #fff; font: 500 10.5px/1 var(--font-body); color: var(--ink); }
+.c3-cell { position: absolute; display: flex; align-items: center; padding: 0 5px; white-space: nowrap; box-shadow: inset -1px -1px 0 #e3e6eb; }
+.c3-cell.is-num { justify-content: flex-end; padding-right: 9px; font-variant-numeric: tabular-nums; }   /* clear of the row band's edge */
+.c3-cell.is-colhead, .c3-cell.is-rowhead { background: #f3f4f6; color: var(--ink-3); font-weight: 600; font-size: 10px; justify-content: center; }
+.c3-cell.is-head { font-weight: 650; }
+.c3-tabs { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: #f3f4f6; box-shadow: inset 0 1px 0 #e3e6eb;
+  display: flex; align-items: stretch; padding-left: 10px; }
+.c3-tab { display: flex; align-items: center; padding: 0 12px; background: #fff; font: 700 10.5px/1 var(--font-body); color: #107c41;
+  box-shadow: inset 0 -2px 0 #107c41; }

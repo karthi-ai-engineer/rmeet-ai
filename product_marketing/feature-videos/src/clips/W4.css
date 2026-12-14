@@ -1,0 +1,24 @@
+/* W4 only. Prefix: w4x- (the note card and call pieces live in studio/ui/w4-decisions.css). */
+
+/* the two Teams screens (channel, 1:1 chat) are drawn over one shared window shell, so their own shadows are off */
+.w4x-ns .st-win-shadow { display: none; }
+
+/* Max's 1:1 answer bubble (white, as C6 / W2 draw it); the answer content sits inside */
+.w4x-bub { position: relative; margin-top: 4px; width: fit-content; background: #fff; border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(20 22 27 / 0.06); overflow: hidden; }
+.w4x-ans .st-ai > span { flex: none; white-space: nowrap; }
+.w4x-ans .st-answer p { white-space: normal; }
+.w4x-li { display: block; padding-left: 13px; text-indent: -13px; }
+.w4x-li + .w4x-li { margin-top: 3px; }
+.w4x-li .st-cite { text-indent: 0; }
+
+/* highlight.sweep in the track's green (as W1 / W2): a background strip whose width is set from t */
+.w4x-hl { border-radius: 3px; background-repeat: no-repeat; -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+
+/* the corner chip (st-when): the day and the time, "sped up" after a jump; top left, beside the logo */
+.w4x-when { left: 90px; top: 11px; display: flex; align-items: center; gap: 8px; }
+.w4x-fast { display: inline-flex; align-items: center; gap: 5px; color: #ffc531; white-space: nowrap; }
+.w4x-fast svg { display: block; }
+
+/* her request in the 1:1 chat: on one line */
+.w4x-chat .dm-own-b { max-width: 340px; }

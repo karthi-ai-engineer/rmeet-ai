@@ -1,0 +1,10 @@
+/* C11 only. Prefix: c11- (the cards' own styles live in studio/ui/c11-share.css). */
+
+/* the corner chip (st-when) on the ink track: one step lighter, with a hairline, like the dark caption pill (as C4) */
+.st-frame[data-dark] .c11-when { background: #2a2e37;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.09), 0 8px 18px -10px rgb(0 0 0 / 0.6); }
+
+/* the switch from her chat with Max to Sales > General: the chat area turns white, the channel comes in clipped to it */
+.c11-cover { position: absolute; z-index: 3; background: #fff; border-radius: 0 20px 20px 0; }
+.c11-clip { position: absolute; z-index: 3; overflow: hidden; border-radius: 0 20px 20px 0; }
+.c11-rail { position: absolute; z-index: 3; width: 24px; height: 24px; border-radius: 8px; }

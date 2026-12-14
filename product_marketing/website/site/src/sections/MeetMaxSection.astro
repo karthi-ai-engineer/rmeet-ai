@@ -1,0 +1,46 @@
+---
+// "Meet Max": who Max is, as a conference name tag. Traits come from docs/plans/08-personality.md (agreed 26 Nov)
+// and the control levels in research/01 (asks before anything leaves the conversation).
+import MaxFollows from "../components/MaxFollows.tsx";
+import "../styles/max-follows.css";
+
+const TRAITS = [
+  { tone: "answers", label: "Answer first", text: "The first line answers the question. Then a few short lines and the sources. No “Great question!”, no filler." },
+  { tone: "control", label: "Asks first", text: "He reads and answers on his own. Anything that leaves the conversation waits for your OK." },
+  { tone: "memory", label: "Says when he’s not sure", text: "“I’m not sure” when that is true. A mistake gets one line and a fix." },
+  { tone: "follow", label: "Quiet unless asked", text: "When people talk to each other, Max stays out of it. Never gossips, never takes sides." },
+];
+---
+<section class="mm" id="meet-max" aria-labelledby="mm-title">
+  <div class="mm-inner">
+    <div class="mm-tag-wrap">
+      <div class="mm-tag">
+        <span class="mm-slot" aria-hidden="true"></span>
+        <div class="mm-tag-band" aria-hidden="true">
+          <span class="mm-hello">Hello</span>
+          <span class="mm-my">my name is</span>
+        </div>
+        <p class="mm-name" aria-hidden="true">Max</p>
+        <MaxFollows client:visible idleMs={12000} size={260} />
+        <p class="mm-role">AI teammate · Microsoft Teams</p>
+      </div>
+    </div>
+
+    <div class="mm-intro">
+      <h2 id="mm-title">Meet Max.</h2>
+      <p class="mm-lead">
+        Max is the teammate who has read what your team posted and shared, so nobody has to dig. He is clearly an AI,
+        and says so if anyone asks. Friendly and short in chat, precise and calm at work.
+      </p>
+    </div>
+
+    <ul class="mm-traits">
+      {TRAITS.map((t) => (
+        <li>
+          <span class={`mm-ribbon mm-${t.tone}`}>{t.label}</span>
+          <p>{t.text}</p>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

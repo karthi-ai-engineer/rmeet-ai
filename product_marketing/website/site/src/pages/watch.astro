@@ -1,0 +1,77 @@
+---
+// "Watch Max": a compact heading, one React island (WatchApp: the player with a playlist beside it), then the call
+// to action. The list comes from src/data/videos.json (npm run sync-videos);
+// only rendered clips appear. Deep links: /watch#<clip id>, /watch#<track id>, /watch#highlights.
+// Without JavaScript the island is replaced by a plain list of every clip (links to the MP4 files).
+import Layout from "../layouts/Layout.astro";
+import Footer from "../sections/Footer.astro";
+import WatchApp from "../components/watch/WatchApp.tsx";
+import { GROUPS, LIBRARY, clock } from "../components/watch/data";
+import "../styles/watch.css";
+import "../styles/watch-list.css";
+
+const total = LIBRARY.reduce((s, c) => s + c.seconds, 0);
+const amount = total < 60 ? "under a minute" : `about ${Math.round(total / 60)} minute${Math.round(total / 60) === 1 ? "" : "s"}`;
+const count = `${LIBRARY.length} short clip${LIBRARY.length === 1 ? "" : "s"}, ${amount} in all.`;
+const firstPoster = LIBRARY[0]?.poster;
+const toneStyle = (g: { tone: string; on: string }) => `--tone:${g.tone};--on:${g.on}`;
+---
+<Layout
+  title="Watch Max · the AI teammate for Microsoft Teams"
+  description="Short clips of Max, the AI teammate for Microsoft Teams, at work: in meetings, in chat, with plans, email and calendar."
+>
+  <script is:inline>
+    // before paint: the "js" class hides the plain list and reserves the player's height (no jump when it mounts)
+    document.documentElement.classList.add("js");
+  </script>
+  {firstPoster && <link rel="preload" as="image" href={firstPoster} fetchpriority="high" />}
+
+  <section class="wt-head" aria-labelledby="wt-title">
+    <div class="wt-head-inner">
+      <h1 id="wt-title">Watch <span class="accent">Max</span> at work.</h1>
+      <div class="wt-head-side">
+        <p class="wt-head-sub">{count} Turn the sound on to hear Max explain, or just read the captions.</p>
+        <p class="wt-honest">Animated walkthroughs of real Max features, drawn in our own style.</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="wt-app" id="watch-app">
+    <div class="wt-nojs">
+      {GROUPS.map((g) => (
+        <section class="wt-nojs-group" id={g.id} style={toneStyle(g)} aria-labelledby={`wt-nojs-${g.id}`}>
+          <h2 id={`wt-nojs-${g.id}`}><i aria-hidden="true" />{g.name}</h2>
+          {g.line && <p class="wt-nojs-line">{g.line}</p>}
+          <ul>
+            {g.clips.map((c) => (
+              <li id={c.id}>
+                <a href={c.mp4}>
+                  <img src={c.thumb} alt="" width="192" height="108" loading="lazy" decoding="async" />
+                  <span>
+                    <strong>{c.title}</strong>
+                    <span class="wt-nojs-meta">{clock(c.seconds)}{c.sound ? " · Max speaks, with captions" : " · Captions"}</span>
+                    {c.description && <span class="wt-desc">{c.description}</span>}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+    <WatchApp client:only="react" />
+  </div>
+
+  <section class="wt-cta" aria-labelledby="wt-cta-title">
+    <div class="wt-cta-inner">
+      <h2 id="wt-cta-title">Want Max on your team?</h2>
+      <p>Max works with your team in chats, channels and meetings. Leave your details and we’ll get in touch.</p>
+      <div class="wt-cta-actions">
+        <a class="btn btn-ink kit-btn" href="/#get-max">Get Max</a>
+        <a class="btn btn-outline kit-btn" href="/capabilities">What Max can do</a>
+      </div>
+    </div>
+  </section>
+
+  <Footer slot="after" />
+</Layout>

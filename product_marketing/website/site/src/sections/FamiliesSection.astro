@@ -1,0 +1,107 @@
+---
+// "Everything Max can do, in seven colours": the bridge to /capabilities.
+// Names and counts match the CAPS list in src/components/capabilities/data.ts (keep them identical);
+// each tile opens /capabilities on its family (same hash ids the filter reads).
+import { MaxCharacter } from "../components/MaxCharacter.tsx";
+import WatchLink from "../components/kit/WatchLink.astro";
+import "../styles/families.css";
+
+type Family = {
+  id: string; letter: string; name: string; tone: string; count: number; coming?: boolean; items: string[];
+};
+
+const FAMILIES: Family[] = [
+  { id: "meetings", letter: "A", name: "In the meeting", tone: "meetings", count: 4,
+    items: ["Joins the call, answers out loud", "The full answer in the meeting chat", "“Note that” and “What did I miss?”"] },
+  { id: "answers", letter: "B", name: "Answers with sources", tone: "answers", count: 9,
+    items: ["Ask anywhere in Teams", "Numbers worked out, never guessed", "Reads your team’s files", "Honest when not sure", "Always up to date", "Follow-ups without @Max"] },
+  { id: "memory", letter: "C", name: "Memory you control", tone: "memory", count: 5,
+    items: ["Who handles what", "“What do you know about me?”", "Forgetting, built in"] },
+  { id: "work", letter: "D", name: "Keeps work moving", tone: "follow", count: 6,
+    items: ["A plan from a chat", "Kind private reminders", "Weekly digest"] },
+  { id: "email", letter: "E", name: "Email & calendar", tone: "mail", count: 3,
+    items: ["Email in your name", "Find a time and book it", "Meeting brief"] },
+  { id: "control", letter: "F", name: "You stay in control", tone: "control", count: 5,
+    items: ["Approve, Edit or Deny", "Stop any task", "Only what everyone may see"] },
+  { id: "leads", letter: "G", name: "For team leads & IT", tone: "leads", count: 3,
+    items: ["Set up in six screens", "Cost you can see", "Not tied to one AI model"] },
+];
+
+const total = FAMILIES.reduce((n, f) => n + f.count, 0);
+const coming = FAMILIES.filter((f) => f.coming).reduce((n, f) => n + f.count, 0);
+---
+<section class="fam" id="families" aria-labelledby="fam-title">
+  <div class="fam-inner">
+    <div class="fam-head">
+      <h2 id="fam-title">Everything Max can do, <span class="fam-seven">in seven colours.</span></h2>
+      <p>
+        Seven tracks, one teammate. Pick a colour to see what Max does in it.
+      </p>
+    </div>
+
+    <ul class="fam-board" data-fam-board>
+      {FAMILIES.map((f, i) => (
+        <li class={`fam-tile fam-${f.tone}`} style={`--i:${i}`}>
+          <span class="fam-letter" aria-hidden="true">{f.letter}</span>
+          <h3>
+            <a href={`/capabilities#${f.id}`}>
+              {f.name}
+              
+            </a>
+          </h3>
+
+          {f.id === "answers" && (
+            <div class="fam-answer" aria-hidden="true">
+              <p class="fam-q"><b>Prince</b> When do we launch, and who has the deck?</p>
+              <div class="fam-a">
+                <MaxCharacter client:visible still size={30} interactive={false} title="" />
+                <div>
+                  <p>Launch is on <b>14 March</b> <span class="fam-ref">1</span>. Praga handles the deck <span class="fam-ref">2</span>.</p>
+                  <div class="fam-srcs">
+                    <span class="fam-src"><span class="fam-ref">1</span> Launch plan.xlsx</span>
+                    <span class="fam-src"><span class="fam-ref">2</span> Channel post, Monday</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <ul class={"fam-items" + (f.items.length > 4 ? " is-two" : "")}>
+            {f.items.map((t) => <li>{t}</li>)}
+          </ul>
+
+          <div class="fam-foot">
+            <span class="fam-count">Track {f.letter}<svg class="fam-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+            <WatchLink to={f.tone} track={f.tone} tone="tile" context={`${f.name} videos`} class="fam-watch" />
+          </div>
+        </li>
+      ))}
+    </ul>
+
+    <div class="fam-cta">
+      <a class="btn btn-ink" href="/capabilities">
+        See everything Max can do
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </a>
+    </div>
+  </div>
+
+  <script is:inline>
+    // Tiles rise in a stagger the first time the board comes into view. Without JS, or with reduced motion,
+    // they simply stand still in place (the hidden start state only exists while "is-armed" is set).
+    (function () {
+      var board = document.querySelector("[data-fam-board]");
+      if (!board || !("IntersectionObserver" in window)) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      var r = board.getBoundingClientRect();
+      if (r.top < window.innerHeight && r.bottom > 0) return;   // already on screen: no hide-then-show flash
+      board.classList.add("is-armed");
+      var io = new IntersectionObserver(function (entries) {
+        if (!entries[0].isIntersecting) return;
+        board.classList.add("is-in");
+        io.disconnect();
+      }, { threshold: 0.15 });
+      io.observe(board);
+    })();
+  </script>
+</section>

@@ -1,0 +1,8 @@
+/* C4's big-job cards (c4-big-job.tsx): the Continue card's lines in the approval-card kit's look, and the
+   "Continued by …" line. Nothing here animates on its own. Prefix: c4- */
+.c4-ask .ac-head { font-size: 16.5px; }
+.c4-line { margin: 6px 0 0 !important; font-size: 13px; line-height: 1.4; color: var(--ink-2); white-space: nowrap; }
+.c4-finish { margin-top: 4px !important; }
+.c4-finish .ac-hl { padding: 1px 3px; margin: 0 -3px; }
+.c4-ask .ac-foot { margin-top: 7px !important; }
+.c4-cont .st-work-txt { font-size: 13.5px; white-space: nowrap; }

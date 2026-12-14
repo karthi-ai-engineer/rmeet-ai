@@ -1,0 +1,50 @@
+/* Site footer: mist ground, the colour-track stripe on top, logo, links, track legend. */
+
+.ft { background: var(--mist); color: var(--ink); border-top: 6px solid var(--paper); }
+.ft-stripe { display: flex; height: 10px; }
+.ft-stripe i { flex: 1; }
+
+.ft-inner {
+  max-width: 1440px; margin: 0 auto; padding: 80px 64px 96px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 48px 64px;
+}
+
+.ft-logo {
+  display: inline-flex; align-items: center; gap: 12px; text-decoration: none;
+  font: 800 34px/1 var(--font-display); letter-spacing: -0.03em;
+}
+.ft-logo-face { display: inline-flex; width: 48px; height: 48px; flex: none; }   /* Max's real face, as in the top bar */
+.ft-line { margin-top: 18px; max-width: 30em; font-size: 18px; color: var(--ink-2); text-wrap: pretty; }
+
+.ft-nav ul {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(2, auto); gap: 6px 56px;
+}
+.ft-nav a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  font: 700 18px/1.2 var(--font-body); text-decoration: none; color: var(--ink);
+  background-image: linear-gradient(var(--orange), var(--orange));
+  background-size: 0% 2px; background-position: 0 calc(50% + 0.75em); background-repeat: no-repeat;
+  transition: background-size 0.3s var(--ease-out);
+}
+@media (hover: hover) { .ft-nav a:hover { background-size: 100% 2px; } }
+
+.ft-base {
+  grid-column: 1 / -1; padding-top: 26px; border-top: 1px solid #d9dbe2;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 32px;
+}
+.ft-base > p { font-size: 15px; font-weight: 600; color: var(--ink-3); }
+.ft-tracks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.ft-tracks li { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--ink-3); }
+.ft-tracks i { width: 10px; height: 10px; border-radius: 3px; }
+
+@media (max-width: 960px) {
+  .ft-inner { grid-template-columns: 1fr; padding: 64px 28px 88px; gap: 36px; }
+  .ft-nav ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 24px; }
+}
+@media (max-width: 520px) {
+  .ft-inner { padding: 56px 20px 88px; }
+  .ft-line { font-size: 17px; }
+  .ft-nav a { font-size: 17px; }
+  .ft-base { flex-direction: column; align-items: flex-start; }
+}

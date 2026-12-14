@@ -1,0 +1,32 @@
+/* Max app › Setup › Limits (setup-limits.tsx). Prefix sl-. Fills the Teams window's feed (look D), stage units. */
+.sl { position: absolute; left: 0; top: 0; right: 0; display: grid; grid-template-columns: 172px minmax(0, 1fr); gap: 12px;
+  align-items: start; padding: 16px 18px; font-family: var(--font-body); color: var(--ink); }
+.sl-card { background: #fff; border-radius: 14px; box-shadow: 0 1px 2px rgb(20 22 27 / 0.06), 0 6px 16px -10px rgb(20 22 27 / 0.25); }
+
+.sl-steps { padding: 12px 8px 10px; }
+.sl-steps-title { margin: 0; padding: 0 8px 9px; font: 700 12.5px/1 var(--font-body); }
+.sl-steps ol { list-style: none; margin: 0; padding: 0; }
+.sl-line { display: block; width: 1.5px; height: 6px; margin-left: 18px; background: var(--line); }
+.sl-step { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 11.5px; color: var(--ink-2);
+  white-space: nowrap; }
+.sl-step.on { background: var(--mist); font-weight: 700; color: var(--ink); }
+.sl-bub { width: 19px; height: 19px; flex: none; display: grid; place-items: center; border-radius: 50%; font-size: 10px; font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px var(--line); color: var(--ink-3); }
+.sl-bub.done { background: var(--t-leads); box-shadow: none; color: #fff; }
+.sl-bub.done svg { width: 11px; height: 11px; }
+.sl-bub.now { box-shadow: inset 0 0 0 2px var(--t-leads); color: var(--t-leads); }
+
+.sl-content { padding: 16px 18px 18px; }
+.sl-h2 { font: 800 17px/1.2 var(--font-display); letter-spacing: -0.015em; margin-bottom: 3px; }
+.sl-sub { display: block; margin-bottom: 14px; font-size: 11px; color: var(--ink-3); }
+.sl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.sl-box { display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line); }
+.sl-top { display: flex; align-items: center; gap: 7px; }
+.sl-label { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.25; }
+.sl-spin { width: 60px; height: 25px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px;
+  border-radius: 6px; background: #fff; box-shadow: inset 0 0 0 1px #d1d3da, inset 0 -1.5px 0 #8a8d96; font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+.sl-chev { display: flex; flex-direction: column; gap: 1px; color: var(--ink-3); }
+.sl-chev svg { display: block; width: 9px; height: 6px; }
+.sl-unit { width: 40px; flex: none; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; }
+.sl-why { font-size: 10px; line-height: 1.35; color: var(--ink-3); }

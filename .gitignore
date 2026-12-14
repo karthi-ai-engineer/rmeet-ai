@@ -1,0 +1,71 @@
+# ---- Secrets: keys stay in .env files, never in git ----
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.crt
+secrets/
+credentials*.json
+service-account*.json
+token*.json
+
+# ---- Local data: databases, logs, caches, run outputs ----
+# Only the runtime folder at the root (the website's site/src/data/ is source and stays in git)
+/data/
+logs/
+runs/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+.tts_cache/
+*.wav
+*.mp3
+# ...except Max's final voice lines for the feature videos (small; keep each clip rebuildable exactly; 14 Dec 2026)
+!product_marketing/feature-videos/public/audio/**/*.wav
+*.log
+
+# ---- Local models (big files, per machine) ----
+voice/models/
+*.onnx
+*.bin
+*.gguf
+*.safetensors
+
+# ---- Generated ----
+max/appPackage/
+# Look-picker pages made by teams_sim/web/design_pages.py (decided designs; not kept)
+/docs/plans/meeting/*.html
+
+# ---- Python ----
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ---- Frontend (if we use a build tool) ----
+node_modules/
+dist/
+
+# ---- Private working notes and AI tool settings (kept on the developer's PC only) ----
+/CLAUDE.md
+/HANDOVER.md
+.claude/
+
+# ---- Editors / OS / tools ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- Half-written files of an interrupted run ----
+*.partial
